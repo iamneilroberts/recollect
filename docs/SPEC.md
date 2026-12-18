@@ -11,7 +11,7 @@ Turn a large collection of family prints (early 1900s to early 2010s) into a pri
 | Role | Can do |
 |---|---|
 | Archivist (admin) | Scan, give batch context, review suggestions, manage people and places, manage members |
-| Family member | Sign in, browse, name faces, correct facts, add memories, control sharing of photos they are in |
+| Family member | Sign in, browse, upload scans into a batch, name faces, correct facts, add memories, control sharing of photos they are in |
 | Outside viewer | See only what a share link exposes. No account. |
 
 ## 3. Principles
@@ -25,7 +25,7 @@ Turn a large collection of family prints (early 1900s to early 2010s) into a pri
 
 ## 4. MVP scope
 
-Seven slices. M0 to M5 are built in order and each is usable on its own. MC was added by override.
+Eight slices. M0 to M5 are built in order and each is usable on its own. MC and MR were added by override.
 
 ### M0. Scan to vault
 
@@ -81,6 +81,17 @@ Done before any print is scanned for keeps. Can run alongside M0.
 - The two vertical lines seen in the first test scan are diagnosed: clean the glass, rescan, and compare with the vendor app if they remain. A fix is in scope only if the cause is calibration data the driver can read or apply.
 - The change is kept as a patch on a fork of the GPL driver, pinned to a reviewed commit.
 - **Done when:** the first test print, rescanned at 300 dpi with enhancement off, has under 0.1% of pixels with a channel at 255 inside the print (first test: 1.42%), and the cause of the vertical lines is recorded with either a fix or the reason it is not a calibration problem.
+
+### MR. Remote upload (added by override, 2026-12-18)
+
+Built after M1. For a family member who scans on their own computer outside the home network.
+
+- Any signed-in member can create a batch, write its context, and drag scan files or a folder into it in the browser. JPEG, PNG and TIFF are accepted.
+- Cloudflare stores each upload and queues it. The homelab pulls the files and runs the same pipeline as local scans. The homelab accepts no inbound connections and no tunnel is used.
+- Uploads made while the homelab is off are kept and processed when it returns.
+- Uploaded files are treated as scans of prints. Handling for photos that were born digital (camera metadata, bulk libraries) stays parked as item 6.
+- Photos appear after upload. There is no live strip for remote scanning.
+- **Done when:** a member on another network uploads 10 scans from a Windows PC into a new batch, all 10 appear in that batch and are enriched like local scans, and an upload made while the homelab is stopped is processed after it restarts.
 
 ## 5. Out of MVP (parked)
 
@@ -158,3 +169,4 @@ Rules while locked:
 | 2026-12-18 | Scanner facts corrected: unit is 07b3:143d and community Linux backends exist. Parked item 1 reworded. | Claude, from research |
 | 2026-12-18 | Override: scanner calibration added to the MVP as slice MC. Parked item 1 narrowed to the remaining driver work. | Neil |
 | 2026-12-18 | MVP locked, v1.0. Parked items filed as issues 1 to 22. | Neil |
+| 2026-12-18 | Override: remote upload added to the MVP as slice MR. Issue 23 closed. | Neil |

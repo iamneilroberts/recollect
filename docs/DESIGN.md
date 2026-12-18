@@ -27,6 +27,8 @@ Three rules hold the system together:
 
 The scanner is plugged into the homelab and driven by the community Linux SANE backend (clone at `~/dev/plustek-ephoto-z300`, pinned to a reviewed commit). A scan loop calls `scanimage` whenever a print is inserted and writes the result into `inbox/`. The ingest contract is: a complete JPEG, PNG or TIFF file appears in `inbox/`. Any producer satisfies it, so the vendor app on a Mac or Windows machine saving into a network share remains a fallback.
 
+Remote members (slice MR) cannot reach `inbox/`. They upload scan files in the web UI. The Worker stores each file in R2 under `incoming/` and queues an `ingest_upload` job. The job runner downloads the file through the Worker and feeds it to stage 0 with its batch already assigned, so stages 0 to 4 are the same for local and remote scans.
+
 ### 2.2 recollectd (homelab daemon)
 
 Python 3.12, managed with uv, run as a systemd user service. Parts:
@@ -43,8 +45,8 @@ TypeScript, Hono, wrangler. One Worker serves the API, the image routes, share l
 
 | Caller | Auth | Routes |
 |---|---|---|
-| Browser | Cloudflare Access JWT | `/api/*` for batches, photos, faces, people, places, events, albums, shares, egress, notes. `/img/:kind/:photo_id` |
-| Homelab | Service token, plus claim token on job writes | `/agent/active-batch`, `/agent/photos`, `/agent/faces`, `/agent/assertions`, `/agent/jobs/*` |
+| Browser | Cloudflare Access JWT | `/api/*` for batches, uploads, photos, faces, people, places, events, albums, shares, egress, notes. `/img/:kind/:photo_id` |
+| Homelab | Service token, plus claim token on job writes | `/agent/active-batch`, `/agent/photos`, `/agent/uploads/:id`, `/agent/faces`, `/agent/assertions`, `/agent/jobs/*` |
 | Outside viewer | Share token in the URL | `/s/:token`, `/s/:token/img/:photo_id` |
 
 The homelab uploads originals through the Worker (`PUT /agent/photos/:id/original`, streamed to R2), so there is one credential and one code path.
@@ -116,6 +118,7 @@ Results are written as assertions (section 4.2). The Worker recomputes the curre
 | `person_places` | person, place, relation (lived, worked, school, visited), date range |
 | `events` | name, type, date range, place, notes |
 | `batches` | title, context text, parsed priors, physical source, status, created by |
+| `uploads` | batch, uploader, R2 key, file name, size, sha256, status (received, ingested, rejected) |
 | `photos` | batch, sequence, hashes, R2 keys, pixel and print size, dpi, back-of link, status, counts, and the current best values for fast gallery queries |
 | `faces` | photo, box, detection score, person, status, match score, age estimate, confirmed by |
 | `assertions` | one row per claimed fact (section 4.2) |
@@ -176,6 +179,7 @@ if nothing blocked or pending -> ALLOWED
 - An album share link shows only the photos that are currently allowed.
 - **Images.** The R2 bucket has no public access. The Worker streams images after the auth or share check. Share links serve the web-size copy unless download is allowed.
 - **Share tokens** are 128-bit random values stored hashed, expiring after 30 days by default.
+- **Uploads** require sign-in. The Worker accepts only JPEG, PNG and TIFF, checks the file signature and caps each file at 50 MB. The homelab treats uploaded files as untrusted input when decoding them.
 - **Third parties.** Jev receives a 1024 px copy of each photo. Claude receives 1024 px copies and the names, birth years and relationships of the relevant people. Nothing else leaves the homelab and Cloudflare. Family members should be told this.
 - **Audit.** Tag changes, preference changes, share creation and downloads are logged.
 
@@ -187,10 +191,12 @@ originals/{photo_id}.{ext}           inbox/                 incoming scans
 web/{photo_id}.webp                  work/{photo_id}/       analysis copies
 thumb/{photo_id}.webp                state.db               embeddings, hashes, cache
 sidecar/{photo_id}.json
+incoming/{upload_id}.{ext}
 ```
 
 - The original is stored exactly as scanned. A local original is deleted only after the R2 copy's checksum is verified.
 - The sidecar is a full metadata snapshot, rewritten on change. With originals and sidecars alone the archive is readable without the app.
+- Files under `incoming/` are remote uploads waiting for the homelab. Each is deleted after its photo is ingested and the checksum is verified.
 - R2 is the only durable copy of the scans in the MVP. The prints remain the last-resort backup. A second backup target is parked issue 19.
 
 ## 8. Cost model
@@ -243,3 +249,4 @@ Estimates are unmeasured and assume Claude Code does the implementation in focus
 | M4 Albums and sharing | 2 days |
 | M5 Re-pass | 1 to 2 days |
 | MC Scanner calibration | 1 to 2 days, alongside M0 |
+| MR Remote upload | 1 to 2 days, after M1 |
