@@ -4,6 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  // One public address, so there is one Access application to keep right.
+  "routes": [{ "pattern": "recollect.family", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     "directory": "../web/dist",
     "binding": "ASSETS",

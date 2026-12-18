@@ -4,7 +4,7 @@ Slice: SPEC section 4, M0. Branch `m0-scan-to-vault`.
 
 ## Decisions by Neil (2026-12-18)
 
-- Host: the free `*.workers.dev` hostname for now. A cutover to a domain Neil owns comes later, so no code hardcodes the hostname.
+- Host: `recollect.family` (bought by Neil 2026-12-18), Worker custom domain. The workers.dev address is turned off, so there is one Access application.
 - Allow-list: Neil's email only.
 - Homelab auth is two layers: a Cloudflare Access service token (Access lets it through and issues a JWT) plus the Worker's own agent key.
 
