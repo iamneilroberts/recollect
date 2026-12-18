@@ -1,0 +1,148 @@
+# Recollect: Product Spec
+
+**Status:** DRAFT v0.1 (2026-12-18). MVP not yet locked. See section 9.
+
+## 1. Purpose
+
+Turn a large collection of family prints (early 1900s to early 2010s) into a private, well-documented digital archive. The prints carry no metadata, so the app builds it: who, when, where and what. It starts from whatever the person scanning remembers and improves as the family adds knowledge.
+
+## 2. Users
+
+| Role | Can do |
+|---|---|
+| Archivist (admin) | Scan, give batch context, review suggestions, manage people and places, manage members |
+| Family member | Sign in, browse, name faces, correct facts, add memories, control sharing of photos they are in |
+| Outside viewer | See only what a share link exposes. No account. |
+
+## 3. Principles
+
+1. **Cheapest capable tool first.** Code, then local ML, then Jev, then Claude Code. Target marginal cost: under $0.01 per photo.
+2. **Every fact has a source and a confidence.** A fact a person confirmed is never overwritten by AI.
+3. **Knowledge lives on entities.** People, places and events are stored once and photos link to them. Fixing an entity fixes every linked photo.
+4. **Originals are immutable.** Edits are metadata or derivatives.
+5. **People in a photo decide whether it leaves the vault.**
+6. **The archive outlives the app.** Originals plus a JSON sidecar per photo sit in plain object storage.
+
+## 4. MVP scope
+
+Six slices, built in order. Each is usable on its own.
+
+### M0. Scan to vault
+
+- A scan file saved into the homelab inbox folder is stored as an original in private cloud storage and shows as a thumbnail in the web gallery within 60 seconds.
+- The web app requires sign-in. Only allow-listed family emails get in.
+- **Done when:** 10 prints fed in a row all appear in the gallery on a second device, and a signed-out request for any image is refused.
+
+### M1. Batches with context
+
+- Create a batch with a title, free-text context, and a note on where the prints physically came from.
+- "Start scanning" makes it the active batch. New scans join it and appear in a live strip.
+- On the latest scan: mark as the back of the previous photo, rotate, or discard.
+- The context text is parsed into batch priors (likely people, place, date range, event) that the archivist can correct.
+- **Done when:** the context "me and my siblings at the house we lived in from 1972 to 1975 in Thornton, Arizona" yields priors with the right people, place and date range, and every photo in the batch starts with them.
+
+### M2. People
+
+- Faces are detected and embedded on the homelab. Each face is unknown, suggested, confirmed, or ignored (not family, background).
+- Name a face as a new or existing person. Confirm or reject suggestions one at a time or in bulk.
+- Every photo shows counts: identified, unidentified, ignored. A queue lists photos that still have unidentified faces.
+- Confirming a face re-runs matching for unknown faces. This is local and free.
+- A family member's account links to their person record.
+- **Done when:** after a person is confirmed in 5 photos the app suggests them in other photos of the same batch, the unidentified count drops as faces are named, and the queue sorts by unidentified count.
+
+### M3. Enrichment: classify, caption, date, place
+
+- Jev answers quick typed questions per photo: category, color type, indoor or outdoor, date stamp present, looks like a photo back, and similar.
+- Claude Code on the homelab writes a caption and description, estimates a date range and place with stated evidence, assigns event and tags, and transcribes visible text and photo backs.
+- Enrichment uses what the app already knows: batch priors, the people, place and event records, and the accepted metadata of the most similar earlier photos.
+- Every result is a suggestion with source, confidence and evidence. Accepting or editing a field locks it.
+- **Done when:** a 30-photo batch finishes with category, caption, date range and place on every photo with no per-photo typing, and an edited field is unchanged after the batch is re-processed.
+
+### M4. Albums and sharing with egress control
+
+- Albums: one automatic album per batch, plus manual albums.
+- Share link for an album or a photo, expiring and revocable. Downloading an original also counts as leaving the vault.
+- Each person has a standing preference: allow, ask me, or never. They can override it per photo.
+- A photo leaves the vault only if every tagged person permits it. People without accounts (deceased, children, non-members) are represented by a steward, by default the admin.
+- "Ask me" requests wait in the app until the person signs in. A preference change applies at once to links that already exist.
+- **Done when:** a photo with a "never" person does not appear through a share link of its album, an "ask me" person sees a pending request they can approve or deny, and revoking a link stops access immediately.
+
+### M5. Re-pass: "I remembered something"
+
+- Add a plain-text note to a batch, person, place or event. The app turns it into proposed record changes (new person, address, dates) for the user to confirm.
+- After a change: linked photos show the new facts immediately, face matching re-runs locally, and Claude re-evaluates only the photos whose evidence changed. It proposes changes and never touches locked fields.
+- **Done when:** adding the street address to the Thornton house updates every photo linked to that place, adding the neighbor kid as a new person and tagging one face produces suggestions in other photos from that place and period, and the app reports which photos changed.
+
+## 5. Out of MVP (parked)
+
+After the lock, each item becomes a GitHub issue labeled `post-mvp`.
+
+**Scanning**
+1. Open-source Linux and macOS driver for the Plustek ePhoto Z300. Separate repo. Starts with a time-boxed chipset check.
+2. Direct scanner control from the app (start, stop, resolution).
+3. Flatbed ingest through SANE for fragile or oversized prints.
+4. Automatic pairing of photo backs without confirmation.
+5. Negatives, slides, documents, video.
+6. Import of photos that are already digital.
+
+**Image processing**
+7. Restoration: dust and scratch removal, fade correction, colorization, upscaling.
+8. Embedded XMP, IPTC and EXIF metadata in downloads and exports.
+
+**Knowledge**
+9. Unknown-face groups ("this person appears in 14 photos").
+10. "Ask the family" question queue.
+11. Family tree and GEDCOM import.
+12. Automatic cross-batch inference from scene similarity.
+13. Pet recognition.
+
+**Browsing**
+14. Timeline and map views.
+15. Natural-language search.
+16. Comments, reactions, voice dictation of context.
+
+**Privacy and operations**
+17. Hide-in-vault: a tagged person restricts who inside the family can see a photo.
+18. Email notifications for share requests and digests.
+19. Second backup target outside Cloudflare.
+20. Sensitive-content flag that blocks sharing by default.
+21. Multiple families (multi-tenant).
+22. Mobile or native scanning companion.
+
+## 6. Constraints
+
+- **Scanner.** The Z300 has no Linux driver. Vendor software is Windows and macOS only. Ingest is a watched folder, so any program that writes image files into the inbox works.
+- **Homelab.** 4-core i5-6600, no GPU, about 6 GB RAM available, 44 GB disk free. CPU-only models. Originals are not kept locally once the upload is verified.
+- **Claude Code** runs on the existing subscription, so it is rate-limited and not billed per photo. Work is batched and queued.
+- **Jev** image input is labeled not production-grade by TypeSafe. Jev answers are advisory and the pipeline must work with Jev turned off.
+- **Identity** comes only from local face embeddings plus human confirmation. No LLM is asked to identify a person from a face.
+
+## 7. Verify before building M0 (hands-on, about 30 minutes)
+
+1. The vendor app runs on the scan-station computer. Try the Mac first. Fallback is a Windows VM.
+2. It scans on insert without a click per print and saves straight to a chosen folder.
+3. Output formats, and whether auto-enhance can be switched off.
+4. Real optical resolution (sources conflict: 300 or 600 dpi) and seconds per print at each.
+5. Jev accuracy on 20 real scans for the M3 questions.
+
+## 8. MVP success test
+
+In one sitting, scan a 50-print batch with one paragraph of context. The next day every photo has a caption, category, date range and place, faces are named or counted, and review takes under 2 minutes per 10 photos. One family member other than the admin signs in, names a face and sets a sharing preference. A share link shows only permitted photos.
+
+## 9. Scope lock
+
+`LOCKED: no`
+
+When Neil locks the MVP:
+
+- Sections 4 and 5 are frozen.
+- A new idea is filed as a GitHub issue labeled `post-mvp`. It is not implemented and not designed into the code.
+- Only Neil can add to the MVP, by saying "override MVP lock: <feature>". Each override is recorded in section 10.
+- Not scope changes: bug fixes, work needed to meet the acceptance criteria in section 4, refactors with no new behavior.
+- Triage of `post-mvp` issues starts after the section 8 test passes.
+
+## 10. Change log
+
+| Date | Change | By |
+|---|---|---|
+| 2026-12-18 | Draft v0.1. Decided: name Recollect, standing-preference egress, private GitHub repo, watched-folder ingest. | Neil |

@@ -1,0 +1,243 @@
+# Recollect: Design
+
+**Status:** DRAFT v0.1 (2026-12-18). Follows `SPEC.md`. Field catalog is in `METADATA.md`.
+
+## 1. System overview
+
+```
+ Scan station (Mac or Windows)      Homelab (Linux, always on)              Cloudflare
++------------------------+  share  +------------------------------+  HTTPS  +---------------------------+
+| Plustek Z300           | ------> | inbox/   watched folder      | ------> | Worker   API, auth, images|
+| vendor app saves scans |         | recollectd                   |         | D1       catalog and jobs |
++------------------------+         |   1 ingest      2 local ML   | <------ | R2       originals, copies|
+                                   |   3 Jev calls   4 claude -p  |  polls  | Access   family sign-in   |
+ Browser (any device) ------------------------------------------------------> | Web UI   static assets    |
+                                   +------------------------------+         +---------------------------+
+```
+
+Three rules hold the system together:
+
+1. **The homelab only makes outbound HTTPS calls.** It polls for work. No tunnel, no inbound port.
+2. **D1 is the source of truth for the catalog and R2 for originals.** Everything on the homelab is a cache that can be rebuilt.
+3. **The browser never talks to the homelab.**
+
+## 2. Components
+
+### 2.1 Scan station
+
+The vendor app saves each scan into a network share that is the homelab's `inbox/` folder. The ingest contract is: a complete JPEG, PNG or TIFF file appears in `inbox/`. Any producer satisfies it, including a future driver or a flatbed.
+
+### 2.2 recollectd (homelab daemon)
+
+Python 3.12, managed with uv, run as a systemd user service. Parts:
+
+- **Watcher.** inotify on `inbox/`. Waits until the file size is stable, then asks the Worker which batch is active. No active batch means the photo goes to an "Unsorted" batch.
+- **Pipeline.** Stages 0 to 4 in section 3.
+- **Job runner.** Polls the Worker for cloud-initiated work (enrich a batch, re-pass, re-match). Protocol copied from voygent-lite research jobs: `next`, `claim` with a claim token, heartbeat, `result`, `fail`, `requeue`. Every write is conditional on the claim token, so a stale runner cannot overwrite a newer one.
+- **Claude runner.** Spawns `claude -p` per chunk of photos (section 3.4).
+- **Local state.** SQLite file with face embeddings, image embeddings, perceptual hashes and a stage cache. Working copies of images in `work/`.
+
+### 2.3 Cloudflare Worker
+
+TypeScript, Hono, wrangler. One Worker serves the API, the image routes, share links and the static web UI. Bindings: D1 (catalog and jobs), R2 (private bucket).
+
+| Caller | Auth | Routes |
+|---|---|---|
+| Browser | Cloudflare Access JWT | `/api/*` for batches, photos, faces, people, places, events, albums, shares, egress, notes. `/img/:kind/:photo_id` |
+| Homelab | Service token, plus claim token on job writes | `/agent/active-batch`, `/agent/photos`, `/agent/faces`, `/agent/assertions`, `/agent/jobs/*` |
+| Outside viewer | Share token in the URL | `/s/:token`, `/s/:token/img/:photo_id` |
+
+The homelab uploads originals through the Worker (`PUT /agent/photos/:id/original`, streamed to R2), so there is one credential and one code path.
+
+### 2.4 Web UI
+
+React and Vite, built to static assets served by the Worker. Screens: gallery, batch (context, live strip, progress), review (faces, then facts), person, place, album, sharing preferences. During scanning the batch screen polls every 2 seconds for new thumbnails.
+
+## 3. Processing pipeline
+
+Each stage is cheaper than the next, and later stages only get what earlier ones could not settle.
+
+| Stage | Runs on | Marginal cost | Produces |
+|---|---|---|---|
+| 0 Deterministic | Homelab code | $0 | sha256, perceptual hash, pixel size, print size from pixels and dpi, rotation, web (2048 px) and thumb (400 px) copies, analysis copy (1024 px), blur score, color statistics |
+| 1 Local ML | Homelab CPU | $0 | Faces with boxes, embeddings and age estimates, matches against known people, image embedding for similar-photo lookup |
+| 2 Jev | TypeSafe API | about $0.0001 per photo | Typed answers with probabilities: category, color type, indoor or outdoor, date stamp present, looks like a back, studio or snapshot, occasion |
+| 3 Claude Code | Homelab, `claude -p` | $0, rate-limited | Caption, description, date range with evidence, place with evidence, event, tags, transcriptions, open questions |
+| 4 Commit | Worker | $0 | Assertions in D1, sidecar JSON in R2, album and count updates |
+
+### 3.1 Stage 0 details
+
+- A photo whose perceptual hash matches an earlier one is flagged `duplicate_of` for the reviewer and skips stages 2 and 3.
+- Print size in inches comes from pixels divided by dpi. Print format is dating evidence (square 3.5 inch prints, 3.5 by 5, 4 by 6).
+
+### 3.2 Stage 1: faces and similarity
+
+- **Models.** InsightFace `buffalo_l` on ONNX Runtime CPU: SCRFD detector, ArcFace 512-dimension embeddings, age estimate. OpenCLIP ViT-B/32 for the whole-image embedding. Both fit in under 2 GB of RAM. Expected 1 to 2 seconds per photo on this CPU. That figure is an estimate to measure in M2.
+- **License.** The `buffalo_l` weights are for non-commercial research use. That fits a private family archive and must be replaced before any commercial use.
+- **Detection** runs on the 2048 px copy because faces in old group photos are small.
+- **Matching.** A person's gallery is every confirmed face of theirs, each with the date range of its photo. The score is the best cosine similarity against that gallery, preferring samples within 10 years of the photo's estimated date, because a child and the same person as an adult match poorly.
+- **Priors.** People named in the batch context get a lower threshold. People who cannot be in the photo (not yet born, or died before the date range) are excluded.
+- **Outcome.** At or above the suggest threshold the face is `suggested`. Below it the face is `unknown`. Nothing is auto-confirmed in the MVP. Thresholds are tuned on the family's own confirmed faces after the first batches.
+- **Similar photos.** The 3 nearest already-reviewed photos by image embedding are passed to stage 3 with their accepted metadata. This is how earlier work informs new photos without any model training.
+
+### 3.3 Stage 2: Jev
+
+- One request per photo with the 1024 px JPEG and all questions together. Endpoint `POST https://api.typesafe.ai/v1/systemone`, header `TypeSafe-Danger-Zone-Images: true`, key in `TYPESAFE_API_KEY`.
+- Question types: Noul (yes or no probability) for `is_photo_back`, `has_people`, `has_date_stamp`, `has_text_or_handwriting`, `is_indoor`, `is_studio_portrait`, `is_damaged`. Choice for `category`, `color_type`, `occasion`.
+- Price is $0.021 per million input tokens through 2026-12-31 and $0.042 after. A 1024 px image is roughly 2,000 tokens, so about $0.0001 per photo. The token figure is an estimate.
+- **Use of answers.** High-probability answers become assertions for simple fields. `is_photo_back` raises a flag for the reviewer and switches stage 3 to transcription only. Everything is passed to stage 3 as evidence.
+- **Trust.** TypeSafe labels image input as not production-grade. Thresholds are set only after measuring on a labeled set of real scans, following `~/dev/jev-usage-notes-from-voygent.md`. With Jev off, stage 3 answers the same questions.
+
+### 3.4 Stage 3: Claude Code
+
+- The daemon is the orchestrator. It splits a batch into chunks of about 10 photos and runs one `claude -p` session per chunk, one at a time, then one reconcile session per batch that checks dates, places and events for consistency across the batch.
+- **Input per chunk:** batch context and priors, the relevant people (with birth years and relationships), the place record, known events in the date range, per-photo results of stages 0 to 2 (matched names, age estimates, Jev answers, print size), and the similar-photo metadata from 3.2. Images are the 1024 px copies in the session's working folder.
+- **Output:** strict JSON per photo, validated by the daemon against a schema. One repair turn if invalid. Fields become assertions with source `claude`, a confidence and an evidence list.
+- **Prompt rules:** do not identify anyone from a face, use the supplied face matches, estimating apparent age is fine, state the evidence for every date and place, say "unknown" instead of guessing.
+- **Spawn.** Copy the voygent-lite runner: `claude -p --output-format stream-json --model sonnet --strict-mcp-config --mcp-config <job mcp> --permission-mode dontAsk --setting-sources "" --no-session-persistence --system-prompt <agents/enrich.md>`, with tools limited to reading the working folder and a local `job` MCP server that submits results. The Claude process holds no credentials. Re-check the flags against the installed CLI when implementing.
+- **Models.** Sonnet for chunk and reconcile sessions. Haiku for transcription-only photos. The `Agent` tool is enabled only for reconcile and re-pass sessions, with subagents pinned to sonnet or haiku.
+- **Limits.** A usage-limit hit requeues the job and pauses the runner until the reset time.
+
+### 3.5 Stage 4: commit
+
+Results are written as assertions (section 4.2). The Worker recomputes the current best value per field, updates the face counts and review status, and rewrites the photo's sidecar JSON in R2.
+
+## 4. Data model (D1)
+
+### 4.1 Tables
+
+| Table | Holds |
+|---|---|
+| `users` | email, role (admin, member), linked `person_id` |
+| `people` | names, nicknames, other names, birth and death date ranges, steward, egress preference, notes |
+| `relationships` | person A, person B, type (parent, spouse) |
+| `places` | name, kind, address, city, county, state, country, lat, lon, precision, parent place, notes |
+| `person_places` | person, place, relation (lived, worked, school, visited), date range |
+| `events` | name, type, date range, place, notes |
+| `batches` | title, context text, parsed priors, physical source, status, created by |
+| `photos` | batch, sequence, hashes, R2 keys, pixel and print size, dpi, back-of link, status, counts, and the current best values for fast gallery queries |
+| `faces` | photo, box, detection score, person, status, match score, age estimate, confirmed by |
+| `assertions` | one row per claimed fact (section 4.2) |
+| `notes` | free-text memories and "remembered something" notes on any record |
+| `albums`, `album_photos` | manual and automatic albums |
+| `egress_overrides` | per photo and person: allow or deny |
+| `egress_requests` | pending "ask me" approvals |
+| `shares` | hashed token, target, expiry, revoked, allow download |
+| `jobs` | kind, status, payload, progress, result, claim token, heartbeat, attempts |
+| `audit_log` | who did what: tags, permission changes, shares, downloads |
+
+Face and image embeddings stay in the homelab SQLite file. They can be recomputed from the originals and the stored face boxes.
+
+### 4.2 Assertions
+
+Every non-deterministic fact is an assertion:
+
+```
+subject (photo, face or batch) + field + value
+source:      user | batch_context | rule | face_match | jev | claude
+confidence:  0 to 1
+evidence:    list (for example "border stamp JUL 72", "ages of two identified children")
+status:      proposed | accepted | rejected | superseded
+locked:      true once a person accepts or edits it
+inputs_hash: hash of everything the claim was derived from
+```
+
+Resolution per field: a locked assertion wins. Otherwise the highest-ranked source wins (user, batch context, rule, face match, Claude, Jev), then the highest confidence. The winner is copied to the `photos` row. History is kept, so the UI can show why the app believes something.
+
+## 5. Learning and re-pass
+
+The app does not train models. It learns by growing three things: the face gallery, the entity records, and the set of reviewed photos used for similar-photo lookup. A re-pass spreads new knowledge in three levels, cheapest first:
+
+| Level | Trigger example | What happens | Cost |
+|---|---|---|---|
+| 1 Link | Address added to the Thornton house | Every photo linked to that place shows it. Nothing is copied, so nothing needs updating. | Instant, free |
+| 2 Re-match | Neighbor kid added and tagged in one photo | Unknown faces are re-matched, starting with the same batch, then the same place and period, then everything | Seconds to minutes, free |
+| 3 Re-reason | Date range of the batch corrected | Claude re-evaluates photos whose `inputs_hash` changed and proposes new assertions. Locked fields are untouched. | Queued, rate-limited |
+
+"I remembered something" flow: the note text is parsed by Claude into proposed record changes. The user confirms them on one screen. Levels 1 to 3 then run, and the batch screen lists the photos that changed. Each re-pass has a photo cap so one note cannot consume the day's Claude usage.
+
+## 6. Privacy, auth and egress
+
+- **Sign-in.** Cloudflare Access with an allow-list of family emails. The Worker verifies the Access JWT on every request and maps the email to a `users` row.
+- **Inside the vault.** Every signed-in member can see every photo in the MVP.
+- **Egress** means a share link, an original download or an album export. The check runs at view time, so a changed preference or a revoked link takes effect immediately:
+
+```
+for each face in the photo with status confirmed or suggested:
+    decision = per-photo override for that person, else the person's standing preference
+               (set by the person, or by their steward if they have no account)
+    never or deny -> BLOCKED
+    ask me        -> PENDING, creates a request for that person
+if nothing blocked or pending -> ALLOWED
+```
+
+- Suggested faces count as tagged, so an unreviewed match cannot leak a photo. Unidentified faces do not block.
+- An album share link shows only the photos that are currently allowed.
+- **Images.** The R2 bucket has no public access. The Worker streams images after the auth or share check. Share links serve the web-size copy unless download is allowed.
+- **Share tokens** are 128-bit random values stored hashed, expiring after 30 days by default.
+- **Third parties.** Jev receives a 1024 px copy of each photo. Claude receives 1024 px copies and the names, birth years and relationships of the relevant people. Nothing else leaves the homelab and Cloudflare. Family members should be told this.
+- **Audit.** Tag changes, preference changes, share creation and downloads are logged.
+
+## 7. Storage
+
+```
+R2 (private)                         Homelab
+originals/{photo_id}.{ext}           inbox/                 incoming scans
+web/{photo_id}.webp                  work/{photo_id}/       analysis copies
+thumb/{photo_id}.webp                state.db               embeddings, hashes, cache
+sidecar/{photo_id}.json
+```
+
+- The original is stored exactly as scanned. A local original is deleted only after the R2 copy's checksum is verified.
+- The sidecar is a full metadata snapshot, rewritten on change. With originals and sidecars alone the archive is readable without the app.
+- R2 is the only durable copy of the scans in the MVP. The prints remain the last-resort backup. A second backup target is parked issue 19.
+
+## 8. Cost model
+
+| Item | Per photo | 10,000 photos |
+|---|---|---|
+| Jev (2027 price) | about $0.0001 | about $1 to $2 once |
+| R2 storage at about 5 MB per original | about $0.00008 per month | about $0.60 per month after the free 10 GB |
+| Local ML, Claude Code | $0 | $0 (subscription, rate-limited) |
+| Workers, D1, Access | $0 | within existing plan limits |
+
+Figures for Jev tokens and file size are estimates to confirm in M0 and M3.
+
+## 9. Decisions
+
+| # | Decision | Reason |
+|---|---|---|
+| D1 | Ingest by watched folder | No Linux driver for the Z300. Keeps the app independent of how files are produced. |
+| D2 | Homelab polls a D1 job table | Proven in voygent-lite. No tunnel or inbound exposure. |
+| D3 | Catalog in D1, files in R2, homelab is cache | One source of truth. Homelab disk is small. |
+| D4 | Facts stored as assertions with provenance | Lets AI propose freely without overwriting people, and makes re-pass safe. |
+| D5 | Identity from local embeddings plus confirmation | Free, private, and LLMs are not suited to identifying private individuals. |
+| D6 | Cloudflare Access for sign-in | No custom auth code. |
+| D7 | Python daemon, TypeScript Worker, React UI | Python for the ML libraries. Worker stack matches voygent-lite. |
+| D8 | Jev is advisory and optional | Its image input is not production-grade. |
+| D9 | Egress checked at view time, suggested faces count | Fails closed. |
+
+## 10. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Vendor app does not run on the Mac, or needs a click per scan | Test first (SPEC section 7). Fallback: Windows VM. |
+| Jev image answers are weak on old black-and-white prints | Fixture test before use. Pipeline works without Jev. |
+| Face matching is poor on small, blurry or decades-apart faces | Review is designed in. Galleries prefer samples near the photo's date. |
+| Claude usage limits slow large batches | Queue with pause and resume. Chunks of 10. Re-pass caps. |
+| Single storage provider | Sidecars and originals are portable. Second backup is parked issue 19. |
+| Homelab disk is 80% full | Delete local originals after verified upload. Keep only 1024 px analysis copies. |
+| Face model license is non-commercial | Fine for family use. Recorded here for any later change of purpose. |
+
+## 11. Build order and rough effort
+
+Estimates are unmeasured and assume Claude Code does the implementation in focused sessions.
+
+| Slice | Effort |
+|---|---|
+| M0 Scan to vault | 1 to 2 days |
+| M1 Batches with context | 1 day |
+| M2 People | 2 to 3 days |
+| M3 Enrichment | 2 to 3 days |
+| M4 Albums and sharing | 2 days |
+| M5 Re-pass | 1 to 2 days |
