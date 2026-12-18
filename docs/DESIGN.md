@@ -1,14 +1,14 @@
 # Recollect: Design
 
-**Status:** DRAFT v0.1 (2026-12-18). Follows `SPEC.md`. Field catalog is in `METADATA.md`.
+**Status:** v1.0 (2026-12-18), MVP locked. Follows `SPEC.md`. Field catalog is in `METADATA.md`.
 
 ## 1. System overview
 
 ```
- Scan station (Mac or Windows)      Homelab (Linux, always on)              Cloudflare
-+------------------------+  share  +------------------------------+  HTTPS  +---------------------------+
-| Plustek Z300           | ------> | inbox/   watched folder      | ------> | Worker   API, auth, images|
-| vendor app saves scans |         | recollectd                   |         | D1       catalog and jobs |
+ Plustek Z300                       Homelab (Linux, always on)              Cloudflare
++------------------------+   USB   +------------------------------+  HTTPS  +---------------------------+
+| sheet-fed photo        | ------> | scan loop -> inbox/ folder   | ------> | Worker   API, auth, images|
+| scanner                |         | recollectd                   |         | D1       catalog and jobs |
 +------------------------+         |   1 ingest      2 local ML   | <------ | R2       originals, copies|
                                    |   3 Jev calls   4 claude -p  |  polls  | Access   family sign-in   |
  Browser (any device) ------------------------------------------------------> | Web UI   static assets    |
@@ -25,7 +25,7 @@ Three rules hold the system together:
 
 ### 2.1 Scan station
 
-The vendor app saves each scan into a network share that is the homelab's `inbox/` folder. The ingest contract is: a complete JPEG, PNG or TIFF file appears in `inbox/`. Any producer satisfies it, including a future driver or a flatbed.
+The scanner is plugged into the homelab and driven by the community Linux SANE backend (clone at `~/dev/plustek-ephoto-z300`, pinned to a reviewed commit). A scan loop calls `scanimage` whenever a print is inserted and writes the result into `inbox/`. The ingest contract is: a complete JPEG, PNG or TIFF file appears in `inbox/`. Any producer satisfies it, so the vendor app on a Mac or Windows machine saving into a network share remains a fallback.
 
 ### 2.2 recollectd (homelab daemon)
 
@@ -69,6 +69,7 @@ Each stage is cheaper than the next, and later stages only get what earlier ones
 
 - A photo whose perceptual hash matches an earlier one is flagged `duplicate_of` for the reviewer and skips stages 2 and 3.
 - Print size in inches comes from pixels divided by dpi. Print format is dating evidence (square 3.5 inch prints, 3.5 by 5, 4 by 6).
+- The scanner returns the full sheet width (2550 px at 300 dpi) with the print on a dark background. Stage 0 crops to the print with a small margin and stores that lossless crop as the original.
 
 ### 3.2 Stage 1: faces and similarity
 
@@ -207,7 +208,7 @@ Figures for Jev tokens and file size are estimates to confirm in M0 and M3.
 
 | # | Decision | Reason |
 |---|---|---|
-| D1 | Ingest by watched folder | No Linux driver for the Z300. Keeps the app independent of how files are produced. |
+| D1 | Ingest by watched folder | The scanner depends on a young community driver. A folder contract keeps the app independent of how files are produced. |
 | D2 | Homelab polls a D1 job table | Proven in voygent-lite. No tunnel or inbound exposure. |
 | D3 | Catalog in D1, files in R2, homelab is cache | One source of truth. Homelab disk is small. |
 | D4 | Facts stored as assertions with provenance | Lets AI propose freely without overwriting people, and makes re-pass safe. |
@@ -221,7 +222,7 @@ Figures for Jev tokens and file size are estimates to confirm in M0 and M3.
 
 | Risk | Mitigation |
 |---|---|
-| Vendor app does not run on the Mac, or needs a click per scan | Test first (SPEC section 7). Fallback: Windows VM. |
+| Community Linux backend is unreliable or scans poorly on this unit | First test scan worked. Calibration is slice MC. Review before updating the pinned commit. Fallback: vendor app on the Mac. |
 | Jev image answers are weak on old black-and-white prints | Fixture test before use. Pipeline works without Jev. |
 | Face matching is poor on small, blurry or decades-apart faces | Review is designed in. Galleries prefer samples near the photo's date. |
 | Claude usage limits slow large batches | Queue with pause and resume. Chunks of 10. Re-pass caps. |
@@ -241,3 +242,4 @@ Estimates are unmeasured and assume Claude Code does the implementation in focus
 | M3 Enrichment | 2 to 3 days |
 | M4 Albums and sharing | 2 days |
 | M5 Re-pass | 1 to 2 days |
+| MC Scanner calibration | 1 to 2 days, alongside M0 |

@@ -1,6 +1,6 @@
 # Recollect: Metadata Catalog
 
-**Status:** DRAFT v0.1 (2026-12-18). Every field the app tries to backfill for a scanned print.
+**Status:** v1.0 (2026-12-18), MVP locked. Every field the app tries to backfill for a scanned print.
 
 ## Conventions
 

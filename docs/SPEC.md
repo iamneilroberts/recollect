@@ -1,6 +1,6 @@
 # Recollect: Product Spec
 
-**Status:** DRAFT v0.1 (2026-12-18). MVP not yet locked. See section 9.
+**Status:** v1.0, MVP **locked** 2026-12-18. See section 9.
 
 ## 1. Purpose
 
@@ -25,7 +25,7 @@ Turn a large collection of family prints (early 1900s to early 2010s) into a pri
 
 ## 4. MVP scope
 
-Six slices, built in order. Each is usable on its own.
+Seven slices. M0 to M5 are built in order and each is usable on its own. MC was added by override.
 
 ### M0. Scan to vault
 
@@ -73,12 +73,21 @@ Six slices, built in order. Each is usable on its own.
 - After a change: linked photos show the new facts immediately, face matching re-runs locally, and Claude re-evaluates only the photos whose evidence changed. It proposes changes and never touches locked fields.
 - **Done when:** adding the street address to the Thornton house updates every photo linked to that place, adding the neighbor kid as a new person and tagging one face produces suggestions in other photos from that place and period, and the app reports which photos changed.
 
+### MC. Scanner calibration (added by override, 2026-12-18)
+
+Done before any print is scanned for keeps. Can run alongside M0.
+
+- The Linux driver uses this unit's own analog gain and offset values, read from the scanner, instead of values hard-coded from another unit (upstream issue 5).
+- The two vertical lines seen in the first test scan are diagnosed: clean the glass, rescan, and compare with the vendor app if they remain. A fix is in scope only if the cause is calibration data the driver can read or apply.
+- The change is kept as a patch on a fork of the GPL driver, pinned to a reviewed commit.
+- **Done when:** the first test print, rescanned at 300 dpi with enhancement off, has under 0.1% of pixels with a channel at 255 inside the print (first test: 1.42%), and the cause of the vertical lines is recorded with either a fix or the reason it is not a calibration problem.
+
 ## 5. Out of MVP (parked)
 
-After the lock, each item becomes a GitHub issue labeled `post-mvp`.
+Each item is a GitHub issue labeled `post-mvp`, with the same number as here.
 
 **Scanning**
-1. Open-source Linux and macOS driver for the Plustek ePhoto Z300. Separate repo. Starts with a time-boxed chipset check.
+1. Driver improvements beyond calibration (slice MC): the gear-noise issue, auto-trim accuracy, and offering our changes to the upstream GPL driver.
 2. Direct scanner control from the app (start, stop, resolution).
 3. Flatbed ingest through SANE for fragile or oversized prints.
 4. Automatic pairing of photo backs without confirmation.
@@ -111,7 +120,7 @@ After the lock, each item becomes a GitHub issue labeled `post-mvp`.
 
 ## 6. Constraints
 
-- **Scanner.** The Z300 has no Linux driver. Vendor software is Windows and macOS only. Ingest is a watched folder, so any program that writes image files into the inbox works.
+- **Scanner.** The unit is USB ID 07b3:143d. Plustek ships Windows and macOS software only. The scan station is the homelab, using the community SANE backend `bosstschopp-star/plustek-ephoto-z300`, reviewed and tested at commit 23846c4. The backend is young and has few users, so it stays pinned to a reviewed commit. Ingest is a watched folder, so any program that writes image files into the inbox works.
 - **Homelab.** 4-core i5-6600, no GPU, about 6 GB RAM available, 44 GB disk free. CPU-only models. Originals are not kept locally once the upload is verified.
 - **Claude Code** runs on the existing subscription, so it is rate-limited and not billed per photo. Work is batched and queued.
 - **Jev** image input is labeled not production-grade by TypeSafe. Jev answers are advisory and the pipeline must work with Jev turned off.
@@ -119,8 +128,8 @@ After the lock, each item becomes a GitHub issue labeled `post-mvp`.
 
 ## 7. Verify before building M0 (hands-on, about 30 minutes)
 
-1. The vendor app runs on the scan-station computer. Try the Mac first. Fallback is a Windows VM.
-2. It scans on insert without a click per print and saves straight to a chosen folder.
+1. Done 2026-12-18. The scan station is the homelab with the community Linux backend. One test scan worked. Fallback: the Mac with the vendor app.
+2. The scan station scans on insert without a click per print and saves straight to a chosen folder.
 3. Output formats, and whether auto-enhance can be switched off.
 4. Real optical resolution (sources conflict: 300 or 600 dpi) and seconds per print at each.
 5. Jev accuracy on 20 real scans for the M3 questions.
@@ -131,9 +140,9 @@ In one sitting, scan a 50-print batch with one paragraph of context. The next da
 
 ## 9. Scope lock
 
-`LOCKED: no`
+`LOCKED: yes` (2026-12-18, by Neil)
 
-When Neil locks the MVP:
+Rules while locked:
 
 - Sections 4 and 5 are frozen.
 - A new idea is filed as a GitHub issue labeled `post-mvp`. It is not implemented and not designed into the code.
@@ -146,3 +155,6 @@ When Neil locks the MVP:
 | Date | Change | By |
 |---|---|---|
 | 2026-12-18 | Draft v0.1. Decided: name Recollect, standing-preference egress, private GitHub repo, watched-folder ingest. | Neil |
+| 2026-12-18 | Scanner facts corrected: unit is 07b3:143d and community Linux backends exist. Parked item 1 reworded. | Claude, from research |
+| 2026-12-18 | Override: scanner calibration added to the MVP as slice MC. Parked item 1 narrowed to the remaining driver work. | Neil |
+| 2026-12-18 | MVP locked, v1.0. Parked items filed as issues 1 to 22. | Neil |

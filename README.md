@@ -8,4 +8,4 @@ Scan a batch, say what you remember about it, and Recollect works out who, when,
 - `docs/DESIGN.md`: architecture, processing pipeline, data model, privacy
 - `docs/METADATA.md`: every field the app tries to backfill
 
-Status: design draft. No code yet.
+Status: MVP locked 2026-12-18. No code yet.
