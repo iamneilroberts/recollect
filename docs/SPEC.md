@@ -140,9 +140,9 @@ Each item is a GitHub issue labeled `post-mvp`, with the same number as here.
 ## 7. Verify before building M0 (hands-on, about 30 minutes)
 
 1. Done 2026-12-18. The scan station is the homelab with the community Linux backend. One test scan worked. Fallback: the Mac with the vendor app.
-2. The scan station scans on insert without a click per print and saves straight to a chosen folder.
-3. Output formats, and whether auto-enhance can be switched off.
-4. Real optical resolution (sources conflict: 300 or 600 dpi) and seconds per print at each.
+2. Done 2026-12-18. The scan station scans on insert without a click per print and saves straight to a chosen folder: `~/recollect-calibration/scripts/watch-scan.sh` checks the paper sensor once a second. 3 prints in a row became 3 files with no command per print.
+3. Done 2026-12-18. Output through `scanimage`: PNG, TIFF, JPEG, PNM or PDF. All our scans are PNG: RGB, 8 bits per channel, 300 or 600 dpi stored in the file, color mode only. Auto-enhance (tone curve and sharpening) switches off with `--enhance=no`, and every test scan used that. With enhance off, the driver still fills the sensor segment gaps at 300 dpi (green and blue interpolated in every 42nd column), aligns the color lines, mirrors, and trims the dark lead-in (`--trim=no` keeps it).
+4. Partly done 2026-12-18. Beach print (4x6), start to file written: 300 dpi 4.6 s (5.8 MB PNG), 600 dpi 24.9 s (21 MB PNG; about 14 s of that is the scanner, the rest is processing and PNG encoding). 600 dpi is real sampling, not an enlarged 300 dpi image. How much more detail it resolves on prints is not settled: a fine-line test chart is needed.
 5. Jev accuracy on 20 real scans for the M3 questions.
 
 ## 8. MVP success test
