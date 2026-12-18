@@ -1,0 +1,3 @@
+# Copy to .dev.vars (gitignored) for `wrangler dev`. Dev values only.
+# In production AGENT_KEY is a Worker secret: `wrangler secret put AGENT_KEY`.
+AGENT_KEY=dev-agent-key-change-me

@@ -31,6 +31,7 @@ class Uploader:
         r = self._req("POST", "/agent/photos", json={
             "sha256": p.sha256, "ext": p.ext, "bytes": p.bytes, "width": p.width,
             "height": p.height, "dpi": p.dpi, "source_name": source_name,
+            "print_w_in": p.print_w_in, "print_h_in": p.print_h_in,
         }).json()
         pid = r["id"]
         if r.get("status") == "ready":

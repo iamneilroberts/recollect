@@ -39,7 +39,7 @@ Only the M0 columns. Later slices add columns by migration.
 
 ## Agent routes (homelab)
 
-1. `POST /agent/photos` JSON `{sha256, ext:"png"|"jpg"|"tif", bytes, width, height, dpi|null, source_name}`.
+1. `POST /agent/photos` JSON `{sha256, ext:"png"|"jpg"|"tif", bytes, width, height, dpi|null, source_name, print_w_in|null, print_h_in|null}`. Width and height are the scan's; the print size in inches comes from the daemon's crop.
    Returns `{id, status}`. Same sha256 again returns the existing row (idempotent). Row starts `uploading`. `id` is a ULID-style sortable id.
 2. `PUT /agent/photos/:id/original` raw body, `Content-Type` image/png, image/jpeg or image/tiff. Streamed to R2 `originals/{id}.{ext}` with R2's `sha256` integrity option set to the row's sha256, so R2 refuses a mismatch. Refused (409) once the row is `ready`: originals are immutable.
 3. `PUT /agent/photos/:id/web` and `PUT /agent/photos/:id/thumb`, `Content-Type: image/webp`. Stored at `web/{id}.webp`, `thumb/{id}.webp`.
