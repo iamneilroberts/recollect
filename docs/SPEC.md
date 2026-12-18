@@ -131,7 +131,7 @@ Each item is a GitHub issue labeled `post-mvp`, with the same number as here.
 
 ## 6. Constraints
 
-- **Scanner.** The unit is USB ID 07b3:143d. Plustek ships Windows and macOS software only. The scan station is the homelab, using the community SANE backend `bosstschopp-star/plustek-ephoto-z300`, reviewed and tested at commit 23846c4. The backend is young and has few users, so it stays pinned to a reviewed commit. Ingest is a watched folder, so any program that writes image files into the inbox works.
+- **Scanner.** The unit is USB ID 07b3:143d. Plustek ships Windows and macOS software only. The scan station is the homelab, using the community SANE backend `bosstschopp-star/plustek-ephoto-z300`, reviewed and tested at commit 23846c4. The scan station runs our fork `iamneilroberts/plustek-ephoto-z300`, branch `recollect/afe-from-flash`, pinned at commit a082085: upstream 23846c4 plus slice MC's patch, which uses this unit's own AFE gain and offset from flash (reviewed). The backend is young and has few users, so it stays pinned to a reviewed commit. Ingest is a watched folder, so any program that writes image files into the inbox works.
 - **Homelab.** 4-core i5-6600, no GPU, about 6 GB RAM available, 44 GB disk free. CPU-only models. Originals are not kept locally once the upload is verified.
 - **Claude Code** runs on the existing subscription, so it is rate-limited and not billed per photo. Work is batched and queued.
 - **Jev** image input is labeled not production-grade by TypeSafe. Jev answers are advisory and the pipeline must work with Jev turned off.
@@ -170,3 +170,4 @@ Rules while locked:
 | 2026-12-18 | Override: scanner calibration added to the MVP as slice MC. Parked item 1 narrowed to the remaining driver work. | Neil |
 | 2026-12-18 | MVP locked, v1.0. Parked items filed as issues 1 to 22. | Neil |
 | 2026-12-18 | Override: remote upload added to the MVP as slice MR. Issue 23 closed. | Neil |
+| 2026-12-18 | Section 6: scan station pinned to fork commit a082085 (slice MC calibration patch). | Claude, after slice MC |
