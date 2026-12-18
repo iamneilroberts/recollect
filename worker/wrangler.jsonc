@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "recollect",
-      "database_id": "REPLACE_AT_DEPLOY",
+      "database_id": "c2bbb539-ee5a-4002-953b-5b444f30c7e1",
       "migrations_dir": "migrations"
     }
   ],
