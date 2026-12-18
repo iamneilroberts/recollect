@@ -8,3 +8,4 @@ dist/
 *.db
 inbox/
 work/
+.claude/worktrees/
