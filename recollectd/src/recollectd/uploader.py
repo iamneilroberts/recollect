@@ -1,0 +1,46 @@
+"""Client side of the /agent routes (contract steps 1-4)."""
+import httpx
+
+from recollectd.config import Config
+from recollectd.stage0 import CONTENT_TYPE, Prepared
+
+
+class UploadError(Exception):
+    pass
+
+
+class Uploader:
+    def __init__(self, cfg: Config, client: httpx.Client | None = None):
+        self.cfg = cfg
+        self.http = client or httpx.Client(timeout=httpx.Timeout(30.0, read=300.0))
+        self.headers = {
+            "CF-Access-Client-Id": cfg.client_id,
+            "CF-Access-Client-Secret": cfg.client_secret,
+            "Authorization": f"Bearer {cfg.agent_key}",
+        }
+
+    def _req(self, method: str, path: str, **kw) -> httpx.Response:
+        r = self.http.request(method, self.cfg.url + path, headers={**self.headers, **kw.pop("headers", {})}, **kw)
+        if r.status_code >= 400:
+            raise UploadError(f"{method} {path} -> {r.status_code} {r.text[:200]}")
+        return r
+
+    def upload(self, p: Prepared, source_name: str) -> str:
+        """Returns the photo id once the Worker reports it ready with our sha256.
+        Raises UploadError / httpx.HTTPError on any failure."""
+        r = self._req("POST", "/agent/photos", json={
+            "sha256": p.sha256, "ext": p.ext, "bytes": p.bytes, "width": p.width,
+            "height": p.height, "dpi": p.dpi, "source_name": source_name,
+        }).json()
+        pid = r["id"]
+        if r.get("status") == "ready":
+            return pid
+        for kind, path, ctype in (("original", p.original, CONTENT_TYPE[p.ext]),
+                                  ("web", p.web, "image/webp"),
+                                  ("thumb", p.thumb, "image/webp")):
+            self._req("PUT", f"/agent/photos/{pid}/{kind}", content=path.read_bytes(),
+                      headers={"Content-Type": ctype})
+        c = self._req("POST", f"/agent/photos/{pid}/complete").json()
+        if c.get("status") != "ready" or c.get("sha256") != p.sha256:
+            raise UploadError(f"complete returned {c!r}, expected ready with sha256 {p.sha256}")
+        return pid

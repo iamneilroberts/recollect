@@ -1,0 +1,65 @@
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from recollectd.config import Config
+
+
+class Fake:
+    def __init__(self):
+        self.requests = []  # (method, path, headers, body)
+        self.existing_ready = False
+        self.complete_status = 200
+        self.complete_sha = None  # override
+        self.sha = None
+
+
+@pytest.fixture
+def fake():
+    st = Fake()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+
+        def _do(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n)
+            st.requests.append((self.command, self.path, dict(self.headers), body))
+            out, code = {}, 200
+            if self.path == "/agent/photos":
+                st.sha = json.loads(body)["sha256"]
+                out = {"id": "01TEST", "status": "ready" if st.existing_ready else "uploading"}
+            elif re.fullmatch(r"/agent/photos/01TEST/(original|web|thumb)", self.path):
+                out = {}
+            elif self.path == "/agent/photos/01TEST/complete":
+                code = st.complete_status
+                out = {"id": "01TEST", "status": "ready", "sha256": st.complete_sha or st.sha}
+            else:
+                code = 404
+            data = json.dumps(out).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_POST = do_PUT = _do
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    st.url = f"http://127.0.0.1:{srv.server_port}"
+    yield st
+    srv.shutdown()
+
+
+@pytest.fixture
+def cfg(tmp_path, fake):
+    return Config(url=fake.url, client_id="cid.access", client_secret="csecret", agent_key="akey",
+                  inbox=tmp_path / "inbox", work=tmp_path / "work")
+
+
+REAL_SCAN = Path.home() / "recollect-jev-20" / "scan-20261218-141010.png"

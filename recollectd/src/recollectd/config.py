@@ -1,0 +1,37 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+REQUIRED = (
+    "RECOLLECT_URL",
+    "CF_ACCESS_CLIENT_ID",
+    "CF_ACCESS_CLIENT_SECRET",
+    "AGENT_KEY",
+    "RECOLLECT_INBOX",
+    "RECOLLECT_WORK",
+)
+
+
+@dataclass(frozen=True)
+class Config:
+    url: str
+    client_id: str
+    client_secret: str
+    agent_key: str
+    inbox: Path
+    work: Path
+
+    @classmethod
+    def from_env(cls, env=None) -> "Config":
+        env = os.environ if env is None else env
+        missing = [k for k in REQUIRED if not env.get(k)]
+        if missing:
+            raise SystemExit("recollectd: missing required env vars: " + ", ".join(missing))
+        return cls(
+            url=env["RECOLLECT_URL"].rstrip("/"),
+            client_id=env["CF_ACCESS_CLIENT_ID"],
+            client_secret=env["CF_ACCESS_CLIENT_SECRET"],
+            agent_key=env["AGENT_KEY"],
+            inbox=Path(env["RECOLLECT_INBOX"]).expanduser(),
+            work=Path(env["RECOLLECT_WORK"]).expanduser(),
+        )

@@ -1,0 +1,22 @@
+[project]
+name = "recollectd"
+version = "0.1.0"
+description = "Recollect homelab daemon: crop, derive and upload scans"
+requires-python = ">=3.12"
+dependencies = ["pillow>=10.3", "numpy>=1.26", "httpx>=0.27"]
+
+[project.scripts]
+recollectd = "recollectd.daemon:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/recollectd"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

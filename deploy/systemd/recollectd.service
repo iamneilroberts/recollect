@@ -1,0 +1,14 @@
+[Unit]
+Description=Recollect daemon (crop, derive, upload scans)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/recollect/recollectd.env
+WorkingDirectory=%h/dev/recollect/recollectd
+ExecStart=%h/.local/bin/uv run --project %h/dev/recollect/recollectd recollectd
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

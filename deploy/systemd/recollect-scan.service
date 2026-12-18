@@ -1,0 +1,11 @@
+[Unit]
+Description=Recollect scan-on-insert loop (Z300)
+
+[Service]
+EnvironmentFile=%h/.config/recollect/recollectd.env
+ExecStart=%h/dev/recollect/scanstation/watch-scan.sh
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

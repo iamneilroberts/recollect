@@ -1,0 +1,89 @@
+"""Stage 0: decode, find the print by columns, write web + thumb. The original is the scan file as is."""
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+MIN_BOX_FRACTION = 0.20
+EXT = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg", ".tif": "tif", ".tiff": "tif"}
+CONTENT_TYPE = {"png": "image/png", "jpg": "image/jpeg", "tif": "image/tiff"}
+MARGIN_IN = 0.05
+DEFAULT_DPI = 300
+
+
+@dataclass
+class Prepared:
+    dir: Path
+    original: Path
+    web: Path
+    thumb: Path
+    ext: str
+    sha256: str
+    bytes: int
+    width: int
+    height: int
+    dpi: int | None
+    print_w_in: float | None
+    print_h_in: float | None
+
+
+def _dpi(im: Image.Image) -> int | None:
+    d = im.info.get("dpi")
+    if not d or not d[0] or d[0] <= 0:
+        return None
+    return round(float(d[0]))
+
+
+def find_box(im: Image.Image) -> tuple[int, int, int, int] | None:
+    """Print bounding box via the calibration prep.py method, or None."""
+    a = np.asarray(im.convert("RGB")).astype(float).mean(axis=2)
+    bg = np.median(np.concatenate([a[:, :20].ravel(), a[:, -20:].ravel()]))
+    cols = np.where((np.abs(a - bg) > 20).mean(axis=0) > 0.02)[0]
+    if not len(cols):
+        return None
+    return int(cols.min()), 0, int(cols.max()) + 1, im.size[1]
+
+
+def crop_to_print(im: Image.Image, dpi: int | None) -> Image.Image:
+    box = find_box(im)
+    if box is None:
+        return im
+    x0, y0, x1, y1 = box
+    w, h = im.size
+    if (x1 - x0) < MIN_BOX_FRACTION * w:
+        return im
+    mg = round(MARGIN_IN * (dpi or DEFAULT_DPI))
+    return im.crop((max(0, x0 - mg), max(0, y0 - mg), min(w, x1 + mg), min(h, y1 + mg)))
+
+
+def make_derivatives(im: Image.Image, web: Path, thumb: Path) -> None:
+    rgb = im.convert("RGB")
+    for path, side in ((web, 2048), (thumb, 400)):
+        c = rgb.copy()
+        c.thumbnail((side, side), Image.LANCZOS)  # never upscales
+        c.save(path, "WEBP", quality=85)
+
+
+def prepare(src: Path, work_root: Path) -> Prepared:
+    """Raises on undecodable input (caller moves it to rejected/)."""
+    data = src.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    with Image.open(src) as im:
+        im.load()
+        if im.mode not in ("L", "RGB"):
+            im = im.convert("RGB")
+        dpi = _dpi(im)
+        w, h = im.size
+        cropped = crop_to_print(im, dpi)
+        d = work_root / sha
+        d.mkdir(parents=True, exist_ok=True)
+        make_derivatives(cropped, d / "web.webp", d / "thumb.webp")
+        cw, ch = cropped.size
+    return Prepared(
+        dir=d, original=src, web=d / "web.webp", thumb=d / "thumb.webp",
+        ext=EXT[src.suffix.lower()], sha256=sha, bytes=len(data), width=w, height=h, dpi=dpi,
+        print_w_in=round(cw / dpi, 3) if dpi else None,
+        print_h_in=round(ch / dpi, 3) if dpi else None,
+    )
