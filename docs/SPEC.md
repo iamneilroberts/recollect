@@ -25,7 +25,7 @@ Turn a large collection of family prints (early 1900s to early 2010s) into a pri
 
 ## 4. MVP scope
 
-Eight slices. M0 to M5 are built in order and each is usable on its own. MC and MR were added by override.
+Nine slices. M0 to M5 are built in order and each is usable on its own. MC, MR and ME were added by override.
 
 ### M0. Scan to vault
 
@@ -93,6 +93,14 @@ Built after M1. For a family member who scans on their own computer outside the 
 - Photos appear after upload. There is no live strip for remote scanning.
 - **Done when:** a member on another network uploads 10 scans from a Windows PC into a new batch, all 10 appear in that batch and are enriched like local scans, and an upload made while the homelab is stopped is processed after it restarts.
 
+### ME. Automatic enhancement on ingest (added by override, 2026-12-20)
+
+- At ingest, the homelab applies automatic fixes to the web copy and thumbnail: this scanner's measured color cast, per-channel auto levels, a shadow lift for dark photos that brightens without making warm shadows orange, and black-and-white detection that keeps such prints neutral.
+- The original stays exactly as scanned. The fix settings are stored with the photo so copies can be made again.
+- If enhancement fails on a photo, its copies are made without it and the upload goes ahead.
+- Photos already in the vault get enhanced copies too.
+- **Done when:** every photo in the gallery, including the 11 already there, shows enhanced copies; each original is byte-identical to its scan; Neil judges dark photo 01 to have natural skin tones; and a black-and-white test image stays neutral (a real black-and-white print is checked when one is on hand).
+
 ## 5. Out of MVP (parked)
 
 Each item is a GitHub issue labeled `post-mvp`, with the same number as here.
@@ -106,7 +114,7 @@ Each item is a GitHub issue labeled `post-mvp`, with the same number as here.
 6. Import of photos that are already digital.
 
 **Image processing**
-7. Restoration: dust and scratch removal, fade correction, colorization, upscaling.
+7. Restoration: dust and scratch removal, colorization, upscaling, one-touch edit tools. (Automatic fade and tone correction moved into the MVP as slice ME.)
 8. Embedded XMP, IPTC and EXIF metadata in downloads and exports.
 
 **Knowledge**
@@ -171,3 +179,4 @@ Rules while locked:
 | 2026-12-18 | MVP locked, v1.0. Parked items filed as issues 1 to 22. | Neil |
 | 2026-12-18 | Override: remote upload added to the MVP as slice MR. Issue 23 closed. | Neil |
 | 2026-12-18 | Section 6: scan station pinned to fork commit a082085 (slice MC calibration patch). | Claude, after slice MC |
+| 2026-12-20 | Override: automatic enhancement on ingest added to the MVP as slice ME. Parked item 7 narrowed. Trial: `docs/summaries/2026-12-20-enhance-trial.md`. | Neil |
