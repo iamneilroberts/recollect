@@ -12,4 +12,6 @@ _Updated: 2026-12-18 — m0-scan-to-vault_
 - [x] Access app on recollect.family (team loran-game), service token recollect-homelab, token in recollectd.env
 - [x] ACCESS_* vars set, redeployed; 6 auth probes pass (agent 400 with creds, 401 wrong key, 302 signed out)
 - [ ] Neil: rotate service token secret (printed in session by mistake), delete recollectd.env~
-- [ ] Services running; acceptance: 10 prints, second device, signed-out refused
+- [x] Services: recollectd + recollect-scan user units (run from the worktree until merge; linger on). Smoke test: 1 scan, 8 s, R2 sha256 = source
+- [ ] Acceptance: 10 prints, check on phone, signed-out refused
+- [ ] After acceptance: merge to main, repoint units at ~/dev/recollect, prune worktree
