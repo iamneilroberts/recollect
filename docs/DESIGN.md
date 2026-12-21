@@ -250,3 +250,71 @@ Estimates are unmeasured and assume Claude Code does the implementation in focus
 | M5 Re-pass | 1 to 2 days |
 | MC Scanner calibration | 1 to 2 days, alongside M0 |
 | MR Remote upload | 1 to 2 days, after M1 |
+
+## 12. Proposed: chapters and context resolution
+
+**Status:** proposal, 2026-12-21. Not in the MVP. Building it needs "override MVP lock: chapters and context resolution". Timeline and map views that would use it are parked issue 14.
+
+### 12.1 Goal
+
+Each batch description should be read against what the app already knows. Then "around 1980 at the green county house" gives a date range, a place, and the likely people, and every confirmation makes the next batch's guesses better. The archive grows three skeletons that hold each other up: people, places and chapters.
+
+### 12.2 Model
+
+| Entity | Holds | Status |
+|---|---|---|
+| People | The archivist is the anchor (`users.person_id`). Everyone else is linked by relationship. Birth years when known. | In the design (M2) |
+| Places | Name, aliases ("the green county house", "Grandma's"), parent place, address and lat/lon when learned | In the design. Aliases are new. |
+| Chapter | A place, a date range, and the people who lived there or were usually present. Example: "Thornton house, 1972–75: me, Mom, Dad, siblings". | New |
+| Thread | A label grouping chapters into one line of a life: My childhood, My kids, Grandparents' house. Chapters in different threads can overlap. | New, label only |
+
+New tables:
+
+| Table | Holds |
+|---|---|
+| `place_aliases` | place, alias text (normalized for matching) |
+| `chapters` | title, place, date range (earliest and latest bounds, each with precision), thread label, notes, status (proposed, confirmed) |
+| `chapter_people` | chapter, person, role (resident, regular visitor), date range within the chapter when it differs |
+| `batches.chapter_id` | the chapter a batch was resolved to, if any |
+
+`relationships` also gets `sibling`, `child`, `grandparent` and `other` as stored types. Then "my siblings" can be recorded before the parents are entered. Derived relationships (shared parents) are computed and never stored twice.
+
+Chapter dates are facts like any other. They are stored as assertions on the chapter (section 4.2), so a date a person confirmed is locked and AI only proposes changes to it.
+
+### 12.3 Resolution step (extends `parse_priors`)
+
+The homelab job that parses batch context now receives a summary of the known graph: people with relationship to the anchor, places with aliases, and chapters with dates and people. It returns references to existing records where it can, and proposals for new ones where it cannot:
+
+1. **People:** relative phrases ("me", "my siblings", "Mom") resolve through relationships to the anchor. If a group is not yet known, it stays as text ("my siblings", count unknown) until a face is named.
+2. **Place:** the place phrase is matched against names and aliases. No match proposes a new skeleton place.
+3. **Chapter:** place plus date phrase picks an existing chapter, or proposes a new one.
+4. **Date:** "around 1980" becomes 1979–1981, clipped to the chapter's range. "The summer before I started school" uses the anchor's birth year when known.
+5. **Priors:** the batch gets place, date range and the chapter's people as likely subjects, each a `batch_context` assertion with evidence ("chapter: Green County house 1978–84").
+
+Proposals (new person, place, alias, chapter, changed chapter range) appear on one confirm screen in the batch view. Nothing becomes a record until the archivist confirms it. No LLM identifies anyone from a face: resolution works on text and the existing records only.
+
+### 12.4 How it learns
+
+| Signal | What it updates |
+|---|---|
+| A face is named and a relationship given | Person and relationship to the anchor. "My siblings" now resolves to those people in later batches. |
+| A photo's date is confirmed (stamp, back, or by a person) | Proposes narrowing or widening the chapter's range. |
+| A new person is confirmed in a chapter's photos | Proposes adding them to `chapter_people`. |
+| A place alias is used and confirmed | Stored in `place_aliases`. |
+| Birth year plus apparent age of an identified child | Date evidence for that photo (M3), the strongest clock in a family archive. |
+
+Each update goes through the re-pass levels in section 5. Changing a chapter's range is a level 3 trigger for photos whose date came from that chapter.
+
+### 12.5 Date evidence, strongest first
+
+1. Printed date stamps and writing on backs.
+2. Apparent age of identified people with known birth years, children especially.
+3. Chapter range (where the family lived and who was present).
+4. Neighboring scans in the same batch (prints fed together usually come from one roll).
+5. Similar accepted photos (section 3.2).
+
+### 12.6 Fit and effort
+
+- Depends on M2 (people and relationships). M3 enrichment uses chapters as an input once they exist.
+- Best built between M2 and M3: about 1 day for the tables, the extended resolution job and the confirm screen.
+- Out of scope here: timeline and map views (issue 14), family tree and GEDCOM import (issue 11), automatic cross-batch inference from scene similarity (issue 12).
