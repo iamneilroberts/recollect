@@ -27,11 +27,11 @@
   ],
   "vars": {
     // e.g. https://<team>.cloudflareaccess.com  (no trailing slash)
-    "ACCESS_TEAM_DOMAIN": "REPLACE_AT_DEPLOY",
+    "ACCESS_TEAM_DOMAIN": "https://loran-game.cloudflareaccess.com",
     // Application Audience (AUD) tag of the Access application
-    "ACCESS_AUD": "REPLACE_AT_DEPLOY",
+    "ACCESS_AUD": "d0e8d605ff97dc15e8ca1b6110052cfa0e6d1598f6448aa438f2db75874c9c2e",
     // Client ID of the homelab's Access service token
-    "AGENT_CLIENT_ID": "REPLACE_AT_DEPLOY"
+    "AGENT_CLIENT_ID": "e9b04b3bf0f4738467d5b0b9a7df9d8c.access"
   }
   // Secret (not here): AGENT_KEY  ->  npx wrangler secret put AGENT_KEY
 }

@@ -9,6 +9,7 @@ _Updated: 2026-12-18 — m0-scan-to-vault_
 - [x] Review both against the contract (fixed: crop data loss, print size from full scan)
 - [x] Cloudflare: R2 recollect-vault, D1 recollect (c2bbb539), 2 admin users, AGENT_KEY, deployed https://recollect.somotravel.workers.dev
 - [x] Moved to recollect.family (custom domain; workers.dev off)
-- [ ] Neil: Access self-hosted app for recollect.family, add both emails + service token policy; send team domain, AUD, client id; paste client id+secret into ~/.config/recollect/recollectd.env
-- [ ] Claude: set ACCESS_* vars, redeploy, verify
+- [x] Access app on recollect.family (team loran-game), service token recollect-homelab, token in recollectd.env
+- [x] ACCESS_* vars set, redeployed; 6 auth probes pass (agent 400 with creds, 401 wrong key, 302 signed out)
+- [ ] Neil: rotate service token secret (printed in session by mistake), delete recollectd.env~
 - [ ] Services running; acceptance: 10 prints, second device, signed-out refused
