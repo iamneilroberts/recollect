@@ -91,6 +91,10 @@ app.post("/agent/photos", async (c) => {
   const b: any = await c.req.json().catch(() => null);
   const isInt = (v: unknown) => Number.isInteger(v) && (v as number) > 0;
   // print size comes from the daemon's crop, not from the full scan's pixels
+  // settings of the automatic fixes on the copies: a small plain object, or null
+  const isEnhance = (v: unknown) =>
+    v === null || v === undefined ||
+    (typeof v === "object" && !Array.isArray(v) && JSON.stringify(v).length <= 2048);
   const isInch = (v: unknown) => v === null || v === undefined || (typeof v === "number" && v > 0 && v < 100);
   if (
     !b ||
@@ -99,7 +103,8 @@ app.post("/agent/photos", async (c) => {
     !isInt(b.bytes) || !isInt(b.width) || !isInt(b.height) ||
     !(b.dpi === null || b.dpi === undefined || isInt(b.dpi)) ||
     typeof b.source_name !== "string" ||
-    !isInch(b.print_w_in) || !isInch(b.print_h_in)
+    !isInch(b.print_w_in) || !isInch(b.print_h_in) ||
+    !isEnhance(b.enhance)
   ) {
     return c.json({ error: "invalid body" }, 400);
   }
@@ -110,9 +115,9 @@ app.post("/agent/photos", async (c) => {
   const dpi = b.dpi ?? null;
   try {
     await c.env.DB.prepare(
-      `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, dpi, print_w_in, print_h_in, source_name, created_at)
-       VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, Date.now()).run();
+      `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, dpi, print_w_in, print_h_in, source_name, enhance, created_at)
+       VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, b.enhance ? JSON.stringify(b.enhance) : null, Date.now()).run();
   } catch {
     // lost a race on the sha256 UNIQUE constraint: return the winner
     const winner = await c.env.DB.prepare("SELECT id, status FROM photos WHERE sha256 = ?")

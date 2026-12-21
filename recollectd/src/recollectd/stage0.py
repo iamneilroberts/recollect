@@ -1,10 +1,15 @@
 """Stage 0: decode, find the print by columns, write web + thumb. The original is the scan file as is."""
 import hashlib
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
+
+from recollectd.enhance import enhance
+
+log = logging.getLogger("recollectd")
 
 MIN_BOX_FRACTION = 0.20
 EXT = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg", ".tif": "tif", ".tiff": "tif"}
@@ -27,6 +32,7 @@ class Prepared:
     dpi: int | None
     print_w_in: float | None
     print_h_in: float | None
+    enhance: dict | None = None  # settings used for the copies; None = copies not enhanced
 
 
 def _dpi(im: Image.Image) -> int | None:
@@ -79,11 +85,17 @@ def prepare(src: Path, work_root: Path) -> Prepared:
         cropped = crop_to_print(im, dpi)
         d = work_root / sha
         d.mkdir(parents=True, exist_ok=True)
-        make_derivatives(cropped, d / "web.webp", d / "thumb.webp")
         cw, ch = cropped.size
+        try:
+            copy_src, params = enhance(cropped)
+        except Exception as e:  # enhancement must never block an upload
+            log.warning("%s: enhancement failed (%s); plain copies", src.name, e)
+            copy_src, params = cropped, None
+        make_derivatives(copy_src, d / "web.webp", d / "thumb.webp")
     return Prepared(
         dir=d, original=src, web=d / "web.webp", thumb=d / "thumb.webp",
         ext=EXT[src.suffix.lower()], sha256=sha, bytes=len(data), width=w, height=h, dpi=dpi,
         print_w_in=round(cw / dpi, 3) if dpi else None,
         print_h_in=round(ch / dpi, 3) if dpi else None,
+        enhance=params,
     )

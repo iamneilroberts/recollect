@@ -166,3 +166,23 @@ describe("upload flow", () => {
     expect(b.id).toBe(a.id);
   });
 });
+
+describe("enhancement settings (slice ME)", () => {
+  const body = async (orig: Uint8Array, enhance: unknown) =>
+    JSON.stringify({ sha256: await sha(orig), ext: "png", bytes: orig.length, width: 600, height: 400, dpi: 300, source_name: "e.png", enhance });
+  it("stores the settings sent with the photo", async () => {
+    const h = await asAgent();
+    const orig = new TextEncoder().encode("enhance-1");
+    const r = await call("/agent/photos", { method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: await body(orig, { v: 1, gamma: 0.55 }) });
+    const { id } = (await r.json()) as { id: string };
+    const row = await E.DB.prepare("SELECT enhance FROM photos WHERE id = ?").bind(id).first();
+    expect(JSON.parse(row.enhance)).toEqual({ v: 1, gamma: 0.55 });
+  });
+  it("refuses settings that are not a small object", async () => {
+    const h = await asAgent();
+    for (const bad of ["v1", [1], { x: "y".repeat(3000) }]) {
+      const r = await call("/agent/photos", { method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: await body(new TextEncoder().encode(`bad-${String(bad).length}`), bad) });
+      expect(r.status).toBe(400);
+    }
+  });
+});
