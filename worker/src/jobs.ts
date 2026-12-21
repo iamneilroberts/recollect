@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import { batchContextStatements, type HEnv } from "./batches";
+import { applyFacesResult, applyMatchResult, checkFacesResult, checkMatchResult, validateFacesResult, validateMatchResult } from "./faceresults";
+import { queueMatch } from "./faces";
 import { sha256Hex, validatePriors } from "./priors";
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-const KINDS = ["parse_priors"];
+const KINDS = ["parse_priors", "faces", "match"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
@@ -99,6 +101,31 @@ jobs.post("/:id/result", async (c) => {
       "UPDATE jobs SET status = ?, result = ?, error = ?, claim_token = NULL, updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?",
     ).bind(status, result === null ? null : JSON.stringify(result), error, Date.now(), id, token);
 
+  if (job.kind === "faces" || job.kind === "match") {
+    const reject = async (error: string) => {
+      const r = await finish("failed", null, `invalid ${job.kind} result: ${error}`).run();
+      return r.meta.changes ? c.json({ error }, 400) : conflict(c);
+    };
+    if (job.kind === "faces") {
+      const photoId = JSON.parse(job.payload).photo_id as string;
+      const v = validateFacesResult(b.result);
+      if (!v.ok) return reject(v.error);
+      const err = await checkFacesResult(db, photoId, v.value);
+      if (err) return reject(err);
+      const done = await finish("done", { faces: v.value.faces.length, rotation: v.value.rotation }, null).run();
+      if (!done.meta.changes) return conflict(c);
+      return c.json({ ok: true, applied: await applyFacesResult(db, photoId, v.value) });
+    }
+    const v = validateMatchResult(b.result);
+    if (!v.ok) return reject(v.error);
+    const err = await checkMatchResult(db, v.value);
+    if (err) return reject(err);
+    const done = await finish("done", { updates: v.value.length }, null).run();
+    if (!done.meta.changes) return conflict(c);
+    await applyMatchResult(db, v.value);
+    return c.json({ ok: true, applied: true });
+  }
+
   const pl = JSON.parse(job.payload);
   const v = validatePriors(b.result);
   if (!v.ok) {
@@ -119,6 +146,7 @@ jobs.post("/:id/result", async (c) => {
     db.prepare("UPDATE batches SET priors = ?, priors_status = 'ready', updated_at = ? WHERE id = ?")
       .bind(JSON.stringify(v.value), Date.now(), pl.batch_id),
     ...(await batchContextStatements(db, pl.batch_id, v.value, batch.context)),
+    queueMatch(db),
   ]);
   return c.json({ ok: true, applied: true });
 });

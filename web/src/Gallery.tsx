@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { imgUrl, usePoll } from "./api";
+import { imgUrl, usePoll, type Counts } from "./api";
 import { MoveBar, SelectTools, useSelection } from "./Move";
 
-type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number };
+type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number } & Counts;
 type Page = { photos: Photo[]; next: string | null };
 
 export function Gallery() {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [open, setOpen] = useState<Photo | null>(null);
   const loaded = useRef(false);
   const sel = useSelection();
   const [note, setNote] = useState("");
@@ -60,11 +59,12 @@ export function Gallery() {
           <button
             key={p.id}
             className={"cell" + (sel.picked.has(p.id) ? " picked" : "")}
-            onClick={() => (sel.on ? sel.toggle(p.id) : (setNote(""), setOpen(p)))}
+            onClick={() => (sel.on ? sel.toggle(p.id) : (location.hash = `#/photo/${p.id}`))}
             aria-label={sel.on ? "Select photo" : "Open photo"}
             aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
           >
             <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
+            {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
           </button>
         ))}
       </main>
@@ -72,29 +72,6 @@ export function Gallery() {
       {next && (
         <div className="more">
           <button onClick={loadMore}>Load more</button>
-        </div>
-      )}
-      {open && (
-        <div className="viewer" onClick={() => setOpen(null)}>
-          <button className="close" onClick={() => setOpen(null)} aria-label="Close">
-            ×
-          </button>
-          <img
-            className={open.rotation === 90 || open.rotation === 270 ? "sideways" : ""}
-            src={imgUrl("web", open)}
-            style={{ transform: `rotate(${open.rotation}deg)` }}
-            alt=""
-            onClick={(e) => e.stopPropagation()}
-          />
-          <div className="viewer-bar" onClick={(e) => e.stopPropagation()}>
-            <MoveBar
-              ids={[open.id]}
-              onDone={(n) => {
-                setOpen(null);
-                setNote(n);
-              }}
-            />
-          </div>
         </div>
       )}
     </>

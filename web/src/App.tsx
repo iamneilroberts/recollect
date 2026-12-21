@@ -3,6 +3,9 @@ import { useHash } from "./api";
 import { Gallery } from "./Gallery";
 import { Batches } from "./Batches";
 import { Batch } from "./Batch";
+import { People, Person } from "./People";
+import { Review } from "./Review";
+import { PhotoView } from "./PhotoView";
 
 export function App() {
   const [email, setEmail] = useState("");
@@ -12,20 +15,40 @@ export function App() {
     fetch("/api/me").then((r) => (r.ok ? r.json() : null)).then((m) => m && setEmail(m.email)).catch(() => {});
   }, []);
 
-  const m = hash.match(/^#\/batches\/([^/]+)$/);
-  const inBatches = hash.startsWith("#/batches");
+  const [path, query = ""] = hash.split("?");
+  const m = path.match(/^#\/batches\/([^/]+)$/);
+  const ph = path.match(/^#\/photo\/([^/]+)$/);
+  const pe = path.match(/^#\/people\/([^/]+)$/);
+  const sec = path.startsWith("#/batches") ? "batches" : path.startsWith("#/people") ? "people" : path.startsWith("#/review") ? "review" : "gallery";
+  const cur = (s: string) => (sec === s ? "cur" : "");
 
   return (
     <>
       <header>
         <h1>Recollect</h1>
         <nav>
-          <a href="#/" className={inBatches ? "" : "cur"}>Gallery</a>
-          <a href="#/batches" className={inBatches ? "cur" : ""}>Batches</a>
+          <a href="#/" className={cur("gallery")}>Gallery</a>
+          <a href="#/batches" className={cur("batches")}>Batches</a>
+          <a href="#/people" className={cur("people")}>People</a>
+          <a href="#/review" className={cur("review")}>Review</a>
         </nav>
         <span className="who">{email}</span>
       </header>
-      {m ? <Batch key={m[1]} id={decodeURIComponent(m[1])} /> : inBatches ? <Batches /> : <Gallery />}
+      {ph ? (
+        <PhotoView key={ph[1]} id={decodeURIComponent(ph[1])} review={query.includes("review=1")} />
+      ) : pe ? (
+        <Person key={pe[1]} id={decodeURIComponent(pe[1])} />
+      ) : m ? (
+        <Batch key={m[1]} id={decodeURIComponent(m[1])} />
+      ) : sec === "batches" ? (
+        <Batches />
+      ) : sec === "people" ? (
+        <People />
+      ) : sec === "review" ? (
+        <Review />
+      ) : (
+        <Gallery />
+      )}
     </>
   );
 }

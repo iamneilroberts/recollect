@@ -20,6 +20,8 @@ class Config:
     agent_key: str
     inbox: Path
     work: Path
+    data: Path = Path("/media/storage/recollect")
+    suggest_t: float = 0.40
 
     @classmethod
     def from_env(cls, env=None) -> "Config":
@@ -34,4 +36,6 @@ class Config:
             agent_key=env["AGENT_KEY"],
             inbox=Path(env["RECOLLECT_INBOX"]).expanduser(),
             work=Path(env["RECOLLECT_WORK"]).expanduser(),
+            data=Path(env.get("RECOLLECT_DATA") or "/media/storage/recollect").expanduser(),
+            suggest_t=float(env.get("SUGGEST_T") or 0.40),
         )

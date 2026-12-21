@@ -25,6 +25,12 @@ class Uploader:
             raise UploadError(f"{method} {path} -> {r.status_code} {r.text[:200]}")
         return r
 
+    def get_json(self, path: str) -> dict:
+        return self._req("GET", path).json()
+
+    def get_bytes(self, path: str) -> bytes:
+        return self._req("GET", path).content
+
     def upload(self, p: Prepared, source_name: str, source_mtime: float | None = None) -> str:
         """Returns the photo id once the Worker reports it ready with our sha256.
         Raises UploadError / httpx.HTTPError on any failure."""

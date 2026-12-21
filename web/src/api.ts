@@ -39,7 +39,7 @@ export type Batch = {
   active: boolean;
 };
 
-export type BatchPhoto = ImgInfo & { seq: number; back_of: string | null; width?: number; height?: number };
+export type BatchPhoto = ImgInfo & Counts & { seq: number; back_of: string | null; width?: number; height?: number };
 
 export const imgUrl = (kind: "thumb" | "web", p: ImgInfo) => `/img/${kind}/${p.id}?v=${p.copies_v ?? 1}`;
 
@@ -63,3 +63,52 @@ export function useHash() {
   }, []);
   return h;
 }
+
+// ---- People and faces (M2) ----
+export type Basis = { sample_face_id?: string; sample_year?: number | null; age_then?: number | null; similarity?: number };
+export type Face = {
+  id: string; x: number; y: number; w: number; h: number;
+  status: "unknown" | "suggested" | "confirmed" | "ignored";
+  person_id: string | null; person_name: string | null;
+  match_score: number | null; match_basis: Basis | string | null;
+};
+export type Counts = { faces_total?: number; identified_count?: number; unidentified_count?: number; ignored_count?: number };
+export type PhotoDetail = ImgInfo & Counts & { width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[] };
+/** Everything FaceCrop needs: the photo (web copy + rotation) and the box in stored 0..1 coordinates. */
+export type Crop = { photo_id: string; copies_v: number; rotation: number; x: number; y: number; w: number; h: number };
+export type PersonRow = {
+  id: string; display_name: string; relation_to_me: string | null; birth_year: number | null;
+  confirmed_count: number; suggested_count: number; cover: Crop | null;
+};
+export type FaceTile = Crop & { face_id: string; year_lo: number | null; year_hi: number | null; match_score?: number; match_basis?: Basis | string | null };
+export type PersonRecord = {
+  id: string; display_name: string; full_name: string | null; nicknames: string[] | string | null; relation_to_me: string | null;
+  birth_year: number | null; death_year: number | null; notes: string | null;
+};
+export type ReviewPhoto = ImgInfo & Counts;
+
+export function parseBasis(b: unknown): Basis | null {
+  if (!b) return null;
+  if (typeof b === "string") {
+    try { return JSON.parse(b) as Basis; } catch { return null; }
+  }
+  return b as Basis;
+}
+/** "Looks like their 1994 photo (age 2)" */
+export function basisText(b: unknown): string {
+  const x = parseBasis(b);
+  if (!x) return "";
+  if (x.sample_year == null) return "Looks like one of their confirmed photos";
+  const age = x.age_then == null ? "" : ` (age ${Math.round(x.age_then)})`;
+  return `Looks like their ${x.sample_year} photo${age}`;
+}
+export function yearLabel(lo: number | null, hi: number | null): string {
+  if (lo == null) return "Date unknown";
+  return hi == null || hi === lo ? `${lo}` : `${lo}–${hi}`;
+}
+export function ageLabel(lo: number | null, hi: number | null, birth: number | null): string {
+  if (lo == null || birth == null) return "";
+  const a = Math.max(0, lo - birth), b = Math.max(0, (hi ?? lo) - birth);
+  return a === b ? `age ${a}` : `age ${a}–${b}`;
+}
+export const counts = (p: Counts) => p.unidentified_count ?? 0;

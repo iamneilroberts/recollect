@@ -1,7 +1,9 @@
 // Dev-only mock of the Worker API (vite serve with MOCK=1). Never imported by src/, so never in dist.
 import type { Plugin } from "vite";
 
-type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number };
+type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null };
+type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string> };
+type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; priors: any; priors_status: string; created_at: number; parseAt?: number };
 
 export function mockApi(): Plugin {
@@ -9,25 +11,74 @@ export function mockApi(): Plugin {
   const photos: P[] = [];
   let active: string | null = null;
   let n = 0;
-  const addPhoto = (batch_id: string, w: number, h: number, sideways = false, rotation = 0) => {
+  const people: Pe[] = [];
+  const faces: Fc[] = [];
+  let myPerson: string | null = null;
+  let fn = 0;
+  const addPhoto = (batch_id: string, w: number, h: number, sideways = false, rotation = 0, year: number | null = null) => {
     n++;
-    photos.push({ id: `p${n}`, batch_id, seq: photos.filter((p) => p.batch_id === batch_id).length + 1, back_of: null, discarded: false, rotation, copies_v: 1, w, h, sideways, ready_at: Date.now() + n });
+    photos.push({ id: `p${n}`, batch_id, seq: photos.filter((p) => p.batch_id === batch_id).length + 1, back_of: null, discarded: false, rotation, copies_v: 1, w, h, sideways, ready_at: Date.now() + n, year });
   };
-  addPhoto("unsorted", 800, 1100); // portrait
-  addPhoto("unsorted", 1100, 800); // landscape
-  addPhoto("unsorted", 800, 1100, true, 90); // stored sideways, rotation fixes it
-  addPhoto("unsorted", 1100, 800, true, 270);
+  // A face given in the UPRIGHT picture (cx, cy = centre 0..1, size = fraction of the short side); the stored box follows the photo's rotation.
+  const addFace = (pid: string, cx: number, cy: number, size: number, status = "unknown", person_id: string | null = null, basis: any = null) => {
+    const p = photos.find((x) => x.id === pid)!;
+    const s = size * Math.min(p.w, p.h);
+    const uw = s / p.w, uh = s / p.h, ux = cx - uw / 2, uy = cy - uh / 2;
+    let x = ux, y = uy, w = uw, h = uh;
+    if (p.sideways && p.rotation === 90) { x = uy; w = uh; y = 1 - ux - uw; h = uw; }
+    if (p.sideways && p.rotation === 270) { x = 1 - uy - uh; w = uh; y = ux; h = uw; }
+    faces.push({ id: `f${++fn}`, photo_id: pid, x, y, w, h, ux, uy, uw, uh, status, person_id, match_score: status === "suggested" ? 0.55 : null, match_basis: basis, rejected: new Set() });
+  };
+  const basis = (year: number, age: number | null) => ({ sample_face_id: "f1", sample_year: year, age_then: age, similarity: 0.6 });
+  people.push({ id: "kat", display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife", birth_year: 1968, death_year: null, notes: null });
+  people.push({ id: "sal", display_name: "Sal", full_name: null, nicknames: [], relation_to_me: "son", birth_year: 1992, death_year: null, notes: null });
+  addPhoto("unsorted", 800, 1100, false, 0, 1994); // portrait
+  addPhoto("unsorted", 1100, 800, false, 0, 1996); // landscape
+  addPhoto("unsorted", 800, 1100, true, 90, 1998); // stored sideways, rotation fixes it
+  addPhoto("unsorted", 1100, 800, true, 270, 2003);
+  addPhoto("unsorted", 800, 1100, false, 0, 1975);
+  addPhoto("unsorted", 1100, 800, false, 0, 2015);
+  addFace("p1", 0.3, 0.3, 0.2, "confirmed", "kat");
+  addFace("p1", 0.7, 0.5, 0.2);
+  addFace("p2", 0.25, 0.5, 0.25, "suggested", "kat", basis(1975, 7));
+  addFace("p2", 0.7, 0.45, 0.2, "suggested", "sal", basis(1994, 2));
+  addFace("p3", 0.3, 0.25, 0.2, "confirmed", "sal");
+  addFace("p3", 0.65, 0.5, 0.22, "suggested", "kat", basis(1994, 26));
+  addFace("p3", 0.4, 0.8, 0.16);
+  addFace("p4", 0.3, 0.45, 0.25);
+  addFace("p4", 0.72, 0.5, 0.2, "suggested", "sal", basis(1998, 6));
+  addFace("p5", 0.5, 0.35, 0.3, "confirmed", "kat");
+  addFace("p6", 0.35, 0.5, 0.2, "confirmed", "kat");
+  addFace("p6", 0.7, 0.5, 0.2, "confirmed", "sal");
+  const counts = (p: P) => {
+    const fs = faces.filter((f) => f.photo_id === p.id);
+    return { faces_total: fs.length, identified_count: fs.filter((f) => f.status === "confirmed").length, unidentified_count: fs.filter((f) => f.status === "unknown" || f.status === "suggested").length, ignored_count: fs.filter((f) => f.status === "ignored").length };
+  };
+  const pname = (id: string | null) => people.find((x) => x.id === id)?.display_name ?? null;
+  const fview = (f: Fc) => ({ id: f.id, x: f.x, y: f.y, w: f.w, h: f.h, status: f.status, person_id: f.person_id, person_name: pname(f.person_id), match_score: f.match_score, match_basis: f.match_basis });
+  const mid = (p: P) => p.year ?? 9999;
+  const tile = (f: Fc) => { const p = photos.find((x) => x.id === f.photo_id)!; return { face_id: f.id, photo_id: p.id, copies_v: p.copies_v, rotation: p.rotation, x: f.x, y: f.y, w: f.w, h: f.h, year_lo: p.year, year_hi: p.year, match_score: f.match_score ?? undefined, match_basis: f.match_basis }; };
+  const prow = (x: Pe) => {
+    const c = faces.filter((f) => f.person_id === x.id && f.status === "confirmed");
+    const t = c[0] ? tile(c[0]) : null;
+    return { id: x.id, display_name: x.display_name, relation_to_me: x.relation_to_me, birth_year: x.birth_year, confirmed_count: new Set(c.map((f) => f.photo_id)).size, suggested_count: faces.filter((f) => f.person_id === x.id && f.status === "suggested").length, cover: t && { photo_id: t.photo_id, copies_v: t.copies_v, rotation: t.rotation, x: t.x, y: t.y, w: t.w, h: t.h } };
+  };
 
   const svg = (p: P, kind: string) => {
     const [w, h] = kind === "thumb" ? [p.w / 4, p.h / 4] : [p.w / 2, p.h / 2];
     // stored image: if sideways, the stored pixels are the upright picture turned by -rotation.
     const sw = p.sideways ? h : w, sh = p.sideways ? w : h;
     const inner = `<rect width="${w}" height="${h}" fill="hsl(${(Number(p.id.slice(1)) * 47) % 360} 40% 55%)"/><text x="${w / 2}" y="${h / 2}" font-size="${h / 2}" text-anchor="middle" fill="#fff" font-family="sans-serif" dominant-baseline="central">F</text><text x="8" y="${h / 8}" font-size="${h / 9}" fill="#000">${p.id} ${p.w > p.h ? "land" : "port"}</text>`;
-    const g = p.sideways ? `<g transform="${p.rotation === 90 ? `translate(0 ${w}) rotate(-90)` : `translate(${h} 0) rotate(90)`}">${inner}</g>` : inner;
+    const glyphs = faces.filter((f) => f.photo_id === p.id).map((f) => {
+      const cx = (f.ux + f.uw / 2) * w, cy = (f.uy + f.uh / 2) * h, rx = (f.uw * w) / 2, ry = (f.uh * h) / 2;
+      return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="#f4d3b0" stroke="#7a5230" stroke-width="2"/><circle cx="${cx - rx / 3}" cy="${cy - ry / 5}" r="${rx / 9}" fill="#333"/><circle cx="${cx + rx / 3}" cy="${cy - ry / 5}" r="${rx / 9}" fill="#333"/><path d="M${cx - rx / 3} ${cy + ry / 3} Q${cx} ${cy + ry * 0.65} ${cx + rx / 3} ${cy + ry / 3}" stroke="#333" fill="none" stroke-width="2"/>`;
+    }).join("");
+    const inner2 = inner + glyphs;
+    const g = p.sideways ? `<g transform="${p.rotation === 90 ? `translate(0 ${w}) rotate(-90)` : `translate(${h} 0) rotate(90)`}">${inner2}</g>` : inner2;
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">${g}</svg>`;
   };
 
-  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of });
+  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, ...counts(p) });
   const bview = (b: Bt) => ({ ...b, active: active === b.id, priors: b.priors });
   const parse = (b: Bt) => {
     b.priors_status = "parsing";
@@ -75,7 +126,48 @@ export function mockApi(): Plugin {
           res.setHeader("content-type", "image/svg+xml");
           return res.end(svg(p, r[1]));
         }
-        if (path === "/api/me") return send({ email: "neil@example.com" });
+        if (path === "/api/me") return send({ email: "neil@example.com", role: "admin" });
+        if (path === "/api/users/me" && m === "GET") return send({ email: "neil@example.com", role: "admin", person_id: myPerson });
+        if (path === "/api/users/me" && m === "PATCH") { myPerson = body.person_id ?? null; return send({ person_id: myPerson }); }
+        if (path === "/api/people" && m === "GET") return send([...people].sort((a, b) => a.display_name.localeCompare(b.display_name)).map(prow));
+        if (path === "/api/people" && m === "POST") { const x: Pe = { id: `pe${people.length + 1}`, display_name: body.display_name, full_name: null, nicknames: [], relation_to_me: body.relation_to_me ?? null, birth_year: body.birth_year ?? null, death_year: null, notes: null }; people.push(x); return send(x); }
+        if ((r = path.match(/^\/api\/people\/(\w+)$/))) {
+          const x = people.find((q) => q.id === r![1]);
+          if (!x) return send({ error: "not found" }, 404);
+          if (m === "PATCH") { Object.assign(x, body); return send(x); }
+          const pf = (st: string) => faces.filter((f) => f.person_id === x.id && f.status === st);
+          const byTime = (a: Fc, b: Fc) => mid(photos.find((p) => p.id === a.photo_id)!) - mid(photos.find((p) => p.id === b.photo_id)!);
+          return send({ ...x, confirmed: pf("confirmed").sort(byTime).map(tile), suggested: pf("suggested").map(tile) });
+        }
+        if (path === "/api/faces/bulk" && m === "POST") {
+          for (const f of faces.filter((q) => body.face_ids.includes(q.id) && q.status === "suggested")) {
+            if (body.action === "confirm") f.status = "confirmed";
+            else { f.rejected.add(f.person_id!); f.status = "unknown"; f.person_id = null; f.match_score = null; f.match_basis = null; }
+          }
+          return send({ ok: true });
+        }
+        if ((r = path.match(/^\/api\/faces\/(\w+)$/)) && m === "POST") {
+          const f = faces.find((q) => q.id === r![1]);
+          if (!f) return send({ error: "not found" }, 404);
+          const reset = () => { f.status = "unknown"; f.person_id = null; f.match_score = null; f.match_basis = null; };
+          const a = body.action;
+          if (a === "confirm") { f.status = "confirmed"; f.person_id = body.person_id; f.match_basis = null; }
+          else if (a === "new_person") { const x: Pe = { id: `pe${people.length + 1}`, full_name: null, nicknames: [], death_year: null, notes: null, display_name: body.person.display_name, relation_to_me: body.person.relation_to_me ?? null, birth_year: body.person.birth_year ?? null }; people.push(x); f.status = "confirmed"; f.person_id = x.id; f.match_basis = null; }
+          else if (a === "reject") { if (f.person_id) f.rejected.add(f.person_id); reset(); }
+          else if (a === "ignore") { reset(); f.status = "ignored"; }
+          else if (a === "unignore" || a === "clear") reset();
+          else return send({ error: "bad action" }, 400);
+          return send({ ok: true });
+        }
+        if (path === "/api/review") {
+          const list = photos.filter((p) => !p.discarded && !p.back_of && counts(p).unidentified_count > 0).sort((a, b) => counts(b).unidentified_count - counts(a).unidentified_count || b.ready_at - a.ready_at).map(pub);
+          return send({ photos: list, total_photos: list.length, total_faces: list.reduce((t, p) => t + p.unidentified_count, 0) });
+        }
+        if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "GET") {
+          const p = photos.find((x) => x.id === r![1]);
+          if (!p) return send({ error: "not found" }, 404);
+          return send({ photo: pub(p), back: null, assertions: [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview) }); // same shape as the Worker
+        }
         if (path === "/api/photos") return send({ photos: photos.filter((p) => !p.discarded && !p.back_of).map(pub).sort((a, b) => b.ready_at - a.ready_at), next: null });
         if (path === "/api/batches" && m === "GET")
           return send({ batches: [...batches].sort((a, b) => (a.id === "unsorted" ? 1 : b.id === "unsorted" ? -1 : b.created_at - a.created_at)).map((b) => ({ ...b, active: active === b.id, photo_count: photos.filter((p) => p.batch_id === b.id && !p.discarded).length })) });

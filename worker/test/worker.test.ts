@@ -3,6 +3,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import migration from "../migrations/0003_m1.sql?raw";
+import migration4 from "../migrations/0004_m2.sql?raw";
+import { newId } from "../src/ulid";
 
 const TEAM = "https://test.cloudflareaccess.com";
 const AUD = "test-aud";
@@ -23,7 +25,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await E.DB.exec("DELETE FROM photos; DELETE FROM users; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted';");
+  await E.DB.exec("DELETE FROM face_rejections; DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted';");
   await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('neil@example.com', 'admin', 0)").run();
 });
 
@@ -502,5 +504,393 @@ describe("moving photos between batches", () => {
     expect((await move("unsorted", ["nope"])).status).toBe(400);
     expect((await move("unsorted", ["0".repeat(26)])).status).toBe(400);
     expect((await move("0".repeat(26), [p])).status).toBe(404);
+  });
+});
+
+// ---- M2: people and faces ----
+
+type FaceOpts = { x?: number; y?: number; w?: number; h?: number; status?: string; person_id?: string | null; match_score?: number | null };
+async function mkFace(photoId: string, o: FaceOpts = {}) {
+  const id = newId();
+  const status = o.status ?? "unknown";
+  await E.DB.prepare(
+    `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, match_score, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0.9, ?, ?, ?, 0, 0)`,
+  ).bind(id, photoId, o.x ?? 0.1, o.y ?? 0.1, o.w ?? 0.2, o.h ?? 0.2, status, o.person_id ?? null, o.match_score ?? null).run();
+  await E.DB.prepare(
+    `UPDATE photos SET faces_total = (SELECT COUNT(*) FROM faces WHERE photo_id = ?1),
+       identified_count = (SELECT COUNT(*) FROM faces WHERE photo_id = ?1 AND status = 'confirmed'),
+       unidentified_count = (SELECT COUNT(*) FROM faces WHERE photo_id = ?1 AND status IN ('unknown','suggested')),
+       ignored_count = (SELECT COUNT(*) FROM faces WHERE photo_id = ?1 AND status = 'ignored') WHERE id = ?1`).bind(photoId).run();
+  return id;
+}
+const faceRow = (id: string) => E.DB.prepare("SELECT * FROM faces WHERE id = ?").bind(id).first();
+const facesOf = (photoId: string) => E.DB.prepare("SELECT * FROM faces WHERE photo_id = ? ORDER BY x, id").bind(photoId).all().then((r: any) => r.results);
+async function mkPerson(display_name: string, extra: Record<string, unknown> = {}) {
+  const r = await call("/api/people", json(await asUser(), { display_name, ...extra }));
+  return (await r.json()) as any;
+}
+const queuedCount = (kind: string) =>
+  E.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = ? AND status = 'queued'").bind(kind).first().then((r: any) => r.n);
+async function claimKind(kind: string) {
+  const r = await call("/agent/jobs/next", json(await asAgent(), { kinds: [kind] }));
+  return ((await r.json()) as any).job as { id: string; payload: any; claim_token: string } | null;
+}
+const drain = async (kind: string) => { await E.DB.prepare("DELETE FROM jobs WHERE kind = ?").bind(kind).run(); };
+const queueRaw = (kind: string, payload: unknown) =>
+  E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, ?, 'queued', ?, 0, 0)").bind(newId(), kind, JSON.stringify(payload)).run();
+const act = async (faceId: string, body: unknown) => call(`/api/faces/${faceId}`, json(await asUser(), body));
+async function addDate(photoId: string, field: string, value: string, source: string, locked = 0) {
+  await E.DB.prepare(
+    "INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, ?, ?, ?, 'proposed', ?, 0)",
+  ).bind(photoId, field, JSON.stringify(value), source, locked).run();
+}
+const mkFaceBody = (o: Record<string, unknown> = {}) => ({ id: newId(), x: 0.5, y: 0.5, w: 0.2, h: 0.2, det_score: 0.9, age_estimate: 30, person_id: null, match_score: null, match_basis: null, ...o });
+
+describe("M2 migration", () => {
+  it("queues one faces job per ready photo and none for photos still uploading", async () => {
+    const mk = (id: string, status: string) =>
+      E.DB.prepare("INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at) VALUES (?, ?, ?, 'png', 1, 1, 1, 0, 0)").bind(id, id, status).run();
+    await mk("A".repeat(26), "ready");
+    await mk("B".repeat(26), "uploading");
+    const ins = /INSERT INTO jobs[\s\S]*?;/.exec(migration4)![0];
+    await E.DB.prepare(ins).run();
+    const { results } = await E.DB.prepare("SELECT id, kind, status, payload FROM jobs").all();
+    expect(results).toEqual([{ id: `faces-${"A".repeat(26)}`, kind: "faces", status: "queued", payload: JSON.stringify({ photo_id: "A".repeat(26) }) }]);
+  });
+});
+
+describe("M2 faces jobs", () => {
+  it("complete queues one faces job; a rotation change queues another only when none is waiting", async () => {
+    const id = await photo();
+    expect(await queuedCount("faces")).toBe(1);
+    const u = await asUser();
+    await call(`/api/photos/${id}`, json(u, { rotation: 90 }, "PATCH"));
+    expect(await queuedCount("faces")).toBe(1);
+    const j = (await claimKind("faces"))!;
+    expect(j.payload).toEqual({ photo_id: id });
+    await call(`/api/photos/${id}`, json(u, { rotation: 180 }, "PATCH"));
+    expect(await queuedCount("faces")).toBe(1);
+  });
+
+  it("result replaces unknown and suggested faces, keeps confirmed and ignored, drops overlaps, sets counts and faces_at", async () => {
+    const id = await photo();
+    const kat = await mkPerson("Kat");
+    const confirmed = await mkFace(id, { x: 0.1, y: 0.1, status: "confirmed", person_id: kat.id });
+    const ignored = await mkFace(id, { x: 0.7, y: 0.1, status: "ignored" });
+    const old = await mkFace(id, { x: 0.4, y: 0.6 });
+    const j = (await claimKind("faces"))!;
+    const overlap = mkFaceBody({ x: 0.12, y: 0.12 }); // IoU with the confirmed face ~0.68
+    const fresh = mkFaceBody({ x: 0.4, y: 0.4, person_id: kat.id, match_score: 0.6, match_basis: { sample_year: 1994, age_then: 2 } });
+    const plain = mkFaceBody({ x: 0.8, y: 0.8, w: 0.1, h: 0.1 });
+    const r = await result(j.id, j.claim_token, { faces: [overlap, fresh, plain], rotation: null });
+    expect(r.status).toBe(200);
+    const faces = await facesOf(id);
+    expect(faces.map((f: any) => f.id).sort()).toEqual([confirmed, ignored, fresh.id, plain.id].sort());
+    expect(await faceRow(old)).toBeNull();
+    expect(faces.find((f: any) => f.id === fresh.id)).toMatchObject({ status: "suggested", person_id: kat.id, match_score: 0.6 });
+    expect(JSON.parse(faces.find((f: any) => f.id === fresh.id).match_basis)).toEqual({ sample_year: 1994, age_then: 2 });
+    expect(faces.find((f: any) => f.id === plain.id).status).toBe("unknown");
+    const p = await row(id);
+    expect([p.faces_total, p.identified_count, p.unidentified_count, p.ignored_count]).toEqual([4, 1, 2, 1]);
+    expect(p.faces_at).toBeGreaterThan(0);
+  });
+
+  it("boxes slightly outside the image are clamped into it; wildly outside or empty ones are refused", async () => {
+    const id = await photo();
+    const j = (await claimKind("faces"))!;
+    const edge = mkFaceBody({ x: -0.02, y: 0.9, w: 0.3, h: 0.15 }); // runs past left and bottom
+    expect((await result(j.id, j.claim_token, { faces: [edge], rotation: null })).status).toBe(200);
+    const f = await faceRow(edge.id);
+    expect(f.x).toBe(0);
+    expect(f.w).toBeCloseTo(0.28, 6);
+    expect(f.y).toBe(0.9);
+    expect(f.h).toBeCloseTo(0.1, 6);
+    for (const bad of [{ x: -0.6 }, { w: 1.6 }, { x: 1.1, w: 0.1 }, { w: 0 }, { y: Number.NaN }]) {
+      await drain("faces");
+      await queueRaw("faces", { photo_id: id });
+      const j2 = (await claimKind("faces"))!;
+      expect((await result(j2.id, j2.claim_token, { faces: [mkFaceBody(bad)], rotation: null })).status).toBe(400);
+    }
+  });
+
+  it("redetection keeps 'not this person' on the face at the same place and drops a suggestion of that person", async () => {
+    const id = await photo();
+    const kat = await mkPerson("Kat");
+    await drain("faces");
+    const old = await mkFace(id, { x: 0.5, y: 0.5, w: 0.2, h: 0.2, status: "suggested", person_id: kat.id, match_score: 0.5 });
+    await act(old, { action: "reject" });
+    await queueRaw("faces", { photo_id: id });
+    const j = (await claimKind("faces"))!;
+    const again = mkFaceBody({ x: 0.51, y: 0.5, person_id: kat.id, match_score: 0.6, match_basis: { sample_face_id: old, sample_year: null, age_then: null, similarity: 0.6 } });
+    expect((await result(j.id, j.claim_token, { faces: [again], rotation: null })).status).toBe(200);
+    expect(await faceRow(again.id)).toMatchObject({ status: "unknown", person_id: null });
+    expect((await E.DB.prepare("SELECT face_id, person_id FROM face_rejections").all()).results).toEqual([{ face_id: again.id, person_id: kat.id }]);
+  });
+
+  it("rotation is applied as auto only while rotation_source is NULL", async () => {
+    const a = await photo();
+    const b = await photo();
+    await call(`/api/photos/${b}`, json(await asUser(), { rotation: 270 }, "PATCH"));
+    for (let i = 0; i < 2; i++) {
+      const j = (await claimKind("faces"))!;
+      await result(j.id, j.claim_token, { faces: [], rotation: 90 });
+    }
+    expect([(await row(a)).rotation, (await row(a)).rotation_source]).toEqual([90, "auto"]);
+    expect([(await row(b)).rotation, (await row(b)).rotation_source]).toEqual([270, "user"]);
+  });
+
+  it("invalid faces results get 400, fail the job and change nothing", async () => {
+    const id = await photo();
+    const other = await photo();
+    const foreign = await mkFace(other);
+    const kept = await mkFace(id);
+    const bads: unknown[] = [
+      { faces: [mkFaceBody({ id: "short" })], rotation: null },
+      { faces: [mkFaceBody({ x: 1.2 })], rotation: null },
+      { faces: [mkFaceBody({ det_score: "high" })], rotation: null },
+      { faces: [mkFaceBody({ person_id: newId() })], rotation: null }, // no such person
+      { faces: [mkFaceBody({ id: foreign })], rotation: null }, // belongs to another photo
+      { faces: Array.from({ length: 201 }, () => mkFaceBody()), rotation: null },
+      { faces: [mkFaceBody({ match_basis: "text" })], rotation: null },
+      { faces: [], rotation: 45 },
+      { faces: "none", rotation: null },
+    ];
+    for (const bad of bads) {
+      await drain("faces");
+      await queueRaw("faces", { photo_id: id });
+      const j = (await claimKind("faces"))!;
+      expect((await result(j.id, j.claim_token, bad)).status).toBe(400);
+      expect((await E.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(j.id).first()).status).toBe("failed");
+    }
+    expect((await facesOf(id)).map((f: any) => f.id)).toEqual([kept]);
+    expect((await row(id)).faces_at).toBeNull();
+  });
+
+  it("a match result updates unknown and suggested faces only; status follows person_id", async () => {
+    const id = await photo();
+    const kat = await mkPerson("Kat");
+    const bo = await mkPerson("Bo");
+    const conf = await mkFace(id, { x: 0.1, status: "confirmed", person_id: kat.id });
+    const unk = await mkFace(id, { x: 0.3 });
+    const sug = await mkFace(id, { x: 0.5, status: "suggested", person_id: kat.id, match_score: 0.5 });
+    const rej = await mkFace(id, { x: 0.7, status: "suggested", person_id: kat.id, match_score: 0.5 });
+    await E.DB.prepare("INSERT INTO face_rejections (face_id, person_id, created_at) VALUES (?, ?, 0)").bind(rej, bo.id).run();
+    await queueRaw("match", {});
+    const j = (await claimKind("match"))!;
+    const upd = (face_id: string, person_id: string | null) => ({ face_id, person_id, match_score: person_id ? 0.7 : null, match_basis: person_id ? { sample_year: 2000 } : null });
+    const r = await result(j.id, j.claim_token, { updates: [upd(conf, bo.id), upd(unk, bo.id), upd(sug, null), upd(rej, bo.id)] });
+    expect(r.status).toBe(200);
+    expect(await faceRow(conf)).toMatchObject({ status: "confirmed", person_id: kat.id });
+    expect(await faceRow(unk)).toMatchObject({ status: "suggested", person_id: bo.id, match_score: 0.7 });
+    expect(await faceRow(sug)).toMatchObject({ status: "unknown", person_id: null, match_score: null });
+    expect(await faceRow(rej)).toMatchObject({ person_id: kat.id }); // Bo was rejected for it: left as it was
+    expect((await row(id)).unidentified_count).toBe(3);
+    await queueRaw("match", {});
+    const j2 = (await claimKind("match"))!;
+    expect((await result(j2.id, j2.claim_token, { updates: [upd(unk, newId())] })).status).toBe(400);
+  });
+});
+
+describe("M2 face actions", () => {
+  it("confirm, reject, ignore, unignore and clear update the counts and queue a single match job", async () => {
+    const id = await photo();
+    const kat = await mkPerson("Kat");
+    const f1 = await mkFace(id, { x: 0.1, status: "suggested", person_id: kat.id, match_score: 0.6 });
+    const f2 = await mkFace(id, { x: 0.3 });
+    const f3 = await mkFace(id, { x: 0.5 });
+    const counts = async () => { const p = await row(id); return [p.identified_count, p.unidentified_count, p.ignored_count]; };
+    expect(await counts()).toEqual([0, 3, 0]);
+    expect(await queuedCount("match")).toBe(0);
+
+    expect((await act(f1, { action: "confirm", person_id: kat.id })).status).toBe(200);
+    expect(await faceRow(f1)).toMatchObject({ status: "confirmed", person_id: kat.id, confirmed_by: "neil@example.com", match_score: 0.6 });
+    expect(await counts()).toEqual([1, 2, 0]);
+
+    const np = await act(f2, { action: "new_person", person: { display_name: "Bo", relation_to_me: "son", birth_year: 1990 } });
+    expect(np.status).toBe(200);
+    const bo = await E.DB.prepare("SELECT * FROM people WHERE display_name = 'Bo'").first();
+    expect(bo).toMatchObject({ relation_to_me: "son", birth_year: 1990, created_by: "neil@example.com" });
+    expect(await faceRow(f2)).toMatchObject({ status: "confirmed", person_id: bo.id });
+
+    expect((await act(f3, { action: "ignore" })).status).toBe(200);
+    expect(await counts()).toEqual([2, 0, 1]);
+    expect((await act(f3, { action: "unignore" })).status).toBe(200);
+    expect((await act(f3, { action: "unignore" })).status).toBe(400);
+    expect(await counts()).toEqual([2, 1, 0]);
+
+    expect((await act(f1, { action: "clear" })).status).toBe(200);
+    expect(await faceRow(f1)).toMatchObject({ status: "unknown", person_id: null, confirmed_by: null });
+    expect(await counts()).toEqual([1, 2, 0]);
+    expect((await act(f1, { action: "clear" })).status).toBe(400);
+    expect((await act(f1, { action: "dance" })).status).toBe(400);
+    expect((await act(f1, { action: "confirm", person_id: newId() })).status).toBe(400);
+    expect(await queuedCount("match")).toBe(1);
+  });
+
+  it("reject records the rejection and clears the suggestion; only a suggested face can be rejected", async () => {
+    const id = await photo();
+    const kat = await mkPerson("Kat");
+    const f = await mkFace(id, { status: "suggested", person_id: kat.id, match_score: 0.5 });
+    const r = (await (await act(f, { action: "reject" })).json()) as any;
+    expect(r.face).toMatchObject({ status: "unknown", person_id: null, match_score: null });
+    expect(r.counts.unidentified_count).toBe(1);
+    expect((await E.DB.prepare("SELECT person_id FROM face_rejections WHERE face_id = ?").bind(f).all()).results).toEqual([{ person_id: kat.id }]);
+    expect((await act(f, { action: "reject" })).status).toBe(400);
+    await act(f, { action: "confirm", person_id: kat.id }); // confirming that person later removes the rejection
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM face_rejections").first()).n).toBe(0);
+  });
+
+  it("bulk confirm accepts current suggestions; bulk reject rejects them; others are untouched", async () => {
+    const id = await photo();
+    const kat = await mkPerson("Kat");
+    const s1 = await mkFace(id, { x: 0.1, status: "suggested", person_id: kat.id });
+    const s2 = await mkFace(id, { x: 0.3, status: "suggested", person_id: kat.id });
+    const s3 = await mkFace(id, { x: 0.5, status: "suggested", person_id: kat.id });
+    const unk = await mkFace(id, { x: 0.7 });
+    const bulk = async (face_ids: unknown, action: string) => call("/api/faces/bulk", json(await asUser(), { face_ids, action }));
+    expect(await (await bulk([s1, s2, unk], "confirm")).json()).toEqual({ changed: 2 });
+    expect([(await faceRow(s1)).status, (await faceRow(s2)).status, (await faceRow(unk)).status]).toEqual(["confirmed", "confirmed", "unknown"]);
+    expect(await (await bulk([s3, unk], "reject")).json()).toEqual({ changed: 1 });
+    expect(await faceRow(s3)).toMatchObject({ status: "unknown", person_id: null });
+    expect((await E.DB.prepare("SELECT face_id FROM face_rejections").all()).results).toEqual([{ face_id: s3 }]);
+    const p = await row(id);
+    expect([p.identified_count, p.unidentified_count]).toEqual([2, 2]);
+    expect((await bulk([], "confirm")).status).toBe(400);
+    expect((await bulk(["x"], "confirm")).status).toBe(400);
+    expect((await bulk([s1], "delete")).status).toBe(400);
+  });
+
+  it("review lists photos with unidentified faces, most first, with totals; counts show on lists and detail", async () => {
+    const a = await photo(); const b = await photo(); const c2 = await photo(); const gone = await photo();
+    for (const [p, n] of [[a, 1], [b, 3], [c2, 0], [gone, 5]] as const) for (let i = 0; i < n; i++) await mkFace(p, { x: i / 10 });
+    await call(`/api/photos/${gone}`, json(await asUser(), { discarded: true }, "PATCH"));
+    const r = (await (await call("/api/review", { headers: await asUser() })).json()) as any;
+    expect(r.photos.map((p: any) => [p.id, p.unidentified_count])).toEqual([[b, 3], [a, 1]]);
+    expect(r.totals).toEqual({ photos: 2, unidentified: 4 });
+    const detail = (await (await call(`/api/photos/${b}`, { headers: await asUser() })).json()) as any;
+    expect(detail.photo.unidentified_count).toBe(3);
+    expect(detail.faces.length).toBe(3);
+    const list = (await (await call("/api/photos", { headers: await asUser() })).json()) as any;
+    expect(list.photos.find((p: any) => p.id === b).unidentified_count).toBe(3);
+  });
+});
+
+describe("M2 labels and people", () => {
+  it("labels carry people, confirmed, rejected and open faces with years from batch_context; a locked user date wins", async () => {
+    const b = await newBatch("ctx");
+    await E.DB.prepare("INSERT INTO batch_activations (batch_id, started_at) VALUES (?, 0)").bind(b.id).run();
+    const p1 = await photo({ scanned_at: 5 });
+    const p2 = await photo({ scanned_at: 6 });
+    const p3 = await photo({ scanned_at: 7 });
+    const j = (await claim())!;
+    await result(j.id, j.claim_token, PRIORS);
+    await addDate(p2, "date_earliest", "1990-06-01", "user", 1);
+    await addDate(p2, "date_latest", "1990-06-01", "user", 1);
+    await call(`/api/batches/unsorted/photos`, json(await asUser(), { photo_ids: [p3] })); // p3 has no dates now
+    const kat = await mkPerson("Kat", { birth_year: 1970 });
+    const conf = await mkFace(p1, { status: "confirmed", person_id: kat.id });
+    const open1 = await mkFace(p2);
+    const open2 = await mkFace(p3, { status: "suggested", person_id: kat.id });
+    const rejected = await mkFace(p3, { x: 0.6 });
+    await E.DB.prepare("INSERT INTO face_rejections (face_id, person_id, created_at) VALUES (?, ?, 0)").bind(rejected, kat.id).run();
+    const labels = (await (await call("/agent/faces/labels", { headers: await asAgent() })).json()) as any;
+    expect(labels.people).toEqual([{ id: kat.id, birth_year: 1970, death_year: null }]);
+    expect(labels.confirmed).toEqual([{ face_id: conf, person_id: kat.id, year_lo: 1972, year_hi: 1975 }]);
+    expect(labels.rejected).toEqual([{ face_id: rejected, person_id: kat.id }]);
+    const open = Object.fromEntries(labels.open.map((o: any) => [o.face_id, o]));
+    expect(open[open1]).toEqual({ face_id: open1, year_lo: 1990, year_hi: 1990, date_locked: true });
+    expect(open[open2]).toEqual({ face_id: open2, year_lo: null, year_hi: null, date_locked: false });
+    expect(Object.keys(open).length).toBe(3);
+    const meta = (await (await call(`/agent/photos/${p1}`, { headers: await asAgent() })).json()) as any;
+    expect(meta).toEqual({ id: p1, rotation: 0, rotation_source: null, copies_v: 1, year_lo: 1972, year_hi: 1975, date_locked: false });
+  });
+
+  it("agent photo bytes stream from the web copy", async () => {
+    const id = await photo();
+    const r = await call(`/agent/photos/${id}/web`, { headers: await asAgent() });
+    expect(new Uint8Array(await r.arrayBuffer())).toEqual(WEB);
+    expect((await call(`/agent/photos/${newId()}/web`, { headers: await asAgent() })).status).toBe(404);
+  });
+
+  it("person page lists confirmed faces in photo-time order, suggestions by score; list sorts by name with counts", async () => {
+    const early = await photo(); const late = await photo(); const undated = await photo();
+    await addDate(early, "date_earliest", "1980-01-01", "user"); await addDate(early, "date_latest", "1980-12-31", "user");
+    await addDate(late, "date_earliest", "2005-01-01", "user"); await addDate(late, "date_latest", "2005-12-31", "user");
+    const kat = await mkPerson("Kat", { birth_year: 1978, nicknames: ["K"] });
+    const amy = await mkPerson("amy");
+    const fLate = await mkFace(late, { status: "confirmed", person_id: kat.id });
+    const fUndated = await mkFace(undated, { status: "confirmed", person_id: kat.id });
+    const fEarly = await mkFace(early, { status: "confirmed", person_id: kat.id, w: 0.5, h: 0.5 });
+    const s1 = await mkFace(early, { x: 0.7, status: "suggested", person_id: kat.id, match_score: 0.45 });
+    const s2 = await mkFace(late, { x: 0.7, status: "suggested", person_id: kat.id, match_score: 0.62 });
+    const u = await asUser();
+    const page = (await (await call(`/api/people/${kat.id}`, { headers: u })).json()) as any;
+    expect(page.nicknames).toEqual(["K"]);
+    expect(page.confirmed.map((f: any) => [f.face_id, f.year_lo])).toEqual([[fEarly, 1980], [fLate, 2005], [fUndated, null]]);
+    expect(page.confirmed[0]).toMatchObject({ photo_id: early, copies_v: 1, rotation: 0, x: 0.1, w: 0.5 });
+    expect(page.suggested.map((f: any) => f.face_id)).toEqual([s2, s1]);
+    expect(page.suggested[0].match_score).toBe(0.62);
+    const list = (await (await call("/api/people", { headers: u })).json()) as any[];
+    expect(list.map((p) => p.display_name)).toEqual(["amy", "Kat"]);
+    expect(list[1]).toMatchObject({ confirmed_count: 3, suggested_count: 2, birth_year: 1978 });
+    expect(list[1].cover).toMatchObject({ photo_id: early, w: 0.5 });
+    expect(list[0]).toMatchObject({ id: amy.id, cover: null });
+  });
+
+  it("birth or death year change queues one match job; person fields are validated", async () => {
+    const u = await asUser();
+    const kat = await mkPerson("Kat");
+    await drain("match");
+    expect((await call(`/api/people/${kat.id}`, json(u, { notes: "hi" }, "PATCH"))).status).toBe(200);
+    expect(await queuedCount("match")).toBe(0);
+    expect((await call(`/api/people/${kat.id}`, json(u, { birth_year: 1970 }, "PATCH"))).status).toBe(200);
+    expect((await call(`/api/people/${kat.id}`, json(u, { death_year: 1990 }, "PATCH"))).status).toBe(200);
+    expect(await queuedCount("match")).toBe(1);
+    for (const bad of [{ display_name: " " }, { birth_year: 1700 }, { death_year: 1960 }, { nicknames: Array(11).fill("a") }, { notes: "x".repeat(2001) }])
+      expect((await call(`/api/people/${kat.id}`, json(u, bad, "PATCH"))).status).toBe(400);
+    expect((await call("/api/people", json(u, { relation_to_me: "wife" }))).status).toBe(400);
+  });
+
+  it("priors edits, photo moves and applied parse results each queue a match job (once)", async () => {
+    const u = await asUser();
+    const b = await newBatch("ctx");
+    await drain("match");
+    await call(`/api/batches/${b.id}`, json(u, { priors: PRIORS }, "PATCH"));
+    expect(await queuedCount("match")).toBe(1);
+    const p = await photo();
+    await call(`/api/batches/${b.id}/photos`, json(u, { photo_ids: [p] }));
+    expect(await queuedCount("match")).toBe(1);
+    const b2 = await newBatch("more context");
+    let j = (await claim())!;
+    if (j.payload.batch_id !== b2.id) j = (await claim())!;
+    await drain("match");
+    await result(j.id, j.claim_token, PRIORS);
+    expect(await queuedCount("match")).toBe(1);
+  });
+});
+
+describe("M2 users and auth", () => {
+  it("a member links their own account to a person; an admin links someone else; members cannot", async () => {
+    await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('kat@example.com', 'member', 0)").run();
+    const kat = await mkPerson("Kat");
+    const me = await call("/api/users/me", json(await asUser("kat@example.com"), { person_id: kat.id }, "PATCH"));
+    expect(await me.json()).toEqual({ email: "kat@example.com", role: "member", person_id: kat.id });
+    expect(((await (await call("/api/users/me", { headers: await asUser("kat@example.com") })).json()) as any).person_id).toBe(kat.id);
+    expect((await call("/api/users/me", json(await asUser("kat@example.com"), { person_id: newId() }, "PATCH"))).status).toBe(400);
+    const adm = await call("/api/users/kat%40example.com", json(await asUser(), { person_id: null }, "PATCH"));
+    expect(((await adm.json()) as any).person_id).toBeNull();
+    expect((await call("/api/users/neil%40example.com", json(await asUser("kat@example.com"), { person_id: kat.id }, "PATCH"))).status).toBe(403);
+    expect((await call("/api/users/nobody%40example.com", json(await asUser(), { person_id: null }, "PATCH"))).status).toBe(404);
+  });
+
+  it("agent face routes refuse a user JWT; browser face routes refuse the agent", async () => {
+    const id = await photo();
+    const userOnly = await asUser();
+    for (const path of [`/agent/photos/${id}`, `/agent/photos/${id}/web`, "/agent/faces/labels"])
+      expect((await call(path, { headers: userOnly })).status).toBe(401);
+    const agent = await asAgent();
+    for (const path of ["/api/people", "/api/review", "/api/users/me"]) expect((await call(path, { headers: agent })).status).toBe(401);
+    expect((await call("/api/faces/bulk", json(agent, { face_ids: [id], action: "confirm" }))).status).toBe(401);
+    expect((await call("/api/people")).status).toBe(401);
   });
 });

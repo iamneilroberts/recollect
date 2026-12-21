@@ -1,0 +1,190 @@
+import { useCallback, useEffect, useState } from "react";
+import { ageLabel, api, basisText, yearLabel, type FaceTile, type PersonRecord, type PersonRow } from "./api";
+import { FaceCrop } from "./Faces";
+
+export function People() {
+  const [rows, setRows] = useState<PersonRow[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<PersonRow[]>("GET", "/api/people").then(setRows).catch((e) => setError(`Could not load people (${e.message})`));
+  }, []);
+  return (
+    <main className="page">
+      <h2>People</h2>
+      <p className="hint">People appear here once you name a face in a photo.</p>
+      {error && <p className="error">{error}</p>}
+      {rows && rows.length === 0 && <p className="empty">No one yet. Open a photo and tap a face to add someone.</p>}
+      <ul className="list people">
+        {rows?.map((p) => (
+          <li key={p.id}>
+            <a href={`#/people/${p.id}`}>
+              {p.cover ? <FaceCrop crop={p.cover} className="med" /> : <span className="facecrop med" />}
+              <span>
+                <strong>{p.display_name}</strong>
+                {p.relation_to_me && <span className="sub">{p.relation_to_me}</span>}
+                <span className="sub">
+                  {p.confirmed_count} photo{p.confirmed_count === 1 ? "" : "s"}
+                  {p.suggested_count > 0 && ` · ${p.suggested_count} to check`}
+                </span>
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}
+
+type Detail = Partial<PersonRecord> & { person?: PersonRecord; confirmed: FaceTile[]; suggested: FaceTile[] };
+const nn = (s: string) => (s.trim() === "" ? null : s.trim());
+const yr = (s: string) => (s.trim() === "" ? null : Number(s));
+
+export function Person({ id }: { id: string }) {
+  const [d, setD] = useState<Detail | null>(null);
+  const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+  const [f, setF] = useState({ display_name: "", full_name: "", nicknames: "", relation_to_me: "", birth_year: "", death_year: "", notes: "" });
+  const [mine, setMine] = useState<string | null | undefined>(undefined); // account's person_id
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(
+    async (fillForm: boolean) => {
+      try {
+        const r = await api<Detail>("GET", `/api/people/${id}`);
+        setD(r);
+        if (fillForm) {
+          const p = r.person ?? (r as PersonRecord);
+          const nick = Array.isArray(p.nicknames) ? p.nicknames : p.nicknames ? (JSON.parse(p.nicknames) as string[]) : [];
+          setF({
+            display_name: p.display_name ?? "", full_name: p.full_name ?? "", nicknames: nick.join(", "), relation_to_me: p.relation_to_me ?? "",
+            birth_year: p.birth_year?.toString() ?? "", death_year: p.death_year?.toString() ?? "", notes: p.notes ?? "",
+          });
+        }
+        setPicked((s) => new Set([...s].filter((x) => r.suggested.some((t) => t.face_id === x))));
+        setError("");
+      } catch (e) {
+        setError(`Could not load this person (${(e as Error).message})`);
+      }
+    },
+    [id],
+  );
+  useEffect(() => {
+    load(true);
+    api<{ person_id?: string | null }>("GET", "/api/users/me").then((m) => setMine(m.person_id ?? null)).catch(() => {});
+  }, [load]);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api("PATCH", `/api/people/${id}`, {
+        display_name: f.display_name.trim(), full_name: nn(f.full_name), relation_to_me: nn(f.relation_to_me), notes: nn(f.notes),
+        nicknames: f.nicknames.split(",").map((s) => s.trim()).filter(Boolean), birth_year: yr(f.birth_year), death_year: yr(f.death_year),
+      });
+      setMsg("Saved.");
+      await load(false);
+    } catch (e2) {
+      setError(`Could not save (${(e2 as Error).message})`);
+    }
+  }
+  async function setMe(on: boolean) {
+    try {
+      await api("PATCH", "/api/users/me", { person_id: on ? id : null });
+      setMine(on ? id : null);
+    } catch (e) {
+      setError(`Could not change that (${(e as Error).message})`);
+    }
+  }
+  async function bulk(action: "confirm" | "reject") {
+    setBusy(true);
+    try {
+      await api("POST", "/api/faces/bulk", { face_ids: [...picked], action });
+      setPicked(new Set());
+      await load(false);
+    } catch (e) {
+      setError(`That did not work (${(e as Error).message})`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!d) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
+  const name = f.display_name || "this person";
+  const birth = d.person?.birth_year ?? d.birth_year ?? null;
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setF({ ...f, [k]: e.target.value }); setMsg(""); };
+  const toggle = (fid: string) => setPicked((s) => { const n = new Set(s); if (n.has(fid)) n.delete(fid); else n.add(fid); return n; });
+  const all = d.suggested.map((t) => t.face_id);
+
+  return (
+    <main className="page">
+      <p><a href="#/people">← All people</a></p>
+      <h2>{d.person?.display_name ?? d.display_name}</h2>
+      {error && <p className="error">{error}</p>}
+
+      <section className="card">
+        {mine === d.id || mine === id ? (
+          <p>This is you. <button className="big" onClick={() => setMe(false)}>This isn't me</button></p>
+        ) : (
+          <button className="big" onClick={() => setMe(true)} disabled={mine === undefined}>This is me</button>
+        )}
+      </section>
+
+      <section>
+        <h3>Timeline</h3>
+        {d.confirmed.length === 0 ? (
+          <p className="quiet">No confirmed photos yet.</p>
+        ) : (
+          <>
+            <p className="hint">Oldest to newest, so you can see {name} grow up.</p>
+            <div className="timeline">
+              {d.confirmed.map((t) => (
+                <a key={t.face_id} href={`#/photo/${t.photo_id}`}>
+                  <FaceCrop crop={t} className="big" />
+                  <span className="sub">{yearLabel(t.year_lo, t.year_hi)}{ageLabel(t.year_lo, t.year_hi, birth) && ` · ${ageLabel(t.year_lo, t.year_hi, birth)}`}</span>
+                </a>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+
+      {d.suggested.length > 0 && (
+        <section>
+          <h3>Is this {name}?</h3>
+          <div className="tools selecting">
+            <span>{picked.size} selected</span>
+            <button className="big" onClick={() => setPicked(new Set(all))}>Select all</button>
+            <button className="big primary" disabled={!picked.size || busy} onClick={() => bulk("confirm")}>Confirm</button>
+            <button className="big" disabled={!picked.size || busy} onClick={() => bulk("reject")}>Not {name}</button>
+          </div>
+          <div className="suggest">
+            {d.suggested.map((t) => (
+              <div key={t.face_id} className={"tile" + (picked.has(t.face_id) ? " picked" : "")}>
+                <button onClick={() => toggle(t.face_id)} aria-pressed={picked.has(t.face_id)} aria-label="Select face">
+                  <FaceCrop crop={t} className="fill" />
+                </button>
+                <span className="sub">{basisText(t.match_basis)}</span>
+                <a href={`#/photo/${t.photo_id}`}>View photo</a>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <form className="card" onSubmit={save}>
+        <h3>About {name}</h3>
+        <label>Name<input value={f.display_name} onChange={set("display_name")} required maxLength={100} /></label>
+        <label>Full name<input value={f.full_name} onChange={set("full_name")} maxLength={200} /></label>
+        <label>Nicknames (separate with commas)<input value={f.nicknames} onChange={set("nicknames")} /></label>
+        <label>Who they are to you<input value={f.relation_to_me} onChange={set("relation_to_me")} maxLength={100} placeholder="wife, son, Kat's mother…" /></label>
+        <div className="row">
+          <label>Born (year)<input inputMode="numeric" value={f.birth_year} onChange={set("birth_year")} /></label>
+          <label>Died (year)<input inputMode="numeric" value={f.death_year} onChange={set("death_year")} /></label>
+        </div>
+        <label>Notes<textarea rows={3} value={f.notes} onChange={set("notes")} maxLength={2000} /></label>
+        <button className="big primary" disabled={!f.display_name.trim()}>Save</button>
+        {msg && <p className="hint">{msg}</p>}
+      </form>
+    </main>
+  );
+}

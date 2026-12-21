@@ -1,0 +1,264 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, basisText, imgUrl, type Face, type PersonRow, type PhotoDetail } from "./api";
+import { FaceCrop } from "./Faces";
+import { MoveBar } from "./Move";
+import { reviewQueue } from "./Review";
+
+const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
+
+/** Stored 0..1 box -> bounding box on screen (0..1 of the rotated picture), for a clockwise CSS rotation. */
+function shown(f: Face, rot: number) {
+  const pts = [[f.x, f.y], [f.x + f.w, f.y], [f.x, f.y + f.h], [f.x + f.w, f.y + f.h]].map(([x, y]) =>
+    rot === 90 ? [1 - y, x] : rot === 180 ? [1 - x, 1 - y] : rot === 270 ? [y, 1 - x] : [x, y],
+  );
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return { left: Math.min(...xs), right: Math.max(...xs), bottom: Math.max(...ys) };
+}
+
+export function PhotoView({ id, review }: { id: string; review: boolean }) {
+  const [photo, setPhoto] = useState<PhotoDetail | null>(null);
+  const [error, setError] = useState("");
+  const [sheetId, setSheetId] = useState<string | null>(null);
+  const [showIgnored, setShowIgnored] = useState(false);
+  const [note, setNote] = useState("");
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const [area, setArea] = useState({ w: 0, h: 0 });
+  const stage = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(async () => {
+    try {
+      // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
+      const r = await api<{ photo: Omit<PhotoDetail, "faces" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; year_lo: number | null; year_hi: number | null }>("GET", `/api/photos/${id}`);
+      setPhoto({ ...r.photo, faces: r.faces, year_lo: r.year_lo, year_hi: r.year_hi });
+      setError("");
+    } catch (e) {
+      setError(`Could not load this photo (${(e as Error).message})`);
+    }
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setArea({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setArea({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, [photo === null]);
+
+  async function next() {
+    try {
+      const fresh = (await api<{ photos: { id: string; unidentified_count?: number }[] }>("GET", "/api/review")).photos;
+      const open = new Set(fresh.map((p) => p.id));
+      const i = reviewQueue.indexOf(id);
+      const after = i >= 0 ? reviewQueue.slice(i + 1).find((x) => open.has(x)) : undefined;
+      const to = after ?? fresh.find((p) => p.id !== id)?.id;
+      location.hash = to ? `#/photo/${to}?review=1` : "#/review";
+    } catch (e) {
+      setError(`Could not find the next photo (${(e as Error).message})`);
+    }
+  }
+
+  const back = () => (history.length > 1 ? history.back() : (location.hash = review ? "#/review" : "#/"));
+
+  if (!photo) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
+
+  const rot = ((photo.rotation % 360) + 360) % 360;
+  const sideways = rot === 90 || rot === 270;
+  const sw = nat?.w ?? photo.width ?? 4, sh = nat?.h ?? photo.height ?? 3;
+  const [dw, dh] = sideways ? [sh, sw] : [sw, sh];
+  const s = area.w && area.h ? Math.min(area.w / dw, area.h / dh) : 0;
+  const faces = photo.faces ?? [];
+  const named = faces.filter((f) => f.status === "confirmed").length;
+  const unknown = faces.filter((f) => f.status === "unknown" || f.status === "suggested").length;
+  const ignored = faces.filter((f) => f.status === "ignored").length;
+  const visible = faces.filter((f) => showIgnored || f.status !== "ignored");
+  const sheetFace = faces.find((f) => f.id === sheetId) ?? null;
+  const parts = [`${named} named`, `${unknown} unknown`];
+  if (ignored) parts.push(`${ignored} ignored`);
+  const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "ignored" ? "ign" : "unk");
+
+  return (
+    <main className="page photo">
+      <p className="topline">
+        <a href="#" onClick={(e) => { e.preventDefault(); back(); }}>← Back</a>
+      </p>
+      {error && <p className="error">{error}</p>}
+      {review && unknown === 0 && (
+        <div className="card">
+          <p>All faces in this photo are handled.</p>
+          <button className="big primary" onClick={next}>Next photo</button>
+        </div>
+      )}
+      <div className="stage" ref={stage}>
+        <div className="stagebox" style={{ width: dw * s, height: dh * s }}>
+          <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
+            <img src={imgUrl("web", photo)} alt="" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+            {visible.map((f) => (
+              <button
+                key={f.id}
+                className={"fbox " + cls(f)}
+                style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
+                aria-label={f.person_name ? `Face: ${f.person_name}` : "Face"}
+                onClick={() => setSheetId(f.id)}
+              />
+            ))}
+          </div>
+          {visible.map((f) => {
+            const text = f.status === "confirmed" ? f.person_name : f.status === "suggested" ? `${f.person_name ?? ""}?` : f.status === "ignored" ? "ignored" : "";
+            if (!text) return null;
+            const b = shown(f, rot);
+            return (
+              <span key={f.id} className={"flabel " + cls(f)} style={{ left: `${((b.left + b.right) / 2) * 100}%`, top: `${b.bottom * 100}%` }}>
+                {text}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+
+      <p className="counts">{faces.length ? parts.join(" · ") : "No faces found in this photo."}</p>
+      {ignored > 0 && (
+        <label className="check">
+          <input type="checkbox" checked={showIgnored} onChange={(e) => setShowIgnored(e.target.checked)} /> Show ignored
+        </label>
+      )}
+      {note && <p className="note">{note}</p>}
+      <h4>Move this photo to another batch</h4>
+      <MoveBar ids={[photo.id]} onDone={setNote} />
+
+      {sheetFace && (
+        <FaceSheet
+          key={sheetFace.id + sheetFace.status}
+          face={sheetFace}
+          photo={photo}
+          onClose={() => setSheetId(null)}
+          onChanged={async (keepOpen) => {
+            await load();
+            if (!keepOpen) setSheetId(null);
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+function FaceSheet({ face, photo, onClose, onChanged }: { face: Face; photo: PhotoDetail; onClose: () => void; onChanged: (keepOpen: boolean) => Promise<void> }) {
+  const [mode, setMode] = useState<"main" | "pick" | "new">("main");
+  const [people, setPeople] = useState<PersonRow[]>([]);
+  const [q, setQ] = useState("");
+  const [name, setName] = useState("");
+  const [rel, setRel] = useState("");
+  const [birth, setBirth] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (mode === "pick")
+      api<PersonRow[]>("GET", "/api/people")
+        .then((r) => setPeople([...r].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name))))
+        .catch((e) => setError(`Could not load people (${e.message})`));
+  }, [mode]);
+
+  async function act(body: object, keepOpen = false) {
+    setBusy(true);
+    setError("");
+    try {
+      await api("POST", `/api/faces/${face.id}`, body);
+      await onChanged(keepOpen);
+    } catch (e) {
+      setError(`That did not work (${(e as Error).message})`);
+      setBusy(false);
+    }
+  }
+
+  const crop = { photo_id: photo.id, copies_v: photo.copies_v, rotation: photo.rotation, x: face.x, y: face.y, w: face.w, h: face.h };
+  const who = face.person_name ?? "this person";
+  const list = people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(q.trim().toLowerCase()));
+
+  return (
+    <div className="backdrop" onClick={onClose}>
+      <div className="sheet" role="dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head">
+          <FaceCrop crop={crop} className="med" />
+          <div>
+            <strong>{face.status === "confirmed" ? face.person_name : face.status === "suggested" ? `Is this ${who}?` : face.status === "ignored" ? "Ignored face" : "Who is this?"}</strong>
+            {face.status === "suggested" && <p className="sub">{basisText(face.match_basis)}</p>}
+          </div>
+          <button className="close-x" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        {error && <p className="error">{error}</p>}
+
+        {mode === "main" && (
+          <div className="stack">
+            {face.status === "suggested" && face.person_id && (
+              <div className="row">
+                <button className="big primary" disabled={busy} onClick={() => act({ action: "confirm", person_id: face.person_id })}>Yes, {who}</button>
+                <button className="big" disabled={busy} onClick={() => act({ action: "reject" }, true)}>No</button>
+              </div>
+            )}
+            {face.status === "confirmed" && (
+              <button className="big" disabled={busy} onClick={() => act({ action: "clear" })}>Not {who}</button>
+            )}
+            {face.status === "ignored" ? (
+              <button className="big" disabled={busy} onClick={() => act({ action: "unignore" })}>Stop ignoring this face</button>
+            ) : (
+              <>
+                {face.status !== "confirmed" && <button className="big" onClick={() => setMode("pick")}>Pick someone already added</button>}
+                {face.status !== "confirmed" && <button className="big" onClick={() => setMode("new")}>New person</button>}
+                {face.status !== "confirmed" && <button className="big" disabled={busy} onClick={() => act({ action: "ignore" })}>Not family / ignore</button>}
+              </>
+            )}
+          </div>
+        )}
+
+        {mode === "pick" && (
+          <div className="stack">
+            <input placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />
+            <ul className="plist">
+              {list.map((p) => (
+                <li key={p.id}>
+                  <button disabled={busy} onClick={() => act({ action: "confirm", person_id: p.id })}>
+                    {p.cover ? <FaceCrop crop={p.cover} className="sm" /> : <span className="facecrop sm" />}
+                    <span>
+                      <strong>{p.display_name}</strong>
+                      <span className="sub">{[p.relation_to_me, `${p.confirmed_count} photo${p.confirmed_count === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+              {list.length === 0 && <li className="quiet">Nobody matches. Try New person.</li>}
+            </ul>
+            <button className="big" onClick={() => setMode("main")}>Back</button>
+          </div>
+        )}
+
+        {mode === "new" && (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const person: Record<string, unknown> = { display_name: name.trim() };
+              if (rel.trim()) person.relation_to_me = rel.trim();
+              if (birth.trim()) person.birth_year = Number(birth);
+              act({ action: "new_person", person });
+            }}
+          >
+            <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} autoFocus /></label>
+            <label>Who they are to you<input value={rel} onChange={(e) => setRel(e.target.value)} placeholder="wife, son, friend…" maxLength={100} /></label>
+            <div className="chips">
+              {RELATIONS.map((r) => (
+                <button type="button" key={r} className={"chip" + (rel === r ? " on" : "")} onClick={() => setRel(r)}>{r}</button>
+              ))}
+            </div>
+            <label>Birth year (if you know it)<input inputMode="numeric" pattern="[0-9]{4}" value={birth} onChange={(e) => setBirth(e.target.value)} placeholder="1968" /></label>
+            <div className="row">
+              <button className="big primary" disabled={busy || !name.trim()}>Save</button>
+              <button type="button" className="big" onClick={() => setMode("main")}>Back</button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

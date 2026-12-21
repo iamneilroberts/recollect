@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { safeEqual, verifyAccessJwt } from "./auth";
 import { batchContextStatements, batches } from "./batches";
 import type { Env } from "./env";
+import { faceAgent, faceApi, photoYears, queueFaces } from "./faces";
 import { jobs } from "./jobs";
 import { newId } from "./ulid";
 
@@ -43,6 +44,8 @@ app.use("/agent/*", async (c, next) => {
 
 app.route("/api/batches", batches);
 app.route("/agent/jobs", jobs);
+app.route("/agent", faceAgent);
+app.route("/api", faceApi);
 
 // ---- browser routes ----
 
@@ -53,7 +56,7 @@ app.get("/api/photos", async (c) => {
   // cursor is "<ready_at>:<id>" so photos sharing a ready_at are not skipped
   const before = c.req.query("before");
   let sql =
-    "SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL";
+    "SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL";
   const args: (string | number)[] = [];
   if (before) {
     const m = /^(\d+):([0-9A-Z]{26})$/.exec(before);
@@ -219,14 +222,17 @@ app.post("/agent/photos/:id/complete", async (c) => {
     const b = await c.env.DB.prepare(
       "SELECT b.id, b.context, b.priors FROM batches b JOIN photos p ON p.batch_id = b.id WHERE p.id = ? AND b.priors IS NOT NULL",
     ).bind(row.id).first<{ id: string; context: string; priors: string }>();
-    if (b) await c.env.DB.batch(await batchContextStatements(c.env.DB, b.id, JSON.parse(b.priors), b.context, [row.id]));
+    await c.env.DB.batch([
+      ...(b ? await batchContextStatements(c.env.DB, b.id, JSON.parse(b.priors), b.context, [row.id]) : []),
+      queueFaces(c.env.DB, row.id),
+    ]);
   }
   return c.json({ id: row.id, status: "ready", sha256: row.sha256 });
 });
 
 // ---- photo detail and edits (browser) ----
 
-const PHOTO_COLS = "id, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, rotation_source, copies_v, batch_id, seq, back_of, discarded";
+const PHOTO_COLS = "id, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, rotation_source, copies_v, batch_id, seq, back_of, discarded, faces_total, identified_count, unidentified_count, ignored_count";
 
 app.get("/api/photos/:id", async (c) => {
   const id = c.req.param("id");
@@ -239,14 +245,20 @@ app.get("/api/photos/:id", async (c) => {
      WHERE subject_type = 'photo' AND subject_id = ? AND status NOT IN ('superseded','rejected') ORDER BY id`,
   ).bind(id).all<any>();
   const assertions = results.map((a) => ({ ...a, value: JSON.parse(a.value), evidence: a.evidence ? JSON.parse(a.evidence) : [], locked: !!a.locked }));
-  return c.json({ photo, back, assertions });
+  const { results: faceRows } = await c.env.DB.prepare(
+    `SELECT f.id, f.x, f.y, f.w, f.h, f.status, f.person_id, pe.display_name AS person_name, f.match_score, f.match_basis
+     FROM faces f LEFT JOIN people pe ON pe.id = f.person_id WHERE f.photo_id = ? ORDER BY f.x, f.id`,
+  ).bind(id).all<any>();
+  const faces = faceRows.map((f) => ({ ...f, match_basis: f.match_basis ? JSON.parse(f.match_basis) : null }));
+  const years = (await photoYears(c.env.DB, [id])).get(id);
+  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null });
 });
 
 app.patch("/api/photos/:id", async (c) => {
   const id = c.req.param("id");
   const b: any = await c.req.json().catch(() => null);
   if (!ID_RE.test(id)) return c.json({ error: "not found" }, 404);
-  const photo = await c.env.DB.prepare("SELECT id, batch_id FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string }>();
+  const photo = await c.env.DB.prepare("SELECT id, batch_id, rotation, rotation_source FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string; rotation: number; rotation_source: string | null }>();
   if (!photo) return c.json({ error: "not found" }, 404);
   if (!b || typeof b !== "object" ||
       !(b.rotation === undefined || ROTATIONS.includes(b.rotation)) ||
@@ -269,7 +281,11 @@ app.patch("/api/photos/:id", async (c) => {
     sets.push("back_of = ?");
     args.push(b.back_of);
   }
-  if (sets.length) await c.env.DB.prepare(`UPDATE photos SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id).run();
+  if (sets.length) {
+    const stmts = [c.env.DB.prepare(`UPDATE photos SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id)];
+    if (b.rotation !== undefined && (b.rotation !== photo.rotation || photo.rotation_source !== "user")) stmts.push(queueFaces(c.env.DB, id));
+    await c.env.DB.batch(stmts);
+  }
   return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());
 });
 

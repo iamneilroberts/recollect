@@ -82,7 +82,7 @@ Faces change most in infancy and least in adulthood. A person's gallery is every
 
 **Score.** `adjusted = cosine(f, s) − 0.05 × min(g, 2)`. The person's score is the best `adjusted` over their samples. Not-yet-born or already-died at the photo's date (by more than 1 year, using `year_hi < birth_year − 1` or `year_lo > death_year + 1`) subtracts 0.15, or excludes the person outright when `date_locked`. Suggest the best person when their score ≥ `SUGGEST_T` (0.40). Rejected pairs are skipped.
 
-**Why it is shown.** Each suggestion stores `match_basis = {sample_face_id, sample_year, age_then, similarity}` so the UI can say "Kat? Looks like her 1994 photo (age 2)".
+**Why it is shown.** Each suggestion stores `match_basis = {sample_face_id, sample_year, age_then, similarity}` (`sample_year` and `age_then` describe the sample photo: its mid-year and the person's age in it) so the UI can say "Kat? Looks like her 1994 photo (age 2)".
 
 **What re-runs matching.** Any face change by a person, a person's birth or death year changing, batch priors changing, and photos moving between batches all queue a `match` job.
 

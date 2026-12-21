@@ -17,6 +17,9 @@ class Fake:
         self.complete_sha = None  # override
         self.sha = None
         self.jobs = []  # queued jobs handed out by /agent/jobs/next
+        self.photo_meta = {}  # photo id -> /agent/photos/:id body
+        self.web = b""        # bytes of /agent/photos/:id/web
+        self.labels = {"people": [], "confirmed": [], "rejected": [], "open": []}
 
 
 @pytest.fixture
@@ -31,7 +34,18 @@ def fake():
             body = self.rfile.read(n)
             st.requests.append((self.command, self.path, dict(self.headers), body))
             out, code = {}, 200
-            if self.path == "/agent/photos":
+            m = re.fullmatch(r"/agent/photos/([^/]+)(/web)?", self.path)
+            if self.command == "GET" and m and m[2]:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(st.web)))
+                self.end_headers()
+                self.wfile.write(st.web)
+                return
+            if self.command == "GET" and m:
+                out = st.photo_meta[m[1]]
+            elif self.command == "GET" and self.path == "/agent/faces/labels":
+                out = st.labels
+            elif self.path == "/agent/photos":
                 st.sha = json.loads(body)["sha256"]
                 out = {"id": "01TEST", "status": "ready" if st.existing_ready else "uploading"}
             elif re.fullmatch(r"/agent/photos/01TEST/(original|web|thumb)", self.path):
@@ -52,7 +66,7 @@ def fake():
             self.end_headers()
             self.wfile.write(data)
 
-        do_POST = do_PUT = _do
+        do_POST = do_PUT = do_GET = _do
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

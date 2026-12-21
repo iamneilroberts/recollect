@@ -232,12 +232,14 @@ export function Batch({ id }: { id: string }) {
                 >
                   <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" />
                   {hasBack.has(p.id) && <span className="badge">+ back</span>}
+                  {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
                 </button>
               ) : (
-                <div key={p.id} className="cell">
+                <a key={p.id} className="cell" href={`#/photo/${p.id}`} aria-label="Open photo">
                   <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" />
                   {hasBack.has(p.id) && <span className="badge">+ back</span>}
-                </div>
+                  {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
+                </a>
               ),
             )}
           </div>

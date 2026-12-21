@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Env } from "./env";
+import { queueMatch } from "./faces";
 import { type Priors, sha256Hex, validatePriors } from "./priors";
 import { newId } from "./ulid";
 
@@ -143,7 +144,7 @@ batches.patch("/:id", async (c) => {
   if (priors) {
     set("priors", JSON.stringify(priors));
     set("priors_status", "edited");
-    extra.push(...(await batchContextStatements(c.env.DB, id, priors, context)));
+    extra.push(...(await batchContextStatements(c.env.DB, id, priors, context)), queueMatch(c.env.DB));
   } else if (contextChanged && cur.priors_status !== "edited") {
     if (context.trim() !== "") {
       set("priors_status", "parsing");
@@ -151,7 +152,7 @@ batches.patch("/:id", async (c) => {
     } else {
       set("priors", null);
       set("priors_status", "none");
-      extra.push(...(await batchContextStatements(c.env.DB, id, null, context)));
+      extra.push(...(await batchContextStatements(c.env.DB, id, null, context)), queueMatch(c.env.DB));
     }
   }
   if (!sets.length) return c.json(await loadBatch(c.env.DB, id));
@@ -196,7 +197,8 @@ batches.get("/:id/photos", async (c) => {
   const id = c.req.param("id");
   if (!(await getBatchRow(c.env.DB, id))) return c.json({ error: "not found" }, 404);
   const { results } = await c.env.DB.prepare(
-    `SELECT id, seq, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, back_of
+    `SELECT id, seq, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, back_of,
+            faces_total, identified_count, unidentified_count, ignored_count
      FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 ORDER BY seq DESC LIMIT 500`,
   ).bind(id).all();
   return c.json({ photos: results });
@@ -241,6 +243,6 @@ batches.post("/:id/photos", async (c) => {
      WHERE id IN (SELECT value FROM json_each(?2))`,
   ).bind(id, mv);
   const priors = target.priors ? (JSON.parse(target.priors) as Priors) : null;
-  await c.env.DB.batch([update, ...(await batchContextStatements(c.env.DB, id, priors, target.context, moving))]);
+  await c.env.DB.batch([update, ...(await batchContextStatements(c.env.DB, id, priors, target.context, moving)), queueMatch(c.env.DB)]);
   return c.json({ moved: moving.length, batch_id: id });
 });

@@ -3,25 +3,35 @@ import logging
 import threading
 import time
 
-import httpx
+import io
 
+import httpx
+import numpy as np
+from PIL import Image
+
+from recollectd import faces as facelib
+from recollectd import match as matchlib
 from recollectd.config import Config
 from recollectd.priors import UsageLimit, parse_priors
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-KINDS = ["parse_priors"]
+KINDS = ["parse_priors", "faces", "match"]
+LOCAL_KINDS = ["faces", "match"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
 
 class JobRunner:
     def __init__(self, cfg: Config, up: Uploader | None = None, poll_s: float = 10.0,
-                 heartbeat_s: float = 60.0, handler=parse_priors, clock=time.time):
+                 heartbeat_s: float = 60.0, handler=parse_priors, clock=time.time,
+                 analyzer=None, store=None):
         self.cfg, self.poll_s, self.heartbeat_s = cfg, poll_s, heartbeat_s
         self.up = up or Uploader(cfg)
         self.handler = handler
         self.clock = clock
         self.paused_until = 0.0
+        self.analyzer = analyzer or (lambda im: facelib.analyze(im, cfg.data))
+        self._store = store
         self.stop = threading.Event()
 
     def _post(self, path: str, body: dict) -> dict:
@@ -44,10 +54,9 @@ class JobRunner:
 
     def poll_once(self) -> bool:
         """Claim and run at most one job. True if a job was run."""
-        if self.clock() < self.paused_until:
-            return False
+        kinds = LOCAL_KINDS if self.clock() < self.paused_until else KINDS
         try:
-            job = self._post("/agent/jobs/next", {"kinds": KINDS}).get("job")
+            job = self._post("/agent/jobs/next", {"kinds": kinds}).get("job")
         except (httpx.HTTPError, UploadError) as e:
             log.warning("jobs/next failed: %s", e)
             return False
@@ -71,7 +80,13 @@ class JobRunner:
         hb.start()
         try:
             p = job.get("payload") or {}
-            result = self.handler(p.get("context", ""), p.get("creator", ""))
+            kind = job.get("kind", "parse_priors")
+            if kind == "faces":
+                result = self.faces_job(p["photo_id"])
+            elif kind == "match":
+                result = self.match_job()
+            else:
+                result = self.handler(p.get("context", ""), p.get("creator", ""))
             outcome = ("result", {"claim_token": tok, "result": result})
         except UsageLimit as e:
             pause = e.resets_at_ms / 1000 if e.resets_at_ms and e.resets_at_ms / 1000 > self.clock() \
@@ -88,3 +103,42 @@ class JobRunner:
             self._post(f"/agent/jobs/{jid}/{outcome[0]}", outcome[1])
         except Exception as e:
             log.error("posting %s for job %s failed: %s", outcome[0], jid, e)
+
+    @property
+    def store(self) -> facelib.FaceStore:
+        if self._store is None:
+            self._store = facelib.FaceStore(self.cfg.data / "faces.sqlite")
+        return self._store
+
+    def faces_job(self, photo_id: str) -> dict:
+        meta = self.up.get_json(f"/agent/photos/{photo_id}")
+        raw = self.up.get_bytes(f"/agent/photos/{photo_id}/web")
+        with Image.open(io.BytesIO(raw)) as im:
+            bgr = np.ascontiguousarray(np.asarray(im.convert("RGB"))[:, :, ::-1])
+        rotation, found = facelib.detect_faces(bgr, meta.get("rotation") or 0, meta.get("rotation_source"),
+                                               self.analyzer)
+        ids = []
+        for f in found:
+            fid = facelib.new_ulid()
+            ids.append(fid)
+            self.store.put(fid, photo_id, f.embedding)
+        labels = self.up.get_json("/agent/faces/labels")
+        opens = [{"face_id": fid, "year_lo": meta.get("year_lo"), "year_hi": meta.get("year_hi"),
+                  "date_locked": meta.get("date_locked")} for fid in ids]
+        ups = {u["face_id"]: u for u in self._suggest(opens, labels)}
+        out = []
+        for fid, f in zip(ids, found):
+            u = ups.get(fid, {})
+            out.append({"id": fid, "x": f.x, "y": f.y, "w": f.w, "h": f.h, "det_score": f.det_score,
+                        "age_estimate": f.age, "person_id": u.get("person_id"),
+                        "match_score": u.get("match_score"), "match_basis": u.get("match_basis")})
+        return {"faces": out, "rotation": rotation}
+
+    def match_job(self) -> dict:
+        """Posts an update for every open face that has an embedding (not just the changed ones)."""
+        labels = self.up.get_json("/agent/faces/labels")
+        return {"updates": self._suggest(labels["open"], labels)}
+
+    def _suggest(self, opens: list[dict], labels: dict) -> list[dict]:
+        ids = {c["face_id"] for c in labels["confirmed"]} | {o["face_id"] for o in opens}
+        return matchlib.suggest(opens, labels, self.store.get_many(ids), self.cfg.suggest_t)
