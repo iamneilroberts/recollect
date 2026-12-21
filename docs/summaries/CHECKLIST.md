@@ -1,15 +1,13 @@
-# Checklist: M1 batches with context
+# Checklist: M2 people
 
-_Updated: 2026-12-21 — main_
+_Updated: 2026-12-21 — main (530d7a5), not pushed_
 
-- [x] Plan and contract (`docs/summaries/m1-plan.md`)
-- [x] Worker (34 tests): migration 0003, batches, activations, photo actions, assertions, jobs, versioned images (subagent)
-- [x] recollectd (38 tests): scanned_at, YuNet auto-rotation, job runner + claude -p priors parse (subagent)
-- [x] UI (builds; clicked through on a dev mock): batches, batch screen, priors editor, live strip actions, CSS rotation, versioned URLs (subagent)
-- [x] Review: migration dry-run on a copy of live D1; rotation 9/10 upright on real scans (03 has no faces); API shapes match UI
-- [x] Deployed 2026-12-20: backup ~/recollect-d1-backups/recollect-2026-12-20-pre-m1.sql, migration 0003, Worker, main at c60be7e, recollectd restarted (job runner polling)
-- [ ] Acceptance: Thornton context → priors; photos start with them; rotate/back/discard; auto-rotation; cache
-- [x] Override 2026-12-21: move photos between batches (37 Worker tests, deployed 5b85c558, main 7bfb2b2). Neil moved the 11 Unsorted photos into "Kat 90s"; priors applied.
-- [x] DESIGN §12 proposal: chapters and context resolution (needs override before building)
-- [ ] Acceptance, scanning part: Start scanning on a batch, feed prints incl. a sideways one with faces, rotate/back/discard+undo, new scans arrive with priors (Neil, later)
-- [ ] After acceptance: remove worktrees move-photos and m1-batches; write M1 done summary
+- [x] Face check on the 10 acceptance scans (16/16 faces, 1-2.4 s/photo); plan `docs/summaries/m2-plan.md`
+- [x] Time-aware matching across ages (Neil's request): log-age gap to nearest-in-time confirmed sample
+- [x] Built: Worker 56 tests, recollectd 58 tests, UI build + mock screenshots; contract mismatches fixed (photo detail shape, /api/users/me)
+- [x] Deployed 2026-12-21: backup ~/recollect-d1-backups/recollect-2026-12-21-pre-m2.sql, migration 0004, Worker ae9c513e, recollectd restarted with insightface (models + faces.sqlite on /media/storage/recollect)
+- [x] Live: 11 photos processed, 17 faces; rotation now from the M1 YuNet rule; tiny low-score detections dropped
+- [ ] Acceptance (Neil, phone): name one person in 5 photos -> suggestions elsewhere in Kat 90s; unidentified count drops; Review sorted; reject stays rejected; person timeline shows year/age; new scan gets faces within ~1 min
+- [ ] Photo 10 (Unsorted seq 11, now Kat 90s) stays sideways: rotation evidence is borderline; Neil taps Rotate
+- [ ] M1 scanning acceptance still open (next scanning session)
+- [ ] After acceptance: remove worktrees move-photos, m1-batches, m2-people; write M1 and M2 done summaries; push main
