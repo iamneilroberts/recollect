@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, imgUrl, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
+import { SelectTools, useSelection } from "./Move";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -15,6 +16,8 @@ export function Batch({ id }: { id: string }) {
   const [photos, setPhotos] = useState<BatchPhoto[]>([]);
   const [undo, setUndo] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
+  const sel = useSelection();
+  const [note, setNote] = useState("");
 
   const fail = (what: string) => (e: Error) => setError(`${what} (${e.message})`);
 
@@ -207,13 +210,36 @@ export function Batch({ id }: { id: string }) {
               </button>
             </p>
           )}
+          <SelectTools
+            sel={sel}
+            allIds={shown.map((p) => p.id)}
+            exclude={batch.id}
+            onMoved={(n) => {
+              setNote(n);
+              loadPhotos();
+            }}
+          />
+          {note && <p className="note">{note}</p>}
           <div className="grid strip">
-            {shown.map((p) => (
-              <div key={p.id} className="cell">
-                <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" />
-                {hasBack.has(p.id) && <span className="badge">+ back</span>}
-              </div>
-            ))}
+            {shown.map((p) =>
+              sel.on ? (
+                <button
+                  key={p.id}
+                  className={"cell" + (sel.picked.has(p.id) ? " picked" : "")}
+                  onClick={() => sel.toggle(p.id)}
+                  aria-label="Select photo"
+                  aria-pressed={sel.picked.has(p.id)}
+                >
+                  <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" />
+                  {hasBack.has(p.id) && <span className="badge">+ back</span>}
+                </button>
+              ) : (
+                <div key={p.id} className="cell">
+                  <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" />
+                  {hasBack.has(p.id) && <span className="badge">+ back</span>}
+                </div>
+              ),
+            )}
           </div>
           {shown.length === 0 && <p className="empty">No scans yet.</p>}
         </section>

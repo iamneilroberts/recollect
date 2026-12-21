@@ -100,6 +100,13 @@ export function mockApi(): Plugin {
           if (sub === "/parse") { parse(b); return send(bview(b)); }
           if (sub === "/start") { active = b.id; lastScan = Date.now() - 5000; return send(bview(b)); }
           if (sub === "/stop") { if (active === b.id) active = null; return send(bview(b)); }
+          if (sub === "/photos" && m === "POST") {
+            const ids = new Set<string>(body.photo_ids);
+            const moving = photos.filter((p) => p.batch_id !== b.id && (ids.has(p.id) || (p.back_of && ids.has(p.back_of)) || photos.some((q) => ids.has(q.id) && q.back_of === p.id)));
+            let seq = Math.max(0, ...photos.filter((p) => p.batch_id === b.id).map((p) => p.seq));
+            for (const p of moving) { p.batch_id = b.id; p.seq = ++seq; }
+            return send({ moved: moving.length, batch_id: b.id });
+          }
           if (sub === "/photos") return send({ photos: photos.filter((p) => p.batch_id === b.id && !p.discarded).sort((a, b) => b.seq - a.seq).map(pub) });
         }
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "PATCH") {

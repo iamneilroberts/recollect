@@ -219,7 +219,7 @@ app.post("/agent/photos/:id/complete", async (c) => {
     const b = await c.env.DB.prepare(
       "SELECT b.id, b.context, b.priors FROM batches b JOIN photos p ON p.batch_id = b.id WHERE p.id = ? AND b.priors IS NOT NULL",
     ).bind(row.id).first<{ id: string; context: string; priors: string }>();
-    if (b) await c.env.DB.batch(await batchContextStatements(c.env.DB, b.id, JSON.parse(b.priors), b.context, row.id));
+    if (b) await c.env.DB.batch(await batchContextStatements(c.env.DB, b.id, JSON.parse(b.priors), b.context, [row.id]));
   }
   return c.json({ id: row.id, status: "ready", sha256: row.sha256 });
 });

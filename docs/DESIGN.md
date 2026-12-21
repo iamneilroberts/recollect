@@ -281,6 +281,8 @@ New tables:
 
 Chapter dates are facts like any other. They are stored as assertions on the chapter (section 4.2), so a date a person confirmed is locked and AI only proposes changes to it.
 
+A batch says where a print came from (the box or album it was scanned from) and gives every photo in it a starting guess. It does not decide what the photo belongs to. One photo can have people from several threads, sit in a chapter other than its batch's, and appear in any number of albums: people come from its faces, place, date and chapter are per-photo fields, and albums are many-to-many. A fact a person confirms on the photo always wins over the batch's guess (section 4.2), and a photo can be moved to another batch.
+
 ### 12.3 Resolution step (extends `parse_priors`)
 
 The homelab job that parses batch context now receives a summary of the known graph: people with relationship to the anchor, places with aliases, and chapters with dates and people. It returns references to existing records where it can, and proposals for new ones where it cannot:

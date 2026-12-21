@@ -12,14 +12,14 @@ type BatchRow = {
 
 /**
  * Statements that (re)write the batch_context assertions of the ready photos in a batch
- * (or of one photo): old unlocked ones become superseded, one new one per non-null prior field.
+ * (or of some photos): old unlocked ones become superseded, one new one per non-null prior field.
  * A field a person locked on the photo is left alone and gets no new batch_context assertion.
  */
 export async function batchContextStatements(
-  db: D1Database, batchId: string, priors: Priors | null, context: string, photoId?: string,
+  db: D1Database, batchId: string, priors: Priors | null, context: string, photoIds?: string[],
 ): Promise<D1PreparedStatement[]> {
-  const only = photoId ? " AND id = ?" : "";
-  const onlyArgs = photoId ? [photoId] : [];
+  const only = photoIds ? " AND id IN (SELECT value FROM json_each(?))" : "";
+  const onlyArgs = photoIds ? [JSON.stringify(photoIds)] : [];
   const stmts = [
     db.prepare(
       `UPDATE assertions SET status = 'superseded'
@@ -200,4 +200,47 @@ batches.get("/:id/photos", async (c) => {
      FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 ORDER BY seq DESC LIMIT 500`,
   ).bind(id).all();
   return c.json({ photos: results });
+});
+
+const ID_RE = /^[0-9A-Z]{26}$/;
+const MAX_MOVE = 500;
+
+/**
+ * Move photos into this batch. A back always moves with its front (and a front with its back), so a pair
+ * never ends up split. Moved photos are numbered after the batch's last photo, in scan order. Their
+ * batch_context assertions are replaced by this batch's priors; locked fields are left alone.
+ */
+batches.post("/:id/photos", async (c) => {
+  const id = c.req.param("id");
+  const target = await getBatchRow(c.env.DB, id);
+  if (!target) return c.json({ error: "not found" }, 404);
+  const b: any = await c.req.json().catch(() => null);
+  const ids = b?.photo_ids;
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_MOVE || !ids.every((x) => typeof x === "string" && ID_RE.test(x)))
+    return c.json({ error: "invalid body" }, 400);
+  const sel = JSON.stringify([...new Set(ids)]);
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, batch_id, status FROM photos
+     WHERE id IN (SELECT value FROM json_each(?1))
+        OR back_of IN (SELECT value FROM json_each(?1))
+        OR id IN (SELECT back_of FROM photos WHERE id IN (SELECT value FROM json_each(?1)))`,
+  ).bind(sel).all<{ id: string; batch_id: string; status: string }>();
+  const found = new Set(results.map((r) => r.id));
+  if (!ids.every((x: string) => found.has(x))) return c.json({ error: "unknown photo" }, 400);
+  const moving = results.filter((r) => r.status === "ready" && r.batch_id !== id).map((r) => r.id);
+  if (!moving.length) return c.json({ moved: 0, batch_id: id });
+  const mv = JSON.stringify(moving);
+  // The base excludes the moving rows and the rank depends only on scanned_at and id, so the result does not
+  // depend on the order SQLite updates rows in. One D1 batch is one transaction.
+  const update = c.env.DB.prepare(
+    `UPDATE photos SET batch_id = ?1,
+       seq = (SELECT COALESCE(MAX(seq), 0) FROM photos WHERE batch_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2)))
+           + (SELECT COUNT(*) FROM photos q WHERE q.id IN (SELECT value FROM json_each(?2))
+                AND (COALESCE(q.scanned_at, 0) < COALESCE(photos.scanned_at, 0)
+                     OR (COALESCE(q.scanned_at, 0) = COALESCE(photos.scanned_at, 0) AND q.id < photos.id))) + 1
+     WHERE id IN (SELECT value FROM json_each(?2))`,
+  ).bind(id, mv);
+  const priors = target.priors ? (JSON.parse(target.priors) as Priors) : null;
+  await c.env.DB.batch([update, ...(await batchContextStatements(c.env.DB, id, priors, target.context, moving))]);
+  return c.json({ moved: moving.length, batch_id: id });
 });

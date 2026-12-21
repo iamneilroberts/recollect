@@ -449,3 +449,58 @@ describe("M1 photos", () => {
     expect((await row(fresh)).copies_v).toBe(1);
   });
 });
+
+describe("moving photos between batches", () => {
+  const move = async (batch: string, photo_ids: unknown) => call(`/api/batches/${batch}/photos`, json(await asUser(), { photo_ids }));
+
+  it("moves photos to the end of the target in scan order, takes its priors, keeps locked fields", async () => {
+    const u = await asUser();
+    const src = await newBatch("ctx");
+    await E.DB.prepare("INSERT INTO batch_activations (batch_id, started_at, stopped_at) VALUES (?, 0, 100)").bind(src.id).run();
+    const p1 = await photo({ scanned_at: 20 });
+    const p2 = await photo({ scanned_at: 10 });
+    const j = (await claim())!;
+    await result(j.id, j.claim_token, PRIORS);
+    await E.DB.prepare("UPDATE assertions SET locked = 1 WHERE subject_id = ? AND field = 'place'").bind(p1).run();
+    const dst = await newBatch("", "Kat");
+    await call(`/api/batches/${dst.id}`, json(u, { priors: { ...PRIORS, place: null, date_earliest: "1990-01-01", date_latest: "1991-01-01" } }, "PATCH"));
+    await E.DB.prepare("INSERT INTO batch_activations (batch_id, started_at, stopped_at) VALUES (?, 200, 300)").bind(dst.id).run();
+    const already = await photo({ scanned_at: 250 });
+    expect((await row(already)).seq).toBe(1);
+
+    const r = await move(dst.id, [p1, p2]);
+    expect(await r.json()).toEqual({ moved: 2, batch_id: dst.id });
+    expect([(await row(p2)).batch_id, (await row(p2)).seq]).toEqual([dst.id, 2]); // scanned first
+    expect([(await row(p1)).batch_id, (await row(p1)).seq]).toEqual([dst.id, 3]);
+    const live = (await assertionsOf(p1)).filter((a: any) => a.status !== "superseded");
+    expect(live.map((a: any) => a.field).sort()).toEqual(["date_earliest", "date_latest", "people", "place"]);
+    expect(live.find((a: any) => a.field === "place")).toMatchObject({ locked: 1 }); // the locked one, untouched
+    expect(JSON.parse(live.find((a: any) => a.field === "date_earliest").value)).toBe("1990-01-01");
+  });
+
+  it("a back moves with its front and a front with its back; moving to a batch without priors drops them", async () => {
+    const u = await asUser();
+    const src = await newBatch("ctx");
+    await E.DB.prepare("INSERT INTO batch_activations (batch_id, started_at, stopped_at) VALUES (?, 0, 100)").bind(src.id).run();
+    const [f1, b1, f2, b2] = [await photo({ scanned_at: 1 }), await photo({ scanned_at: 2 }), await photo({ scanned_at: 3 }), await photo({ scanned_at: 4 })];
+    const j = (await claim())!;
+    await result(j.id, j.claim_token, PRIORS);
+    await call(`/api/photos/${b1}`, json(u, { back_of: f1 }, "PATCH"));
+    await call(`/api/photos/${b2}`, json(u, { back_of: f2 }, "PATCH"));
+    expect(await (await move("unsorted", [f1, b2])).json()).toEqual({ moved: 4, batch_id: "unsorted" });
+    for (const id of [f1, b1, f2, b2]) {
+      expect((await row(id)).batch_id).toBe("unsorted");
+      expect((await assertionsOf(id)).every((a: any) => a.status === "superseded")).toBe(true);
+    }
+  });
+
+  it("photos already in the target are left alone; bad bodies and unknown ids are refused", async () => {
+    const p = await photo();
+    expect(await (await move("unsorted", [p])).json()).toEqual({ moved: 0, batch_id: "unsorted" });
+    expect((await row(p)).seq).toBe(1);
+    expect((await move("unsorted", [])).status).toBe(400);
+    expect((await move("unsorted", ["nope"])).status).toBe(400);
+    expect((await move("unsorted", ["0".repeat(26)])).status).toBe(400);
+    expect((await move("0".repeat(26), [p])).status).toBe(404);
+  });
+});

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { imgUrl, usePoll } from "./api";
+import { MoveBar, SelectTools, useSelection } from "./Move";
 
 type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number };
 type Page = { photos: Photo[]; next: string | null };
@@ -10,6 +11,8 @@ export function Gallery() {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Photo | null>(null);
   const loaded = useRef(false);
+  const sel = useSelection();
+  const [note, setNote] = useState("");
 
   // Refresh the newest page every 5 s; merge so already-loaded older pages are kept.
   const refresh = useCallback(async () => {
@@ -50,9 +53,17 @@ export function Gallery() {
   return (
     <>
       {error && <p className="error">{error}</p>}
+      <SelectTools sel={sel} allIds={photos.map((p) => p.id)} onMoved={setNote} />
+      {note && <p className="note">{note}</p>}
       <main className="grid">
         {photos.map((p) => (
-          <button key={p.id} className="cell" onClick={() => setOpen(p)} aria-label="Open photo">
+          <button
+            key={p.id}
+            className={"cell" + (sel.picked.has(p.id) ? " picked" : "")}
+            onClick={() => (sel.on ? sel.toggle(p.id) : (setNote(""), setOpen(p)))}
+            aria-label={sel.on ? "Select photo" : "Open photo"}
+            aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
+          >
             <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
           </button>
         ))}
@@ -75,6 +86,15 @@ export function Gallery() {
             alt=""
             onClick={(e) => e.stopPropagation()}
           />
+          <div className="viewer-bar" onClick={(e) => e.stopPropagation()}>
+            <MoveBar
+              ids={[open.id]}
+              onDone={(n) => {
+                setOpen(null);
+                setNote(n);
+              }}
+            />
+          </div>
         </div>
       )}
     </>
