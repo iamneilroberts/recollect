@@ -42,6 +42,7 @@ CREATE TABLE faces (
   status TEXT NOT NULL CHECK (status IN ('unknown','suggested','confirmed','ignored')),
   person_id TEXT REFERENCES people(id),  -- suggested or confirmed person; NULL for unknown/ignored
   match_score REAL,
+  match_basis TEXT,                  -- JSON {sample_face_id, sample_year, age_then, similarity} for suggestions
   confirmed_by TEXT, confirmed_at INTEGER,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   CHECK ((status IN ('suggested','confirmed')) = (person_id IS NOT NULL))
@@ -68,24 +69,43 @@ FROM photos WHERE status = 'ready';
 
 Counts are recomputed by the Worker for every photo a change touches (one UPDATE with subqueries). Discarded photos and backs keep faces but are left out of the queue.
 
+## Time-aware matching (Neil, 2026-12-21)
+
+Faces change most in infancy and least in adulthood. A person's gallery is every confirmed face of theirs, each tied to the time of its photo, so a new face only has to look like the **nearest-in-time** sample: a 2-year-old matches the 1- and 3-year-old samples, which matched the earlier ones. The chain grows as more photos are confirmed.
+
+**Photo time.** A photo's date range is the current best `date_earliest`/`date_latest` assertion (status not superseded or rejected; locked first, then source rank user > batch_context > rule > face_match > claude > jev, then confidence, then newest). Years only: `year_lo`, `year_hi`; `date_locked` is whether the winning assertion is locked. Mid-year `t = (year_lo + year_hi) / 2`. Unknown dates → `t = null`.
+
+**Time gap between a face f and a confirmed sample s of person P:**
+- both `t` known and P has `birth_year` b: log-age gap `g = |ln((max(0, t_f − b) + 1) / (max(0, t_s − b) + 1))|`. Age 1 vs 3 → 0.69; age 30 vs 40 → 0.28.
+- both `t` known, no birth year: `g = |t_f − t_s| / 10`.
+- either unknown: `g = 0.5` (a neutral middle value).
+
+**Score.** `adjusted = cosine(f, s) − 0.05 × min(g, 2)`. The person's score is the best `adjusted` over their samples. Not-yet-born or already-died at the photo's date (by more than 1 year, using `year_hi < birth_year − 1` or `year_lo > death_year + 1`) subtracts 0.15, or excludes the person outright when `date_locked`. Suggest the best person when their score ≥ `SUGGEST_T` (0.40). Rejected pairs are skipped.
+
+**Why it is shown.** Each suggestion stores `match_basis = {sample_face_id, sample_year, age_then, similarity}` so the UI can say "Kat? Looks like her 1994 photo (age 2)".
+
+**What re-runs matching.** Any face change by a person, a person's birth or death year changing, batch priors changing, and photos moving between batches all queue a `match` job.
+
+**Person timeline.** The person page lists confirmed faces sorted by photo time, labeled with year and, when the birth year is known, age. This is how you see a face evolve from infancy to adult.
+
 ## Jobs
 
 Kinds become `parse_priors`, `faces`, `match`. The Claude usage pause applies only to `parse_priors`: while paused the runner still claims `faces` and `match`.
 
 **`faces`** (one per photo; payload `{photo_id}`). Queued: on `complete` (new scans), by the migration (existing photos), and when a person changes a photo's rotation. No duplicate while one for that photo is queued.
 
-1. Homelab: `GET /agent/photos/:id` → `{id, rotation, rotation_source, copies_v}`, then `GET /agent/photos/:id/web` (streams the 2048 px web copy).
+1. Homelab: `GET /agent/photos/:id` → `{id, rotation, rotation_source, copies_v, year_lo, year_hi, date_locked}`, then `GET /agent/photos/:id/web` (streams the 2048 px web copy).
 2. Rotation to detect in: `rotation_source` set → use `rotation`. NULL → run detection in all 4 orientations and pick the best with the M1 rule (sum of scores ≥ 0.7; best ≥ 0.9 and ≥ 1.5× runner-up; else 0); report it.
 3. Detect, embed, convert boxes back to stored-image 0..1 coordinates, give each face a ULID, save embeddings in `faces.sqlite`.
 4. Match the new faces (below) and post the result:
-   `{faces: [{id, x, y, w, h, det_score, age_estimate, person_id|null, match_score|null}], rotation: 0|90|180|270|null}`.
+   `{faces: [{id, x, y, w, h, det_score, age_estimate, person_id|null, match_score|null, match_basis|null}], rotation: 0|90|180|270|null}`.
 5. Worker: replaces the photo's `unknown` and `suggested` faces with the new list (`person_id` set → `suggested`), **keeps `confirmed` and `ignored` faces** and drops any new face whose box overlaps a kept one (IoU ≥ 0.5), sets `rotation`/`rotation_source='auto'` only if `rotation_source` is still NULL, sets `faces_at`, recomputes counts.
 
-**`match`** (payload `{}`). Queued when a person confirms, names, rejects, un-confirms, or merges faces, unless a `match` job is already queued.
+**`match`** (payload `{}`). Queued by the triggers in "What re-runs matching" above, unless a `match` job is already queued.
 
-1. Homelab: `GET /agent/faces/labels` → `{confirmed: [{face_id, person_id}], rejected: [{face_id, person_id}], open: [face_id...]}` (open = unknown or suggested).
-2. For each open face: score per person = best cosine against that person's confirmed embeddings; skip rejected pairs; suggest the best person if score ≥ `SUGGEST_T` (start 0.40, in config).
-3. Post `{updates: [{face_id, person_id|null, match_score|null}]}`. Worker applies only to faces still `unknown`/`suggested` (status follows `person_id`), recomputes counts.
+1. Homelab: `GET /agent/faces/labels` → `{people: [{id, birth_year, death_year}], confirmed: [{face_id, person_id, year_lo, year_hi}], rejected: [{face_id, person_id}], open: [{face_id, year_lo, year_hi, date_locked}]}` (open = unknown or suggested faces on ready photos). The `faces` job fetches it too, to match new faces.
+2. For each open face: score each person by the time-aware rule above; suggest the best if ≥ `SUGGEST_T` (start 0.40, in config).
+3. Post `{updates: [{face_id, person_id|null, match_score|null, match_basis|null}]}`. Worker applies only to faces still `unknown`/`suggested` (status follows `person_id`), recomputes counts.
 
 Embeddings never leave the homelab. Faces in the job result carry boxes and scores only.
 
@@ -96,9 +116,9 @@ Agent (existing auth):
 - `POST /agent/jobs/:id/result` validates and applies `faces` and `match` results (existing claim-token rules).
 
 Browser:
-- `GET /api/photos/:id` adds `faces: [{id, x, y, w, h, status, person_id, person_name, match_score}]` and the four counts. List routes (`/api/photos`, batch photos) add the four counts.
+- `GET /api/photos/:id` adds `faces: [{id, x, y, w, h, status, person_id, person_name, match_score, match_basis}]`, `year_lo`, `year_hi`, and the four counts. List routes (`/api/photos`, batch photos) add the four counts.
 - `GET /api/people` → `[{id, display_name, relation_to_me, birth_year, confirmed_count, suggested_count, cover: {photo_id, copies_v, rotation, x, y, w, h} | null}]` sorted by name.
-- `POST /api/people`, `PATCH /api/people/:id`, `GET /api/people/:id` (record + confirmed faces + suggested faces, each with photo info for a crop).
+- `POST /api/people`, `PATCH /api/people/:id`, `GET /api/people/:id` → record + `confirmed` faces sorted by photo time (each `{face_id, photo_id, copies_v, rotation, x, y, w, h, year_lo, year_hi}`) + `suggested` faces (same shape plus `match_score`, `match_basis`).
 - `POST /api/faces/:id` body one of:
   `{action:"confirm", person_id}` · `{action:"new_person", person:{display_name, relation_to_me?, birth_year?}}` · `{action:"reject"}` (records a rejection of the current suggestion, face → unknown) · `{action:"ignore"}` · `{action:"unignore"}` · `{action:"clear"}` (confirmed → unknown).
 - `POST /api/faces/bulk` `{face_ids: [..≤500], action: "confirm"|"reject"}`: confirm accepts each face's current suggestion; reject rejects it.
@@ -133,7 +153,7 @@ Every face change by a person sets `confirmed_by`/`confirmed_at` where relevant,
 ## Out of M2 (by SPEC or deferred)
 
 - Relationships table, parents/spouses graph, chapters (DESIGN §12, needs override).
-- Lower thresholds for people named in batch priors, and date-aware matching (prefer samples within 10 years; exclude people not born yet): need per-photo dates (M3) and person links in priors (§12).
+- Lower thresholds for people named in batch priors: needs person links in priors (§12). Better per-photo dates arrive in M3 and improve time-aware matching without code changes.
 - Unknown-face groups ("this person appears in 14 photos") are parked issue 9.
 - Whole-image embeddings for similar photos (OpenCLIP) move to M3, where they are used.
 
@@ -143,4 +163,5 @@ Every face change by a person sets `confirmed_by`/`confirmed_at` where relevant,
 2. On Neil's phone: name one person in 5 photos → suggestions appear for them in other photos of Kat 90s.
 3. Unidentified count drops as faces are named; Review sorts by unidentified count.
 4. Reject a wrong suggestion → it does not come back after the next match.
+6. The person page shows confirmed faces in time order with year and age; a suggestion says which earlier photo it looks like.
 5. A new scan gets faces within about a minute of appearing.
