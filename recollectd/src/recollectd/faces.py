@@ -10,13 +10,14 @@ from pathlib import Path
 
 import numpy as np
 
-from recollectd.rotate import pick
+from PIL import Image
+
+from recollectd.rotate import detect_rotation
 
 log = logging.getLogger("recollectd")
 
 MODEL_NAME = "buffalo_l"
 MIN_DET = 0.5  # insightface's own default det_thresh; rotation choice uses rotate.MIN_SCORE (0.7)
-ROT_MIN_SCORE = 0.7
 
 _app = None
 _lock = threading.Lock()
@@ -84,23 +85,30 @@ def box_to_stored(x: float, y: float, w: float, h: float, rotation: int) -> tupl
     raise ValueError(f"rotation {rotation}")
 
 
+TINY = 0.02        # a face this small (short side vs the image's short side) ...
+TINY_SCORE = 0.70  # ... is kept only at this score or more: tiny low-score hits are background clutter
+
+
+def _choose_rotation(img_bgr: np.ndarray) -> int:
+    """The M1 YuNet rule. buffalo_l scores barely change with orientation, so it cannot pick one."""
+    return detect_rotation(Image.fromarray(np.ascontiguousarray(img_bgr[:, :, ::-1])))
+
+
 def detect_faces(img_bgr: np.ndarray, rotation: int, rotation_source: str | None,
-                 analyzer=None) -> tuple[int | None, list[Face]]:
+                 analyzer=None, choose=_choose_rotation) -> tuple[int | None, list[Face]]:
     """Returns (rotation_used or None when it was given, faces with stored-image coordinates).
-    rotation_source set: detect once in `rotation`. None: try all four and pick like M1."""
+    rotation_source set: detect in `rotation`. None: pick the rotation with the M1 rule, report it, detect in it."""
     analyzer = analyzer or (lambda im: analyze(im, Path(os.environ.get("RECOLLECT_DATA", "/media/storage/recollect"))))
     if rotation_source:
-        used, results, reported = rotation, {rotation: analyzer(rotate_cw(img_bgr, rotation))}, None
+        used, reported = rotation, None
     else:
-        results = {r: analyzer(rotate_cw(img_bgr, r)) for r in (0, 90, 180, 270)}
-        sums = {}
-        for r, fs in results.items():
-            sc = [f.det_score for f in fs if f.det_score >= ROT_MIN_SCORE]
-            sums[r] = (sum(sc), len(sc))
-        used = reported = pick(sums)
+        used = reported = choose(img_bgr)
+    H, W = img_bgr.shape[:2]
     out = []
-    for f in results[used]:
+    for f in analyzer(rotate_cw(img_bgr, used)):
         x, y, w, h = box_to_stored(f.x, f.y, f.w, f.h, used)
+        if f.det_score < TINY_SCORE and min(w * W, h * H) < TINY * min(W, H):
+            continue
         out.append(Face(x, y, w, h, f.det_score, f.age, f.embedding))
     return reported, out
 

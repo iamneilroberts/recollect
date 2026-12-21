@@ -49,23 +49,26 @@ def test_detect_given_rotation_detects_once_and_maps_box():
     assert (fs[0].x, fs[0].y, fs[0].w, fs[0].h) == pytest.approx((0.2, 0.6, 0.4, 0.3))
 
 
-def test_detect_null_source_picks_best_orientation():
+def test_detect_null_source_uses_chosen_rotation_and_reports_it():
     img = np.zeros((100, 200, 3), np.uint8)
     seen = []
 
     def an(im):
         seen.append(im.shape)
-        return [Face(0.1, 0.1, 0.2, 0.2, 0.95, None, emb(0))] if len(seen) == 2 else []
+        return [Face(0.1, 0.1, 0.2, 0.2, 0.95, None, emb(0))]
 
-    used, fs = detect_faces(img, 0, None, an)   # 2nd call is rotation 90
-    assert used == 90 and len(seen) == 4 and len(fs) == 1
+    used, fs = detect_faces(img, 0, None, an, choose=lambda im: 90)
+    assert used == 90 and seen == [(200, 100, 3)] and len(fs) == 1   # detected once, in the rotated image
     assert fs[0].x == pytest.approx(0.1) and fs[0].y == pytest.approx(0.7)
 
 
-def test_detect_null_source_unsure_defaults_to_zero():
-    img = np.zeros((100, 200, 3), np.uint8)
-    used, fs = detect_faces(img, 0, None, lambda im: [])
-    assert used == 0 and fs == []
+def test_tiny_low_score_faces_are_dropped():
+    img = np.zeros((1000, 1000, 3), np.uint8)
+    found = [Face(0.1, 0.1, 0.012, 0.012, 0.65, None, emb(0)),   # bookshelf clutter: dropped
+             Face(0.3, 0.3, 0.012, 0.012, 0.85, None, emb(1)),   # tiny but confident: kept
+             Face(0.5, 0.5, 0.05, 0.05, 0.58, None, emb(2))]     # dim but face-sized: kept
+    _, fs = detect_faces(img, 0, "user", lambda im: found)
+    assert [f.det_score for f in fs] == [0.85, 0.58]
 
 
 def test_store_roundtrip_and_ulid(tmp_path):
