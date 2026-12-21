@@ -16,6 +16,7 @@ class Fake:
         self.complete_status = 200
         self.complete_sha = None  # override
         self.sha = None
+        self.jobs = []  # queued jobs handed out by /agent/jobs/next
 
 
 @pytest.fixture
@@ -38,6 +39,10 @@ def fake():
             elif self.path == "/agent/photos/01TEST/complete":
                 code = st.complete_status
                 out = {"id": "01TEST", "status": "ready", "sha256": st.complete_sha or st.sha}
+            elif self.path == "/agent/jobs/next":
+                out = {"job": st.jobs.pop(0) if st.jobs else None}
+            elif re.fullmatch(r"/agent/jobs/[^/]+/(heartbeat|result|fail)", self.path):
+                out = {"ok": True}
             else:
                 code = 404
             data = json.dumps(out).encode()
@@ -63,3 +68,35 @@ def cfg(tmp_path, fake):
 
 
 REAL_SCAN = Path.home() / "recollect-jev-20" / "scan-20261218-141010.png"
+
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    """A fake claude binary. Write its stdout with set(text); it records its argv and stdin."""
+    script = tmp_path / "claude"
+    script.write_text(f"""#!/bin/bash
+echo "$@" >> {tmp_path}/argv.log
+cat >> {tmp_path}/stdin.log
+echo "---" >> {tmp_path}/stdin.log
+sleep "$(cat {tmp_path}/sleep 2>/dev/null || echo 0)"
+n=$(wc -l < {tmp_path}/calls 2>/dev/null || echo 0); echo x >> {tmp_path}/calls
+f={tmp_path}/out.$((n+1)); [ -f "$f" ] || f={tmp_path}/out.1
+cat "$f"
+""")
+    script.chmod(0o755)
+    monkeypatch.setenv("RECOLLECT_CLAUDE_BIN", str(script))
+
+    class C:
+        dir = tmp_path
+        def set(self, *outputs, sleep=0):
+            for i, o in enumerate(outputs, 1):
+                (tmp_path / f"out.{i}").write_text(o)
+            (tmp_path / "sleep").write_text(str(sleep))
+        def stdin(self):
+            return (tmp_path / "stdin.log").read_text()
+        def argv(self):
+            return (tmp_path / "argv.log").read_text()
+        def calls(self):
+            p = tmp_path / "calls"
+            return len(p.read_text().splitlines()) if p.exists() else 0
+    return C()

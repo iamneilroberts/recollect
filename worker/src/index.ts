@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { safeEqual, verifyAccessJwt } from "./auth";
+import { batchContextStatements, batches } from "./batches";
 import type { Env } from "./env";
+import { jobs } from "./jobs";
 import { newId } from "./ulid";
 
 type Vars = { email: string; role: string };
@@ -8,6 +10,7 @@ const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff" };
 const ID_RE = /^[0-9A-Z]{26}$/;
+const ROTATIONS = [0, 90, 180, 270];
 const SHA_RE = /^[0-9a-f]{64}$/;
 
 // ---- auth ----
@@ -38,6 +41,9 @@ app.use("/agent/*", async (c, next) => {
   await next();
 });
 
+app.route("/api/batches", batches);
+app.route("/agent/jobs", jobs);
+
 // ---- browser routes ----
 
 app.get("/api/me", (c) => c.json({ email: c.get("email"), role: c.get("role") }));
@@ -47,7 +53,7 @@ app.get("/api/photos", async (c) => {
   // cursor is "<ready_at>:<id>" so photos sharing a ready_at are not skipped
   const before = c.req.query("before");
   let sql =
-    "SELECT id, ready_at, width, height, print_w_in, print_h_in FROM photos WHERE status = 'ready'";
+    "SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL";
   const args: (string | number)[] = [];
   if (before) {
     const m = /^(\d+):([0-9A-Z]{26})$/.exec(before);
@@ -78,7 +84,8 @@ app.get("/img/:kind/:id", async (c) => {
     headers: {
       "Content-Type": kind === "original" ? EXT_TYPES[row.ext] : "image/webp",
       "Content-Length": String(obj.size),
-      "Cache-Control": "private, max-age=86400",
+      // ?v=<copies_v> makes the URL unique per copy, so it can be cached for good; without it always revalidate
+      "Cache-Control": /^\d+$/.test(c.req.query("v") ?? "") ? "private, max-age=31536000, immutable" : "private, no-cache",
     },
   });
 });
@@ -104,28 +111,43 @@ app.post("/agent/photos", async (c) => {
     !(b.dpi === null || b.dpi === undefined || isInt(b.dpi)) ||
     typeof b.source_name !== "string" ||
     !isInch(b.print_w_in) || !isInch(b.print_h_in) ||
-    !isEnhance(b.enhance)
+    !isEnhance(b.enhance) ||
+    !(b.scanned_at === undefined || b.scanned_at === null || isInt(b.scanned_at)) ||
+    !(b.rotation === undefined || b.rotation === null || ROTATIONS.includes(b.rotation))
   ) {
     return c.json({ error: "invalid body" }, 400);
   }
   const existing = await c.env.DB.prepare("SELECT id, status FROM photos WHERE sha256 = ?")
     .bind(b.sha256).first<{ id: string; status: string }>();
   if (existing) return c.json(existing);
-  const id = newId();
   const dpi = b.dpi ?? null;
-  try {
-    await c.env.DB.prepare(
-      `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, dpi, print_w_in, print_h_in, source_name, enhance, created_at)
-       VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, b.enhance ? JSON.stringify(b.enhance) : null, Date.now()).run();
-  } catch {
-    // lost a race on the sha256 UNIQUE constraint: return the winner
-    const winner = await c.env.DB.prepare("SELECT id, status FROM photos WHERE sha256 = ?")
-      .bind(b.sha256).first<{ id: string; status: string }>();
-    if (winner) return c.json(winner);
-    throw new Error("insert failed");
+  const scannedAt: number = b.scanned_at ?? Date.now();
+  // the batch whose activation interval contains the scan time, else the built-in 'unsorted'
+  const act = await c.env.DB.prepare(
+    `SELECT batch_id FROM batch_activations WHERE started_at <= ? AND (stopped_at IS NULL OR ? < stopped_at)
+     ORDER BY started_at DESC LIMIT 1`,
+  ).bind(scannedAt, scannedAt).first<{ batch_id: string }>();
+  const batchId = act?.batch_id ?? "unsorted";
+  const rotation = b.rotation ?? 0;
+  // seq is picked inside the INSERT statement (one atomic write in D1); the UNIQUE(batch_id, seq) index is
+  // the backstop, and a collision that is not a sha256 race is retried with a fresh seq.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const id = newId();
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, dpi, print_w_in, print_h_in, source_name, enhance, created_at,
+                             batch_id, seq, scanned_at, rotation, rotation_source)
+         VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?), ?, ?, ?)`,
+      ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, b.enhance ? JSON.stringify(b.enhance) : null, Date.now(),
+        batchId, batchId, scannedAt, rotation, b.rotation == null ? null : "auto").run();
+      return c.json({ id, status: "uploading" });
+    } catch {
+      const winner = await c.env.DB.prepare("SELECT id, status FROM photos WHERE sha256 = ?")
+        .bind(b.sha256).first<{ id: string; status: string }>();
+      if (winner) return c.json(winner); // lost a race on the sha256 UNIQUE constraint
+    }
   }
-  return c.json({ id, status: "uploading" });
+  throw new Error("insert failed");
 });
 
 async function loadRow(c: any): Promise<PhotoRow | null> {
@@ -168,7 +190,11 @@ for (const kind of ["web", "thumb"] as const) {
     if (!row) return c.json({ error: "not found" }, 404);
     if ((c.req.header("Content-Type") ?? "").split(";")[0].trim() !== "image/webp")
       return c.json({ error: "content type must be image/webp" }, 415);
-    return putStream(c, `${kind}/${row.id}.webp`, "image/webp");
+    const res = await putStream(c, `${kind}/${row.id}.webp`, "image/webp");
+    // a copy re-made after the photo is ready gets a new version so cached URLs stop matching
+    if (res.status === 200 && row.status === "ready")
+      await c.env.DB.prepare("UPDATE photos SET copies_v = copies_v + 1 WHERE id = ?").bind(row.id).run();
+    return res;
   });
 }
 
@@ -187,9 +213,64 @@ app.post("/agent/photos/:id/complete", async (c) => {
   if (missing.length) return c.json({ error: `missing: ${missing.join(", ")}` }, 409);
   const stored = orig!.checksums.sha256;
   if (!stored || hex(stored) !== row.sha256) return c.json({ error: "original sha256 mismatch" }, 409);
-  await c.env.DB.prepare("UPDATE photos SET status = 'ready', ready_at = ? WHERE id = ? AND status = 'uploading'")
+  const up = await c.env.DB.prepare("UPDATE photos SET status = 'ready', ready_at = ? WHERE id = ? AND status = 'uploading'")
     .bind(Date.now(), row.id).run();
+  if (up.meta.changes) {
+    const b = await c.env.DB.prepare(
+      "SELECT b.id, b.context, b.priors FROM batches b JOIN photos p ON p.batch_id = b.id WHERE p.id = ? AND b.priors IS NOT NULL",
+    ).bind(row.id).first<{ id: string; context: string; priors: string }>();
+    if (b) await c.env.DB.batch(await batchContextStatements(c.env.DB, b.id, JSON.parse(b.priors), b.context, row.id));
+  }
   return c.json({ id: row.id, status: "ready", sha256: row.sha256 });
+});
+
+// ---- photo detail and edits (browser) ----
+
+const PHOTO_COLS = "id, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, rotation_source, copies_v, batch_id, seq, back_of, discarded";
+
+app.get("/api/photos/:id", async (c) => {
+  const id = c.req.param("id");
+  if (!ID_RE.test(id)) return c.json({ error: "not found" }, 404);
+  const photo = await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ? AND status = 'ready'`).bind(id).first();
+  if (!photo) return c.json({ error: "not found" }, 404);
+  const back = await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE back_of = ? AND status = 'ready' AND discarded = 0 LIMIT 1`).bind(id).first();
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, field, value, source, confidence, evidence, status, locked, created_at FROM assertions
+     WHERE subject_type = 'photo' AND subject_id = ? AND status NOT IN ('superseded','rejected') ORDER BY id`,
+  ).bind(id).all<any>();
+  const assertions = results.map((a) => ({ ...a, value: JSON.parse(a.value), evidence: a.evidence ? JSON.parse(a.evidence) : [], locked: !!a.locked }));
+  return c.json({ photo, back, assertions });
+});
+
+app.patch("/api/photos/:id", async (c) => {
+  const id = c.req.param("id");
+  const b: any = await c.req.json().catch(() => null);
+  if (!ID_RE.test(id)) return c.json({ error: "not found" }, 404);
+  const photo = await c.env.DB.prepare("SELECT id, batch_id FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string }>();
+  if (!photo) return c.json({ error: "not found" }, 404);
+  if (!b || typeof b !== "object" ||
+      !(b.rotation === undefined || ROTATIONS.includes(b.rotation)) ||
+      !(b.discarded === undefined || typeof b.discarded === "boolean") ||
+      !(b.back_of === undefined || b.back_of === null || (typeof b.back_of === "string" && ID_RE.test(b.back_of))))
+    return c.json({ error: "invalid body" }, 400);
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  if (b.rotation !== undefined) { sets.push("rotation = ?", "rotation_source = 'user'"); args.push(b.rotation); }
+  if (b.discarded !== undefined) { sets.push("discarded = ?"); args.push(b.discarded ? 1 : 0); }
+  if (b.back_of !== undefined) {
+    if (b.back_of !== null) {
+      if (b.back_of === id) return c.json({ error: "a photo cannot be the back of itself" }, 400);
+      const front = await c.env.DB.prepare("SELECT batch_id, back_of FROM photos WHERE id = ?").bind(b.back_of).first<{ batch_id: string; back_of: string | null }>();
+      if (!front || front.batch_id !== photo.batch_id) return c.json({ error: "front must be a photo in the same batch" }, 400);
+      if (front.back_of) return c.json({ error: "front is itself a back" }, 400);
+      const hasBack = await c.env.DB.prepare("SELECT 1 AS x FROM photos WHERE back_of = ? LIMIT 1").bind(id).first();
+      if (hasBack) return c.json({ error: "this photo already has a back" }, 400);
+    }
+    sets.push("back_of = ?");
+    args.push(b.back_of);
+  }
+  if (sets.length) await c.env.DB.prepare(`UPDATE photos SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id).run();
+  return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());
 });
 
 export default app;

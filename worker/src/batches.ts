@@ -1,0 +1,203 @@
+import { Hono } from "hono";
+import type { Env } from "./env";
+import { type Priors, sha256Hex, validatePriors } from "./priors";
+import { newId } from "./ulid";
+
+export type HEnv = { Bindings: Env; Variables: { email: string; role: string } };
+
+type BatchRow = {
+  id: string; title: string; context: string; physical_source: string | null;
+  priors: string | null; priors_status: string; created_by: string; created_at: number; updated_at: number;
+};
+
+/**
+ * Statements that (re)write the batch_context assertions of the ready photos in a batch
+ * (or of one photo): old unlocked ones become superseded, one new one per non-null prior field.
+ * A field a person locked on the photo is left alone and gets no new batch_context assertion.
+ */
+export async function batchContextStatements(
+  db: D1Database, batchId: string, priors: Priors | null, context: string, photoId?: string,
+): Promise<D1PreparedStatement[]> {
+  const only = photoId ? " AND id = ?" : "";
+  const onlyArgs = photoId ? [photoId] : [];
+  const stmts = [
+    db.prepare(
+      `UPDATE assertions SET status = 'superseded'
+       WHERE subject_type = 'photo' AND source = 'batch_context' AND locked = 0 AND status != 'superseded'
+         AND subject_id IN (SELECT id FROM photos WHERE batch_id = ?${only})`,
+    ).bind(batchId, ...onlyArgs),
+  ];
+  if (!priors) return stmts;
+  const ev = priors.evidence;
+  const fields: [string, unknown, string | null][] = [
+    ["people", priors.people.length ? priors.people : null, ev.people],
+    ["place", priors.place, ev.place],
+    ["date_earliest", priors.date_earliest, ev.dates],
+    ["date_latest", priors.date_latest, ev.dates],
+    ["event", priors.event, ev.event],
+  ];
+  const hash = await sha256Hex(context);
+  const now = Date.now();
+  for (const [field, value, evidence] of fields) {
+    if (value === null || value === undefined) continue;
+    stmts.push(
+      db.prepare(
+        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, inputs_hash, created_by, created_at)
+         SELECT 'photo', id, ?, ?, 'batch_context', NULL, ?, 'proposed', 0, ?, ?, ?
+         FROM photos WHERE batch_id = ? AND status = 'ready'${only}
+           AND NOT EXISTS (SELECT 1 FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = photos.id
+                           AND a.field = ? AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))`,
+      ).bind(field, JSON.stringify(value), JSON.stringify(evidence ? [evidence] : []), hash, batchId, now, batchId, ...onlyArgs, field),
+    );
+  }
+  return stmts;
+}
+
+async function parseStatement(db: D1Database, batchId: string, context: string, creator: string) {
+  const now = Date.now();
+  const payload = { batch_id: batchId, context, context_hash: await sha256Hex(context), creator };
+  return db.prepare(
+    "INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'parse_priors', 'queued', ?, ?, ?)",
+  ).bind(newId(), JSON.stringify(payload), now, now);
+}
+
+const MAX_CONTEXT = 10000;
+const okTitle = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 200;
+const okSource = (v: unknown) => v === null || v === undefined || (typeof v === "string" && v.length <= 200);
+const okContext = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_CONTEXT;
+
+export const batches = new Hono<HEnv>();
+
+batches.get("/", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT b.id, b.title, b.physical_source, b.priors_status, b.created_at,
+            EXISTS (SELECT 1 FROM batch_activations a WHERE a.batch_id = b.id AND a.stopped_at IS NULL) AS active,
+            (SELECT COUNT(*) FROM photos p WHERE p.batch_id = b.id AND p.status = 'ready' AND p.discarded = 0) AS photo_count
+     FROM batches b ORDER BY (b.id = 'unsorted'), b.created_at DESC, b.id DESC`,
+  ).all<any>();
+  return c.json({ batches: results.map((r) => ({ ...r, active: !!r.active })) });
+});
+
+batches.post("/", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || !okTitle(b.title) || !(b.context === undefined || okContext(b.context)) || !okSource(b.physical_source))
+    return c.json({ error: "invalid body" }, 400);
+  const id = newId();
+  const now = Date.now();
+  const context: string = b.context ?? "";
+  const parse = context.trim() !== "";
+  const stmts = [
+    c.env.DB.prepare(
+      "INSERT INTO batches (id, title, context, physical_source, priors_status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(id, b.title.trim(), context, b.physical_source ?? null, parse ? "parsing" : "none", c.get("email"), now, now),
+  ];
+  if (parse) stmts.push(await parseStatement(c.env.DB, id, context, c.get("email")));
+  await c.env.DB.batch(stmts);
+  return c.json(await loadBatch(c.env.DB, id));
+});
+
+async function loadBatch(db: D1Database, id: string) {
+  const r = await db.prepare(
+    `SELECT b.*, EXISTS (SELECT 1 FROM batch_activations a WHERE a.batch_id = b.id AND a.stopped_at IS NULL) AS active
+     FROM batches b WHERE b.id = ?`,
+  ).bind(id).first<BatchRow & { active: number }>();
+  if (!r) return null;
+  return { ...r, priors: r.priors ? JSON.parse(r.priors) : null, active: !!r.active };
+}
+
+const getBatchRow = (db: D1Database, id: string) =>
+  db.prepare("SELECT * FROM batches WHERE id = ?").bind(id).first<BatchRow>();
+
+batches.get("/:id", async (c) => {
+  const b = await loadBatch(c.env.DB, c.req.param("id"));
+  return b ? c.json(b) : c.json({ error: "not found" }, 404);
+});
+
+batches.patch("/:id", async (c) => {
+  const id = c.req.param("id");
+  const cur = await getBatchRow(c.env.DB, id);
+  if (!cur) return c.json({ error: "not found" }, 404);
+  if (id === "unsorted") return c.json({ error: "the unsorted batch cannot be edited" }, 400);
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || typeof b !== "object" ||
+      !(b.title === undefined || okTitle(b.title)) || !(b.context === undefined || okContext(b.context)) ||
+      !okSource(b.physical_source)) return c.json({ error: "invalid body" }, 400);
+
+  let priors: Priors | null | undefined; // undefined = not touched
+  if (b.priors !== undefined) {
+    const v = validatePriors(b.priors);
+    if (!v.ok) return c.json({ error: v.error }, 400);
+    priors = v.value;
+  }
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  const set = (col: string, val: unknown) => { sets.push(`${col} = ?`); args.push(val); };
+  const extra: D1PreparedStatement[] = [];
+  const email = c.get("email");
+  if (b.title !== undefined) set("title", b.title.trim());
+  if (b.physical_source !== undefined) set("physical_source", b.physical_source);
+  const context: string = b.context ?? cur.context;
+  if (b.context !== undefined && b.context !== cur.context) set("context", b.context);
+  const contextChanged = context !== cur.context;
+
+  if (priors) {
+    set("priors", JSON.stringify(priors));
+    set("priors_status", "edited");
+    extra.push(...(await batchContextStatements(c.env.DB, id, priors, context)));
+  } else if (contextChanged && cur.priors_status !== "edited") {
+    if (context.trim() !== "") {
+      set("priors_status", "parsing");
+      extra.push(await parseStatement(c.env.DB, id, context, email));
+    } else {
+      set("priors", null);
+      set("priors_status", "none");
+      extra.push(...(await batchContextStatements(c.env.DB, id, null, context)));
+    }
+  }
+  if (!sets.length) return c.json(await loadBatch(c.env.DB, id));
+  set("updated_at", Date.now());
+  await c.env.DB.batch([c.env.DB.prepare(`UPDATE batches SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id), ...extra]);
+  return c.json(await loadBatch(c.env.DB, id));
+});
+
+batches.post("/:id/parse", async (c) => {
+  const id = c.req.param("id");
+  const cur = await getBatchRow(c.env.DB, id);
+  if (!cur) return c.json({ error: "not found" }, 404);
+  if (id === "unsorted" || cur.context.trim() === "") return c.json({ error: "nothing to parse" }, 400);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE batches SET priors_status = 'parsing', updated_at = ? WHERE id = ?").bind(Date.now(), id),
+    await parseStatement(c.env.DB, id, cur.context, c.get("email")),
+  ]);
+  return c.json(await loadBatch(c.env.DB, id));
+});
+
+batches.post("/:id/start", async (c) => {
+  const id = c.req.param("id");
+  if (id === "unsorted") return c.json({ error: "the unsorted batch cannot be started" }, 400);
+  if (!(await getBatchRow(c.env.DB, id))) return c.json({ error: "not found" }, 404);
+  const now = Date.now();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE batch_activations SET stopped_at = ? WHERE stopped_at IS NULL").bind(now),
+    c.env.DB.prepare("INSERT INTO batch_activations (batch_id, started_at) VALUES (?, ?)").bind(id, now),
+  ]);
+  return c.json(await loadBatch(c.env.DB, id));
+});
+
+batches.post("/:id/stop", async (c) => {
+  const id = c.req.param("id");
+  if (!(await getBatchRow(c.env.DB, id))) return c.json({ error: "not found" }, 404);
+  await c.env.DB.prepare("UPDATE batch_activations SET stopped_at = ? WHERE batch_id = ? AND stopped_at IS NULL")
+    .bind(Date.now(), id).run();
+  return c.json(await loadBatch(c.env.DB, id));
+});
+
+batches.get("/:id/photos", async (c) => {
+  const id = c.req.param("id");
+  if (!(await getBatchRow(c.env.DB, id))) return c.json({ error: "not found" }, 404);
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, seq, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, back_of
+     FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 ORDER BY seq DESC LIMIT 500`,
+  ).bind(id).all();
+  return c.json({ photos: results });
+});

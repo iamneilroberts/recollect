@@ -25,15 +25,19 @@ class Uploader:
             raise UploadError(f"{method} {path} -> {r.status_code} {r.text[:200]}")
         return r
 
-    def upload(self, p: Prepared, source_name: str) -> str:
+    def upload(self, p: Prepared, source_name: str, source_mtime: float | None = None) -> str:
         """Returns the photo id once the Worker reports it ready with our sha256.
         Raises UploadError / httpx.HTTPError on any failure."""
-        r = self._req("POST", "/agent/photos", json={
+        body = {
             "sha256": p.sha256, "ext": p.ext, "bytes": p.bytes, "width": p.width,
             "height": p.height, "dpi": p.dpi, "source_name": source_name,
             "print_w_in": p.print_w_in, "print_h_in": p.print_h_in,
             "enhance": p.enhance,
-        }).json()
+            "rotation": p.rotation,
+        }
+        if source_mtime is not None:
+            body["scanned_at"] = int(source_mtime * 1000)
+        r = self._req("POST", "/agent/photos", json=body).json()
         pid = r["id"]
         if r.get("status") == "ready":
             return pid

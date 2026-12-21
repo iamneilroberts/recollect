@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from recollectd.enhance import enhance
+from recollectd.rotate import detect_rotation
 
 log = logging.getLogger("recollectd")
 
@@ -33,6 +34,7 @@ class Prepared:
     print_w_in: float | None
     print_h_in: float | None
     enhance: dict | None = None  # settings used for the copies; None = copies not enhanced
+    rotation: int = 0  # clockwise degrees that make the print upright (auto)
 
 
 def _dpi(im: Image.Image) -> int | None:
@@ -86,6 +88,7 @@ def prepare(src: Path, work_root: Path) -> Prepared:
         d = work_root / sha
         d.mkdir(parents=True, exist_ok=True)
         cw, ch = cropped.size
+        rotation = detect_rotation(cropped)  # before enhancement, on the plain crop
         try:
             copy_src, params = enhance(cropped)
         except Exception as e:  # enhancement must never block an upload
@@ -97,5 +100,5 @@ def prepare(src: Path, work_root: Path) -> Prepared:
         ext=EXT[src.suffix.lower()], sha256=sha, bytes=len(data), width=w, height=h, dpi=dpi,
         print_w_in=round(cw / dpi, 3) if dpi else None,
         print_h_in=round(ch / dpi, 3) if dpi else None,
-        enhance=params,
+        enhance=params, rotation=rotation,
     )

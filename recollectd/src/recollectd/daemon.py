@@ -8,6 +8,7 @@ import httpx
 from PIL import Image
 
 from recollectd.config import Config
+from recollectd.jobs import JobRunner
 from recollectd.stage0 import prepare
 from recollectd.uploader import UploadError, Uploader
 
@@ -54,7 +55,7 @@ class Daemon:
             self.reject(p, e)
             return
         try:
-            pid = self.up.upload(prep, p.name)
+            pid = self.up.upload(prep, p.name, p.stat().st_mtime)
         except (httpx.HTTPError, UploadError, KeyError, ValueError) as e:
             n = self.retry.get(p, (0, 0.0))[0] + 1
             delay = min(BACKOFF_CAP_S, 2.0 ** n)
@@ -88,4 +89,6 @@ class Daemon:
 
 def main() -> None:
     logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="%(levelname)s %(message)s")
-    Daemon(Config.from_env()).run()
+    cfg = Config.from_env()
+    JobRunner(cfg).start()
+    Daemon(cfg).run()

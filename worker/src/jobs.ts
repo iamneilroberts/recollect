@@ -1,0 +1,124 @@
+import { Hono } from "hono";
+import { batchContextStatements, type HEnv } from "./batches";
+import { sha256Hex, validatePriors } from "./priors";
+
+const STALE_MS = 5 * 60 * 1000;
+const MAX_ATTEMPTS = 3;
+const KINDS = ["parse_priors"];
+
+type JobRow = { id: string; kind: string; payload: string; attempts: number };
+
+export const jobs = new Hono<HEnv>();
+
+/** A parse that will not be retried: the batch (if still waiting on that context) shows 'failed'. */
+async function markParseFailed(db: D1Database, payload: string) {
+  try {
+    const p = JSON.parse(payload);
+    const b = await db.prepare("SELECT context FROM batches WHERE id = ? AND priors_status = 'parsing'").bind(p.batch_id).first<{ context: string }>();
+    if (b && (await sha256Hex(b.context)) === p.context_hash)
+      await db.prepare("UPDATE batches SET priors_status = 'failed', updated_at = ? WHERE id = ?").bind(Date.now(), p.batch_id).run();
+  } catch { /* malformed payload: nothing to mark */ }
+}
+
+jobs.post("/next", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  const kinds = b?.kinds;
+  if (!Array.isArray(kinds) || !kinds.length || !kinds.every((k) => KINDS.includes(k))) return c.json({ error: "invalid kinds" }, 400);
+  const db = c.env.DB;
+  const now = Date.now();
+
+  // running jobs whose heartbeat went quiet go back to the queue (failed after MAX_ATTEMPTS)
+  const { results: stale } = await db.prepare(
+    "SELECT id, payload, attempts FROM jobs WHERE status = 'running' AND heartbeat_at < ?",
+  ).bind(now - STALE_MS).all<JobRow>();
+  for (const s of stale) {
+    const dead = s.attempts >= MAX_ATTEMPTS;
+    const r = await db.prepare(
+      `UPDATE jobs SET status = ?, claim_token = NULL, error = 'heartbeat lost', updated_at = ?
+       WHERE id = ? AND status = 'running' AND heartbeat_at < ?`,
+    ).bind(dead ? "failed" : "queued", now, s.id, now - STALE_MS).run();
+    if (dead && r.meta.changes) await markParseFailed(db, s.payload);
+  }
+
+  // one statement picks and claims the oldest queued job, so two pollers never get the same one
+  const token = crypto.randomUUID();
+  const marks = kinds.map(() => "?").join(",");
+  const job = await db.prepare(
+    `UPDATE jobs SET status = 'running', claim_token = ?, heartbeat_at = ?, attempts = attempts + 1, updated_at = ?
+     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND kind IN (${marks}) ORDER BY created_at, id LIMIT 1)
+       AND status = 'queued'
+     RETURNING id, kind, payload, claim_token`,
+  ).bind(token, now, now, ...kinds).first<{ id: string; kind: string; payload: string; claim_token: string }>();
+  if (!job) return c.json({ job: null });
+  return c.json({ job: { id: job.id, kind: job.kind, payload: JSON.parse(job.payload), claim_token: job.claim_token } });
+});
+
+const tokenOf = async (c: any) => {
+  const b: any = await c.req.json().catch(() => null);
+  return { b, token: typeof b?.claim_token === "string" ? (b.claim_token as string) : null };
+};
+const conflict = (c: any) => c.json({ error: "claim_token does not match a running job" }, 409);
+
+jobs.post("/:id/heartbeat", async (c) => {
+  const { token } = await tokenOf(c);
+  if (!token) return conflict(c);
+  const r = await c.env.DB.prepare(
+    "UPDATE jobs SET heartbeat_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?",
+  ).bind(Date.now(), Date.now(), c.req.param("id"), token).run();
+  return r.meta.changes ? c.json({ ok: true }) : conflict(c);
+});
+
+jobs.post("/:id/fail", async (c) => {
+  const { b, token } = await tokenOf(c);
+  if (!token) return conflict(c);
+  const id = c.req.param("id");
+  const job = await c.env.DB.prepare("SELECT payload, attempts FROM jobs WHERE id = ? AND status = 'running' AND claim_token = ?")
+    .bind(id, token).first<JobRow>();
+  if (!job) return conflict(c);
+  const retry = b.retry === true && job.attempts < MAX_ATTEMPTS;
+  const error = typeof b.error === "string" ? b.error.slice(0, 2000) : "failed";
+  const r = await c.env.DB.prepare(
+    "UPDATE jobs SET status = ?, claim_token = NULL, error = ?, updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?",
+  ).bind(retry ? "queued" : "failed", error, Date.now(), id, token).run();
+  if (!r.meta.changes) return conflict(c);
+  if (!retry) await markParseFailed(c.env.DB, job.payload);
+  return c.json({ ok: true, requeued: retry });
+});
+
+jobs.post("/:id/result", async (c) => {
+  const { b, token } = await tokenOf(c);
+  if (!token) return conflict(c);
+  const id = c.req.param("id");
+  const db = c.env.DB;
+  const job = await db.prepare("SELECT kind, payload FROM jobs WHERE id = ? AND status = 'running' AND claim_token = ?")
+    .bind(id, token).first<JobRow>();
+  if (!job) return conflict(c);
+
+  const finish = (status: "done" | "failed", result: unknown, error: string | null) =>
+    db.prepare(
+      "UPDATE jobs SET status = ?, result = ?, error = ?, claim_token = NULL, updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?",
+    ).bind(status, result === null ? null : JSON.stringify(result), error, Date.now(), id, token);
+
+  const pl = JSON.parse(job.payload);
+  const v = validatePriors(b.result);
+  if (!v.ok) {
+    const r = await finish("failed", null, `invalid priors: ${v.error}`).run();
+    if (!r.meta.changes) return conflict(c);
+    await markParseFailed(db, job.payload);
+    return c.json({ error: v.error }, 422);
+  }
+  const done = await finish("done", v.value, null).run();
+  if (!done.meta.changes) return conflict(c);
+
+  // apply only if the context is still the one that was parsed and a person has not edited the priors since
+  const batch = await db.prepare("SELECT context, priors_status FROM batches WHERE id = ?")
+    .bind(pl.batch_id).first<{ context: string; priors_status: string }>();
+  if (!batch || batch.priors_status === "edited" || (await sha256Hex(batch.context)) !== pl.context_hash)
+    return c.json({ ok: true, applied: false });
+  await db.batch([
+    db.prepare("UPDATE batches SET priors = ?, priors_status = 'ready', updated_at = ? WHERE id = ?")
+      .bind(JSON.stringify(v.value), Date.now(), pl.batch_id),
+    ...(await batchContextStatements(db, pl.batch_id, v.value, batch.context)),
+  ]);
+  return c.json({ ok: true, applied: true });
+});

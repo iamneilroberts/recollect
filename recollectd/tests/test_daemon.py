@@ -88,3 +88,14 @@ def test_uploaded_original_bytes_equal_inbox_file(cfg, fake):
     run(cfg)
     put = [r for r in fake.requests if r[0] == "PUT" and r[1].endswith("/original")][0]
     assert put[3] == raw and put[2]["Content-Type"] == "image/png"
+
+
+def test_upload_sends_scanned_at_and_rotation(cfg, fake):
+    import json
+    import os
+    p = make_scan(cfg)
+    os.utime(p, (1_700_000_000, 1_700_000_000))
+    run(cfg)
+    body = json.loads(fake.requests[0][3])
+    assert body["scanned_at"] == 1_700_000_000_000
+    assert body["rotation"] in (0, 90, 180, 270)
