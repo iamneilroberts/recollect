@@ -71,7 +71,7 @@ Each stage is cheaper than the next, and later stages only get what earlier ones
 
 - A photo whose perceptual hash matches an earlier one is flagged `duplicate_of` for the reviewer and skips stages 2 and 3.
 - Print size in inches comes from pixels divided by dpi. Print format is dating evidence (square 3.5 inch prints, 3.5 by 5, 4 by 6).
-- The scanner returns the full sheet width (2550 px at 300 dpi) with the print on a dark background. Stage 0 crops to the print with a small margin and stores that lossless crop as the original.
+- The scanner returns the full sheet width (2550 px at 300 dpi) with the print on a dark background. The original is the scan file exactly as scanned. Stage 0 finds the print by columns (a column is background when almost all of it matches the dark background) and uses that crop, plus a small margin, only for the web copy, the thumbnail and the print size. Changed in M0 (2026-12-18): storing the crop as the original cut picture content off 6 of 20 dark test prints.
 
 ### 3.2 Stage 1: faces and similarity
 
