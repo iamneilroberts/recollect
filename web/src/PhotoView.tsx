@@ -123,6 +123,20 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           <input type="checkbox" checked={showIgnored} onChange={(e) => setShowIgnored(e.target.checked)} /> Show ignored
         </label>
       )}
+      <button
+        className="big"
+        onClick={async () => {
+          try {
+            await api("PATCH", `/api/photos/${photo.id}`, { rotation: (rot + 90) % 360 });
+            setNote("Rotated. Faces are found again in about a minute.");
+            await load();
+          } catch (e) {
+            setError(`Could not rotate this photo (${(e as Error).message})`);
+          }
+        }}
+      >
+        ↻ Rotate
+      </button>
       {note && <p className="note">{note}</p>}
       <h4>Move this photo to another batch</h4>
       <MoveBar ids={[photo.id]} onDone={setNote} />
