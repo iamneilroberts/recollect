@@ -82,6 +82,16 @@ describe("restoration (#7)", () => {
     expect((await send("POST", `/api/photos/${color}/restore`, { fixes: [], base: "plain" })).status).toBe(200); // #34 reset
   });
 
+  it("carries the Adjust sliders to the job and keeps them with the restoration; bad values are refused", async () => {
+    const id = await photo();
+    const r = (await (await send("POST", `/api/photos/${id}/restore`, { fixes: ["dust"], adjust: { warmth: 30, contrast: 0, brightness: -100 } })).json()) as any;
+    expect(r.restoration.request).toEqual({ fixes: ["dust"], base: "enhanced", adjust: { brightness: -100, warmth: 30 } });
+    const job = await E.DB.prepare("SELECT payload FROM jobs").first<{ payload: string }>();
+    expect(JSON.parse(job!.payload).adjust).toEqual({ brightness: -100, warmth: 30 });
+    for (const adjust of [{ warmth: 101 }, { warmth: 1.5 }, { sharpen: 5 }, [3], "x"])
+      expect((await send("POST", `/api/photos/${id}/restore`, { fixes: [], adjust })).status).toBe(400);
+  });
+
   it("shows the result as a before/after without touching the gallery copy; keep swaps it in, undo puts the plain copy back", async () => {
     const id = await photo();
     await send("POST", `/api/photos/${id}/restore`, { fixes: ["fade"] });

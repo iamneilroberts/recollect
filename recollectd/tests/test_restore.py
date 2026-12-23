@@ -113,12 +113,23 @@ def test_view_copy_of_a_16_bit_tiff_has_every_pixel(tmp_path):
     assert v.format == "JPEG" and abs(px[15, 30] - 128) <= 2 and px[15, 2] <= 3
 
 
+def test_restore_applies_the_sliders_with_the_fixes_and_records_them():
+    im = bw_photo()
+    base, _ = restore(im, None, ["fade"])
+    out, s = restore(im, None, ["fade"], adjust={"brightness": 60, "warmth": 0})
+    assert s["adjust"] == {"v": 1, "brightness": 60} and "fade" in s and out.size == base.size
+    assert np.asarray(out).mean() > np.asarray(base).mean() + 10
+    _, none = restore(im, None, [], adjust={"brightness": 0})
+    assert "adjust" not in none
+
+
 def test_restore_job_puts_new_copies_and_never_touches_the_original(cfg, fake):
     buf = io.BytesIO()
     bw_photo().save(buf, "PNG")
     fake.originals["P1"] = buf.getvalue()
     fake.jobs.append({"id": "J9", "kind": "restore", "claim_token": "t",
-                      "payload": {"restoration_id": "R1", "photo_id": "P1", "ext": "png", "fixes": ["fade", "upscale"]}})
+                      "payload": {"restoration_id": "R1", "photo_id": "P1", "ext": "png", "fixes": ["fade", "upscale"],
+                                  "adjust": {"warmth": 30}}})
     assert JobRunner(cfg).poll_once()
     puts = {r[1]: r for r in fake.requests if r[0] == "PUT"}
     assert set(puts) == {"/agent/restorations/R1/full", "/agent/restorations/R1/web", "/agent/restorations/R1/thumb"}
@@ -127,6 +138,7 @@ def test_restore_job_puts_new_copies_and_never_touches_the_original(cfg, fake):
     assert full.size == (800, 600)
     res = [json.loads(r[3]) for r in fake.requests if r[1] == "/agent/jobs/J9/result"][0]["result"]
     assert res["width"] == 800 and res["settings"]["upscale"]["factor"] == 2.0
+    assert res["settings"]["adjust"] == {"v": 1, "warmth": 30}
     assert not (cfg.work / "restore" / "R1").exists()
 
 

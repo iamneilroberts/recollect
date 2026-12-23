@@ -2,7 +2,8 @@
 back to the Worker, and no AI service sees them. The original is only read: every result is a new copy.
 
 A restoration starts from the original, cropped exactly like the gallery copies (so face boxes still fit), then
-applies the fixes a person picked, in this order: dust and scratches, fading, colors (black-and-white only), upscale.
+applies the fixes a person picked, in this order: dust and scratches, fading, colors (black-and-white only), the
+Adjust sliders (adjust.py, the same math as the browser preview), upscale.
 The settings returned are everything needed to make the same copies again.
 """
 import shutil
@@ -12,6 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from recollectd import adjust as adjust_
 from recollectd.enhance import enhance
 from recollectd.remote import SUFFIX, Unreadable
 from recollectd.uploader import UploadError
@@ -125,15 +127,20 @@ def upscale(a: np.ndarray) -> tuple[np.ndarray, dict]:
 
 
 def restore(im: Image.Image, dpi: int | None, fixes: list[str], base: str = "enhanced",
-            colorizer=None) -> tuple[Image.Image, dict]:
+            colorizer=None, adjust: dict | None = None) -> tuple[Image.Image, dict]:
     """base 'enhanced' starts from the automatic fixes (slice ME, run again: "re-enhance"); 'plain' from the
-    untouched crop ("reset enhancement"). Returns the restored full-size picture and its settings."""
+    untouched crop ("reset enhancement"). adjust: the slider values. Returns the restored full-size picture and its
+    settings."""
     crop = crop_to_print(to_8bit(im).convert("RGB"), dpi)
     enhanced, ep = enhance(crop)
     settings: dict = {"v": VERSION, "base": base, "enhance": ep if base == "enhanced" else None}
     a = np.asarray(enhanced if base == "enhanced" else crop)
     skipped = {}
+    sliders = adjust_.clean(adjust)
     for fix in FIXES:
+        if fix == "upscale" and sliders:  # the sliders go on before upscaling: same look, fewer pixels
+            a = adjust_.adjust(a, sliders)
+            settings["adjust"] = {"v": adjust_.VERSION, **sliders}
         if fix not in fixes:
             continue
         if fix == "colorize" and not ep["bw"]:
@@ -171,7 +178,8 @@ def restore_job(up, p: dict, work: Path, colorizer=None) -> dict:
     d.mkdir(parents=True, exist_ok=True)
     try:
         with _open(_fetch_original(up, p["photo_id"], p["ext"], d)) as im:
-            out, settings = restore(im, _dpi(im), p.get("fixes") or [], p.get("base") or "enhanced", colorizer)
+            out, settings = restore(im, _dpi(im), p.get("fixes") or [], p.get("base") or "enhanced", colorizer,
+                                    p.get("adjust"))
         out.save(d / "full.jpg", "JPEG", quality=JPEG_Q)
         make_derivatives(out, d / "web.webp", d / "thumb.webp")
         for part, ctype in (("full", "image/jpeg"), ("web", "image/webp"), ("thumb", "image/webp")):

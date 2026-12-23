@@ -21,7 +21,7 @@ export function mockApi(): Plugin {
   const faces: Fc[] = [];
   const stars = new Set<string>(); // #37: the dev user's starred photo ids
   // #7 restoration: one row per request; the mock "homelab" finishes a request 3 s after it was made
-  type Rs = { id: string; photo_id: string; status: string; request: { fixes: string[]; base: string }; at: number };
+  type Rs = { id: string; photo_id: string; status: string; request: { fixes: string[]; base: string; adjust?: Record<string, number> }; at: number };
   const restorations: Rs[] = [];
   const keptOf = new Map<string, string>(); // photo id -> kept restoration id
   const isBw = (id: string) => Number(id.slice(1)) % 3 === 0;
@@ -806,7 +806,7 @@ export function mockApi(): Plugin {
           }
           if (body.fixes?.includes("colorize") && !isBw(pid)) return send({ error: "Colors can only be added to a black-and-white photo." }, 400);
           for (const x of live) if (x.status !== "kept") x.status = "dropped";
-          const x: Rs = { id: `rs${restorations.length + 1}`, photo_id: pid, status: "working", request: { fixes: body.fixes ?? [], base: body.base ?? "enhanced" }, at: Date.now() };
+          const x: Rs = { id: `rs${restorations.length + 1}`, photo_id: pid, status: "working", request: { fixes: body.fixes ?? [], base: body.base ?? "enhanced", ...(Object.keys(body.adjust ?? {}).length ? { adjust: body.adjust } : {}) }, at: Date.now() };
           restorations.push(x);
           return send({ restoration: rview(x) });
         }
