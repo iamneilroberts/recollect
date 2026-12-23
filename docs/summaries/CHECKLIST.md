@@ -25,7 +25,7 @@ _Updated: 2026-12-22 — main; M3 and M4 deployed, M5 building_
 ## UI review follow-ups (docs/summaries/ui-review-2026-12-22.md)
 - [x] #3 swipe blanking, clipped review badges, gallery search margin (2026-12-22)
 - [ ] After M5's app part: top-5 #1 (eye toggle + name chips; NOT auto-on boxes), #2 (photo view order, More section, folded empty fields; accept-all needs a scope check), #4 (bottom tab bar), #5 (Review as one to-do list)
-- [ ] Smaller polish items 1–10: not yet chosen by Neil
+- [x] Smaller polish items 1–10 built 2026-12-22 (f106b8f, c2f5f5b)
 
 ## Housekeeping
 - [ ] Remove merged worktrees and branches: m1-batches, move-photos, m2-people, rotate-any, photo-notes, tag-box, auto-tag
