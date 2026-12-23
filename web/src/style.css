@@ -192,3 +192,12 @@ input[type=range] { padding:0; border:0; background:none; }
 .eglist .row { margin:.4rem 0 0; }
 .prefs .big { flex:1; }
 @media (max-width:480px) { header { padding:.75rem .5rem; } header nav { gap:0; } header nav a { padding:.5rem .55rem; font-size:.95rem; } }
+.addphotos .tabs { display:flex; gap:.5rem; margin:.5rem 0 1rem; }
+.addphotos .tabs .on { background:var(--fg); color:var(--bg); }
+.addphotos .rowbtn { width:100%; text-align:left; min-height:3rem; background:none; border:0; border-bottom:1px solid #8884; color:inherit; font:inherit; padding:.75rem 0; }
+.addphotos .linkbtn { background:none; border:0; color:inherit; text-decoration:underline; font:inherit; padding:0; }
+.addphotos .cell.inalbum { opacity:.45; }
+.addphotos { padding-bottom:6rem; }
+.addbar { position:fixed; left:0; right:0; bottom:0; display:flex; gap:.5rem; justify-content:center; padding:.75rem 1rem calc(.75rem + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid #8884; z-index:10; }
+.addbar .primary { flex:1; max-width:20rem; }
+a.btnlink { display:inline-flex; align-items:center; min-height:3rem; text-decoration:none; color:var(--fg); border:1px solid var(--muted); border-radius:999px; padding:0 1.2rem; }

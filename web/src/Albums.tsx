@@ -76,6 +76,7 @@ export function Album({ id }: { id: string }) {
     }
   }, [id]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { const n = sessionStorage.getItem("albumNote"); if (n) { setNote(n); sessionStorage.removeItem("albumNote"); } }, []);
 
   if (!d) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
   const manual = d.album.kind === "manual";
@@ -123,6 +124,7 @@ export function Album({ id }: { id: string }) {
       {!sel.on ? (
         <div className="tools">
           <button className="big primary" disabled={!d.photos.length} onClick={() => setSharing(true)}>Share</button>
+          {manual && <a className="big btnlink" href={`#/album/${id}/add`}>+ Add photos</a>}
           {manual && <button className="big" disabled={!d.photos.length} onClick={() => sel.setOn(true)}>Select</button>}
           {manual && <button className="big" onClick={() => setRenaming(d.album.title)}>Rename</button>}
           {manual && <button className="big danger" onClick={remove}>Delete</button>}
@@ -149,7 +151,7 @@ export function Album({ id }: { id: string }) {
           </button>
         ))}
       </div>
-      {d.photos.length === 0 && <p className="empty">{manual ? "No photos yet. In the Gallery or a batch, tap Select, pick photos, then Add to album." : "No photos in this batch."}</p>}
+      {d.photos.length === 0 && <p className="empty">{manual ? "No photos yet. Tap + Add photos, or in the Gallery or a batch tap Select, pick photos, then Add to album." : "No photos in this batch."}</p>}
       {sharing && <ShareSheet target_type="album" target_id={d.album.id} title={d.album.title} onClose={() => setSharing(false)} />}
     </main>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AddPhotos } from "./AddPhotos";
 import { useHash } from "./api";
 import { Gallery } from "./Gallery";
 import { Batches } from "./Batches";
@@ -24,6 +25,7 @@ export function App() {
   const ph = path.match(/^#\/photo\/([^/]+)$/);
   const pe = path.match(/^#\/people\/([^/]+)$/);
   const al = path.match(/^#\/album\/([^/]+)$/);
+  const aladd = path.match(/^#\/album\/([^/]+)\/add$/);
   const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : path.startsWith("#/people") ? "people" : path.startsWith("#/review") ? "review" : "gallery";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
@@ -44,6 +46,8 @@ export function App() {
         <PhotoView key={ph[1]} id={decodeURIComponent(ph[1])} review={query.includes("review=1")} />
       ) : pe ? (
         <Person key={pe[1]} id={decodeURIComponent(pe[1])} />
+      ) : aladd ? (
+        <AddPhotos key={aladd[1]} albumId={decodeURIComponent(aladd[1])} />
       ) : al ? (
         <Album key={al[1]} id={decodeURIComponent(al[1])} />
       ) : sec === "albums" ? (

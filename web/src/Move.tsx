@@ -97,16 +97,16 @@ export function SelectTools({
       >
         Re-check
       </button>
-      <MoveBar
+      <AlbumBar
         ids={[...sel.picked]}
-        exclude={exclude}
         onDone={(note) => {
           sel.stop();
           onMoved(note);
         }}
       />
-      <AlbumBar
+      <MoveBar
         ids={[...sel.picked]}
+        exclude={exclude}
         onDone={(note) => {
           sel.stop();
           onMoved(note);
