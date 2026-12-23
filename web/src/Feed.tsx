@@ -3,6 +3,7 @@ import { api, imgUrl, plural, type Crop, type ImgInfo, type Pending, type Person
 import { ChangeItem, groupChanges, isoDay, Picks } from "./Details";
 import { FaceCrop } from "./Faces";
 import { appendText, MicButton } from "./Dictation";
+import { press, useKeys } from "./keys";
 
 // #33 the help feed: one photo and one quick question per card, swipe up for the next. Each answer uses the same
 // route as the rest of the app, so what a person enters here is confirmed and locked like anywhere else.
@@ -89,6 +90,18 @@ export function Feed({ kind }: { kind: string }) {
     next(i);
   };
   const close = () => { if (history.length > 1) history.back(); else location.hash = "#/"; };
+  const go = (i: number) => (box.current?.children[i] as HTMLElement | undefined)?.scrollIntoView({ behavior: "smooth" });
+  const here = () => box.current?.children[cur];
+  const c = cards?.[cur];
+  useKeys({
+    j: () => go(cur + 1), ArrowDown: () => go(cur + 1),
+    k: () => go(cur - 1), ArrowUp: () => go(cur - 1),
+    s: () => { if (c && !done[c.key]) skip(cur, c); },
+    y: () => press(here(), "y"),
+    n: () => press(here(), "n"),
+    "/": () => here()?.querySelector<HTMLElement>("input, textarea")?.focus(),
+    Escape: close,
+  });
 
   return (
     <div className="feed">
@@ -100,6 +113,7 @@ export function Feed({ kind }: { kind: string }) {
             {session ? `${plural(session, "answer")} this visit` : "Swipe up for the next one"}
             {stats && stats.streak > 1 ? ` · ${stats.streak} days in a row` : ""}
           </span>
+          <span className="sub keyhint">Keys: Y yes · N no · S skip · J/K next/back · / type a name, Enter saves it · Esc close</span>
         </div>
         {cards && cards.length > 0 && <span className="fpos">{Math.min(cur + 1, cards.length)} / {cards.length}</span>}
       </div>
@@ -192,8 +206,8 @@ function SuggestedBody({ c, onDone }: { c: Extract<Card, { kind: "face" }>; onDo
     <>
       <div className="fhead"><FaceCrop crop={c.face} className="med" /><p className="fq">Is this {who}?</p></div>
       <div className="row">
-        <button className="big primary" disabled={busy} onClick={() => act({ action: "confirm", person_id: c.person!.id }, `Yes, ${who}. Saved.`)}>Yes</button>
-        <button className="big" disabled={busy} onClick={() => act({ action: "reject" }, `Not ${who}. Saved.`)}>No</button>
+        <button className="big primary" data-key="y" disabled={busy} onClick={() => act({ action: "confirm", person_id: c.person!.id }, `Yes, ${who}. Saved.`)}>Yes</button>
+        <button className="big" data-key="n" disabled={busy} onClick={() => act({ action: "reject" }, `Not ${who}. Saved.`)}>No</button>
       </div>
       {err && <p className="error">{err}</p>}
     </>
@@ -210,7 +224,12 @@ function NamePicker({ draft, people, count, busy, onSave }: { draft: string; peo
   const name = pick?.display_name ?? typed;
   return (
     <>
-      <input value={q} onChange={(e) => { setQ(e.target.value); setChosen(null); }} placeholder="Type a name" maxLength={100} aria-label="Who is this?" />
+      <input value={q} onChange={(e) => { setQ(e.target.value); setChosen(null); }} placeholder="Type a name"
+        onKeyDown={(e) => {
+          // Enter saves only to someone already added; a new person still takes a tap, so a typo can't make one
+          if (e.key === "Enter" && pick && count && !busy) { e.preventDefault(); onSave({ person_id: pick.id }, name); }
+          if (e.key === "Escape") e.currentTarget.blur();
+        }} maxLength={100} aria-label="Who is this?" />
       {matches.length > 0 && (
         <div className="chips">
           {matches.map((p) => (

@@ -11,6 +11,7 @@ import { AskFamily } from "./Ask";
 import { CaptionBox, NoteBox } from "./Note";
 import { PrivacyBadges, PrivacyControls } from "./Settings";
 import { reviewQueue, setReviewQueue } from "./Review";
+import { useKeys } from "./keys";
 import { Blur } from "./Sensitive";
 import { Comments } from "./Comments";
 import { PhotoPets } from "./Pets";
@@ -119,6 +120,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     if (to) location.replace(`#/photo/${to}${review ? "?review=1" : ""}`);
   };
   const touch = useRef<{ x: number; y: number } | null>(null);
+  useKeys({ ArrowRight: () => go(1), ArrowLeft: () => go(-1) }); // desktop: same as a swipe
 
   useEffect(() => {
     const el = stage.current;
