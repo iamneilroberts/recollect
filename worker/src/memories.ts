@@ -32,6 +32,7 @@ export const memoriesAgent = new Hono<HEnv>();
 
 memoriesAgent.get("/memories/context", async (c) => {
   const db = c.env.DB;
+  // hook: lane G's hidden/sensitive filter on photos p belongs in this query
   const { results: rows } = await db.prepare(
     `SELECT p.id, p.batch_id FROM photos p WHERE ${FRONT} AND p.enrich_status = 'done' ORDER BY p.batch_id, p.seq LIMIT ${MAX_CONTEXT}`,
   ).all<{ id: string; batch_id: string }>();

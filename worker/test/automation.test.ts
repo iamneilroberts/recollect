@@ -101,14 +101,30 @@ describe("overnight re-checks (#39)", () => {
     expect((await claim(["enrich"], NIGHT))!.payload.photo_ids).toEqual(xs);
   });
 
-  it("stops at the night's cap", async () => {
-    await mkPhoto();
+  it("stops exactly at the night's cap", async () => {
+    for (let i = 0; i < 5; i++) await mkPhoto();
     const night = nightOf("0-24", Date.now())!;
-    await E.DB.prepare(
-      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${PER_NIGHT})
+    const fill = (n: number) => E.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${n})
        INSERT INTO backfill_photos (run_id, photo_id, queued_at) SELECT ?, 'x' || i, 0 FROM n`,
     ).bind(night).run();
+    await fill(PER_NIGHT - 2);
+    expect((await claim(["enrich"], NIGHT))!.payload.photo_ids).toHaveLength(2);
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM backfill_photos").first()).n).toBe(PER_NIGHT);
+    await E.DB.prepare("UPDATE photos SET enrich_status = 'done'").run();
     expect(await claim(["enrich"], NIGHT)).toBeNull();
+  });
+
+  it("a date a person accepted is never half-changed: the pair and its precision wait instead", async () => {
+    const a = await mkPhoto();
+    await fact(a, "date_earliest", "1975-01-01", { locked: 1 });
+    await fact(a, "date_latest", "1975-12-31");
+    await nightResult([a], () => ({ date_earliest: F("1960-01-01"), date_latest: F("1965-12-31"), date_precision: F("range") }));
+    const d = await get(`/api/photos/${a}`);
+    expect(d.auto_fixes).toEqual([]);
+    expect(d.shown.date_earliest).toMatchObject({ value: "1975-01-01", locked: true });
+    expect(d.shown.date_latest.value).toBe("1975-12-31");
+    expect(d.pending.map((p: any) => p.field).sort()).toEqual(["date_latest", "date_precision"]);
   });
 
   it("applies confident changes with a record, asks about the rest, and never touches locked or existing AI text", async () => {
@@ -165,6 +181,17 @@ describe("overnight re-checks (#39)", () => {
     expect((await shown(b)).occasion.value).toBe("none");
   });
 
+  it("an undone value with nothing showing does not come back on a later daytime re-check", async () => {
+    const a = await mkPhoto();
+    await nightResult([a], () => ({ event: F("Picnic"), date_earliest: F("1974-01-01"), date_latest: F("1974-12-31") }));
+    expect((await (await post("/api/backfill/revert", { photo_ids: [a] })).json())).toEqual({ reverted: 3 });
+    await E.DB.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id = ?").bind(a).run();
+    const j = (await claim(["enrich"]))!;
+    await result(j, { model: "sonnet", photos: [{ id: a, fields: { event: F("Picnic"), date_earliest: F("1974-01-01"), date_latest: F("1974-12-31"), setting: F("outdoor") } }] });
+    const s = await shown(a);
+    expect([s.event, s.date_earliest, s.setting?.value]).toEqual([undefined, undefined, "outdoor"]);
+  });
+
   it("undo leaves a value a person has accepted since", async () => {
     const a = await mkPhoto();
     await nightResult([a], () => ({ setting: F("outdoor") }));
@@ -209,6 +236,14 @@ describe("look-alike photos (#12)", () => {
     expect((await get("/api/scenes/count")).count).toBe(0);
   });
 
+  it("a run with nothing new keeps the pairs", async () => {
+    const a = await mkPhoto(await mkBatch("One")), b = await mkPhoto(await mkBatch("Two"));
+    await pairUp(a, b);
+    await E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'scenes', 'queued', '{}', 0, 0)").bind(newId()).run();
+    expect((await result((await claim(["scenes"]))!, { unchanged: true })).status).toBe(200);
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM scene_pairs").first()).n).toBe(1);
+  });
+
   it("never offers to change a value a person set, and No hides the suggestion", async () => {
     const a = await mkPhoto(await mkBatch("One")), b = await mkPhoto(await mkBatch("Two"));
     await fact(a, "event", "Picnic");
@@ -245,6 +280,8 @@ describe("plain-language search (#15)", () => {
     await E.DB.prepare("INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, created_at, updated_at) VALUES (?, ?, 0, 0, 1, 1, 1, 'confirmed', ?, 0, 0)")
       .bind(newId(), p, pid).run();
     expect((await get("/api/search?q=grandma")).photos.map((x: any) => x.id)).toEqual([p]);
+    await fact(p, "caption", "Johnson family in the summer season");
+    expect((await get("/api/search?q=kids")).photos).toEqual([]); // no "son" inside other words
   });
 });
 

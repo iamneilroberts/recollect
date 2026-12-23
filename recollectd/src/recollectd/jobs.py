@@ -173,7 +173,8 @@ class JobRunner:
         return {"groups": grouplib.group_faces(faces, emb, self.cfg.group_t)}
 
     def scenes_job(self) -> dict:
-        """Cross-batch scene pairs (issue #12). Fingerprints at most MAX_NEW new photos per run; posts ids and scores only."""
+        """Cross-batch scene pairs (issue #12). Fingerprints at most MAX_NEW new photos per run; posts ids and scores only,
+        or {"unchanged": true} when nothing new was fingerprinted."""
         photos = self.up.get_json("/agent/scenes/photos")["photos"]
         st = self.scene_store
         new = 0
@@ -188,6 +189,8 @@ class JobRunner:
                 continue
             st.put(pid, cv, rot, g, desc, kp)
             new += 1
+        if not new:
+            return {"unchanged": True}  # the Worker keeps the pairs it has
         fps = {}
         for p in photos:
             fp = st.get(p["id"])

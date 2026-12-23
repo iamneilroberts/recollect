@@ -21,6 +21,7 @@ ORB_N = 500
 ORB_SIDE = 640
 GLOBAL_SIDE = 32
 RATIO = 0.75
+BLOCK = 256          # rows of the similarity matrix at a time
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS scenes (
   photo_id TEXT PRIMARY KEY, copies_v INTEGER, rotation INTEGER,
@@ -69,11 +70,14 @@ def pair_photos(fps: dict[str, tuple]) -> list[dict]:
     g = np.stack([fps[i][1] for i in ids])
     batch = np.array([fps[i][0] for i in ids], dtype=object)
     cands = set()
-    for i in range(len(ids)):
-        row = np.where(batch != batch[i], g @ g[i], -1.0)  # one row at a time: memory stays O(n)
-        for j in np.argsort(-row)[:K]:
-            if row[j] >= PREFILTER:
-                cands.add((min(i, j), max(i, j)))
+    for start in range(0, len(ids), BLOCK):  # similarity in blocks of rows: memory stays O(BLOCK * n)
+        sims = g[start:start + BLOCK] @ g.T
+        for k, srow in enumerate(sims):
+            i = start + k
+            row = np.where(batch != batch[i], srow, -1.0)
+            for j in np.argsort(-row)[:K]:
+                if row[j] >= PREFILTER:
+                    cands.add((min(i, j), max(i, j)))
     out = {}
     for i, j in cands:
         n = inliers(fps[ids[i]][2], fps[ids[i]][3], fps[ids[j]][2], fps[ids[j]][3])

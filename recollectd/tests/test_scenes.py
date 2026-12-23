@@ -89,7 +89,7 @@ def test_recomputed_when_copies_v_changes(cfg, fake):
     r = JobRunner(cfg)
     r.scenes_job()
     n = len([q for q in fake.requests if q[1] == "/agent/photos/P1/web"])
-    r.scenes_job()
+    assert r.scenes_job() == {"unchanged": True}  # nothing new: no pairing, the Worker keeps its pairs
     assert len([q for q in fake.requests if q[1] == "/agent/photos/P1/web"]) == n  # unchanged: reused
     scene_job_setup(fake, [("P1", "b1")], copies_v=2)
     r.scenes_job()

@@ -161,9 +161,9 @@ jobs.post("/:id/result", async (c) => {
       const r = await finish("failed", null, `invalid ${job.kind} result: ${v.error}`).run();
       return r.meta.changes ? c.json({ error: v.error }, 400) : conflict(c);
     }
-    const done = await finish("done", { items: v.value.length }, null).run();
+    const done = await finish("done", { items: v.value?.length ?? null }, null).run();
     if (!done.meta.changes) return conflict(c);
-    if (job.kind === "scenes") await applyScenesResult(db, v.value as any);
+    if (job.kind === "scenes") { if (v.value) await applyScenesResult(db, v.value as any); }
     else return c.json({ ok: true, applied: await applyMemoriesResult(db, v.value as any) });
     return c.json({ ok: true, applied: true });
   }

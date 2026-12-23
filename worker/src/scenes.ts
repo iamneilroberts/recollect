@@ -24,7 +24,9 @@ export const queueScenes = (db: D1Database, now: number) => db.prepare(
 
 export type Pair = { a: string; b: string; score: number };
 
-export function validateScenesResult(r: unknown): { ok: true; value: Pair[] } | { ok: false; error: string } {
+/** {pairs} replaces the pairs; {unchanged: true} (no photo was fingerprinted since the last run) keeps them. */
+export function validateScenesResult(r: unknown): { ok: true; value: Pair[] | null } | { ok: false; error: string } {
+  if (typeof r === "object" && r !== null && Object.keys(r).length === 1 && (r as any).unchanged === true) return { ok: true, value: null };
   const pairs = (r as any)?.pairs;
   if (typeof r !== "object" || r === null || Object.keys(r).length !== 1 || !Array.isArray(pairs) || pairs.length > MAX_PAIRS)
     return { ok: false, error: `result must be {pairs} with at most ${MAX_PAIRS}` };

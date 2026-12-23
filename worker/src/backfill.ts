@@ -34,6 +34,7 @@ export function nightOf(spec: string | undefined, now: number): string | null {
   return new Date(h >= w.start ? now : now - DAY).toISOString().slice(0, 10);
 }
 
+// hook: lane G's hidden/sensitive filter on photos p belongs in ELIGIBLE
 const ELIGIBLE = `p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND p.enrich_status = 'done' AND p.enriched_at < ?2
   AND NOT EXISTS (SELECT 1 FROM backfill_photos bp WHERE bp.run_id = ?1 AND bp.photo_id = p.id)`;
 
@@ -47,7 +48,8 @@ export const backfillStatements = (db: D1Database, night: string, now: number) =
        AND p.batch_id = (SELECT p.batch_id FROM photos p WHERE ${ELIGIBLE} ORDER BY p.enrich_stale DESC, p.enriched_at, p.id LIMIT 1)
        AND NOT EXISTS (SELECT 1 FROM photos q WHERE q.enrich_status IN ('queued','running'))
        AND (SELECT COUNT(*) FROM backfill_photos WHERE run_id = ?1) < ${PER_NIGHT}
-     ORDER BY p.enrich_stale DESC, p.enriched_at, p.id LIMIT ${CHUNK}`,
+     ORDER BY p.enrich_stale DESC, p.enriched_at, p.id
+     LIMIT (SELECT MIN(${CHUNK}, ${PER_NIGHT} - COUNT(*)) FROM backfill_photos WHERE run_id = ?1)`,
   ).bind(night, now - MIN_AGE_MS, now),
   db.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id IN (SELECT photo_id FROM backfill_photos WHERE run_id = ? AND queued_at = ?)")
     .bind(night, now),

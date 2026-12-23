@@ -131,8 +131,9 @@ function datePending(fields: Record<string, Entry>, shown: Record<string, Shown>
 
 /**
  * A night's re-check (#39) of one photo: per field "skip" (unchanged, AI text already there, or a value a person kept
- * the shown one over), "auto" (a change at or above AUTO_T where nothing outranking Claude holds the field: applied
- * now and recorded so it can be undone) or "ask" (held in Changes to check). The dates decide as a pair.
+ * the shown one over), "auto" (a change at or above AUTO_T where nothing locked or outranking Claude holds the field:
+ * applied now and recorded so it can be undone) or "ask" (held in Changes to check). The dates decide as a pair (a
+ * lock on either end makes the pair ask), and the precision with them.
  */
 function nightPlan(id: string, fields: Record<string, Entry>, shown: Record<string, Shown>, higher: Set<string>, kept: Set<string>) {
   const out = new Map<string, "skip" | "auto" | "ask">();
@@ -143,7 +144,11 @@ function nightPlan(id: string, fields: Record<string, Entry>, shown: Record<stri
       : conf >= AUTO_T && !fs.some((f) => higher.has(`${id}|${f}`)) ? "auto" : "ask";
     for (const f of fs) out.set(f, d);
   };
-  if (fields.date_earliest) decide(["date_earliest", "date_latest"], kept.has(`${id}|dates|${canon(fields.date_earliest.value)}|${canon(fields.date_latest.value)}`));
+  if (fields.date_earliest) {
+    decide(["date_earliest", "date_latest"], kept.has(`${id}|dates|${canon(fields.date_earliest.value)}|${canon(fields.date_latest.value)}`));
+    // precision goes with a changed range; with the range unchanged it decides on its own
+    if (fields.date_precision && out.get("date_earliest") !== "skip") out.set("date_precision", out.get("date_earliest")!);
+  }
   for (const f of Object.keys(fields)) if (!out.has(f)) decide([f], kept.has(`${id}|${f}|${canon(fields[f].value)}`));
   return out;
 }
@@ -180,7 +185,7 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
   const shownAll = resolve(live);
   const lockedSet = new Set(live.filter((a) => a.locked).map((a) => `${a.subject_id}|${a.field}`));
   const runs = await openRuns(db, ids, Date.now());
-  const higher = new Set(live.filter((a) => (SOURCE_RANK[a.source] ?? 9) < SOURCE_RANK.claude).map((a) => `${a.subject_id}|${a.field}`));
+  const higher = new Set(live.filter((a) => a.locked || (SOURCE_RANK[a.source] ?? 9) < SOURCE_RANK.claude).map((a) => `${a.subject_id}|${a.field}`));
   const fixes: { run: string; p: string; f: string; o: string; v: string; ids: number[]; c: number; e: string }[] = [];
   const supersede: { p: string; f: string; pe: number }[] = [];
   const insert: { p: string; f: string; v: string; c: number; e: string; pe: number; r: string | null }[] = [];
@@ -193,7 +198,8 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
     const shown = shownAll.get(p.id) ?? {};
     const where = { batch: batchOf.get(p.id) ?? null, lo: (p.fields.date_earliest?.value ?? shown.date_earliest?.value) as string | null, hi: (p.fields.date_latest?.value ?? shown.date_latest?.value) as string | null };
     const dates = p.fields.date_earliest ? datePending(p.fields, shown) : null;
-    const datesKept = dates === 1 && kept.has(`${p.id}|dates|${canon(p.fields.date_earliest.value)}|${canon(p.fields.date_latest.value)}`);
+    // a value a person turned down is not offered again when it would wait, or when nothing shows (an undone night fix)
+    const datesKept = dates !== null && (dates === 1 || (!shown.date_earliest && !shown.date_latest)) && kept.has(`${p.id}|dates|${canon(p.fields.date_earliest.value)}|${canon(p.fields.date_latest.value)}`);
     const run = runs.get(p.id);
     const plan = run ? nightPlan(p.id, p.fields, shown, higher, kept) : null;
     for (const [f, e] of Object.entries(p.fields)) {
@@ -208,7 +214,7 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
           run: run!, p: p.id, f, o: JSON.stringify(shown[f]?.value ?? null), v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence),
           ids: live.filter((a) => a.subject_id === p.id && a.field === f && a.source === "claude" && !a.locked).map((a) => a.id),
         });
-      } else if (pe && (isDate ? datesKept : kept.has(`${p.id}|${f}|${canon(e.value)}`))) continue;
+      } else if (isDate ? datesKept : (pe || !shown[f]) && kept.has(`${p.id}|${f}|${canon(e.value)}`)) continue;
       supersede.push({ p: p.id, f, pe });
       insert.push({ p: p.id, f, v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence), pe, r: await link.ref(f, e.value, where) });
     }
