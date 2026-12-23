@@ -21,14 +21,14 @@ from recollectd.memories import memories
 from recollectd.priors import UsageLimit, parse_priors
 from recollectd.remote import Unreadable, ingest_upload
 from recollectd.remember import parse_note
-from recollectd.restore import Colorizer, restore_job, view_copy_job
+from recollectd.restore import Colorizer, recopy_job, restore_job, view_copy_job
 from recollectd.scanner import Refused
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy"]
+KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "recopy"]
 SCANNER_KINDS = ["scanner"]  # claimed by the scanner runner only (daemon.main)
-LOCAL_KINDS = ["faces", "match", "group", "ingest_upload", "scenes", "restore", "view_copy"]  # no Claude needed: still claimed while the usage pause is on
+LOCAL_KINDS = ["faces", "match", "group", "ingest_upload", "scenes", "restore", "view_copy", "recopy"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
 
@@ -117,6 +117,8 @@ class JobRunner:
                 result = restore_job(self.up, p, self.cfg.work, self.colorizer)
             elif kind == "view_copy":
                 result = view_copy_job(self.up, p, self.cfg.work)
+            elif kind == "recopy":
+                result = recopy_job(self.up, p, self.cfg.work)
             elif kind == "scanner":
                 if self.scanner is None:
                     raise Refused("scanner control is off on the homelab")

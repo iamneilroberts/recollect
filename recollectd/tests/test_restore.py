@@ -200,3 +200,16 @@ def test_a_phone_capture_is_restored_from_its_corners():
     a = np.asarray(out)
     assert abs(out.size[0] / out.size[1] - 1.5) < 0.05 and a[a.shape[0] // 2, a.shape[1] // 2].mean() > 150
     assert a.mean() > 150  # the table is cut away
+
+
+def test_recopy_job_remakes_the_copies_as_the_new_kind_from_the_original(cfg, fake):
+    buf = io.BytesIO()
+    bw_photo().save(buf, "PNG")
+    fake.originals["P5"] = buf.getvalue()
+    fake.jobs.append({"id": "J5", "kind": "recopy", "claim_token": "t",
+                      "payload": {"recopy_of": "P5", "batch_id": "B1", "ext": "png", "media": "negative_bw", "scanner": True}})
+    assert JobRunner(cfg).poll_once()
+    assert [r[1] for r in fake.requests if r[0] == "PUT"] == ["/agent/photos/P5/web", "/agent/photos/P5/thumb"]
+    res = [json.loads(r[3]) for r in fake.requests if r[1] == "/agent/jobs/J5/result"][0]["result"]
+    assert res["media"] == "negative_bw" and res["enhance"]["negative"] == "bw" and res["back_score"] is None
+    assert not (cfg.work / "recopy" / "P5").exists()

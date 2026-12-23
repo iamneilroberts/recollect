@@ -83,6 +83,8 @@ export function mockApi(): Plugin {
   const pets: Pt[] = [{ id: "pt1", name: "Rex", species: "dog", birth_year: 2004, death_year: 2016, notes: "Chased every car." }];
   const petTags: { photo: string; pet: string }[] = [{ photo: "p1", pet: "pt1" }];
   const petDismissed = new Set<string>(); // photos marked "Not a pet"
+  const photoMedia = new Map<string, string>(); // what each photo's copies were made as (default print)
+  const redoing = new Map<string, { media: string; at: number }>(); // copies being redone, done at `at`
   const petOut = (x: Pt) => {
     const ts = petTags.filter((t) => t.pet === x.id);
     const c = ts.length ? photos.find((p) => p.id === ts[0].photo)! : null;
@@ -1633,6 +1635,13 @@ export function mockApi(): Plugin {
             if (body.context !== undefined && body.context !== b.context) { b.context = body.context; if (b.priors_status !== "edited" && b.context.trim()) parse(b); }
             if (body.priors) { b.priors = body.priors; b.priors_status = "edited"; }
             return send(bview(b));
+          }
+          if (sub === "/recopy") { // redo the copies after a kind change: the mock "homelab" does one every 1.5 s
+            const now = Date.now(), kind = b.media ?? "print";
+            for (const [pid, j] of redoing) if (j.at <= now) { photoMedia.set(pid, j.media); redoing.delete(pid); }
+            const other = photos.filter((p) => p.batch_id === b.id && (photoMedia.get(p.id) ?? "print") !== kind);
+            if (m === "POST") other.filter((p) => !redoing.has(p.id)).forEach((p, i) => redoing.set(p.id, { media: kind, at: now + 1500 * (i + 1) }));
+            return send({ to_redo: other.filter((p) => !redoing.has(p.id)).length, kept: 0, working: other.filter((p) => redoing.has(p.id)).length });
           }
           if (sub === "/parse") { parse(b); return send(bview(b)); }
           if (sub === "/start") { active = b.id; lastScan = Date.now() - 5000; return send(bview(b)); }

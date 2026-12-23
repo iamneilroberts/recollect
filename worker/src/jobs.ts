@@ -11,6 +11,7 @@ import { Linker } from "./records";
 import { applyScenesResult, queueScenes, validateScenesResult } from "./scenes";
 import { backfillStatements, nightOf } from "./backfill";
 import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals, validateProposals } from "./remember";
+import { recopyResult, recopyStatements } from "./recopy";
 import { checkRestoreResult, markRestoreFailed, restoreApplied, restoreStatements } from "./restore";
 import { applyVisitorFacts, markVisitorFailed, purgeRemoved } from "./sharecomments";
 import { checkIngestResult, dropStaging, ingestedStatement, markUploadFailed } from "./uploads";
@@ -18,7 +19,7 @@ import { saveStatus, scannerResult } from "./scanner";
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "scanner"];
+export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "scanner", "recopy"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
@@ -34,6 +35,7 @@ async function markJobFailed(db: D1Database, payload: string) {
     if (p.upload_id) return void await markUploadFailed(db, p.upload_id);
     if (p.restoration_id) return void await markRestoreFailed(db, p.restoration_id);
     if (p.view_of) return; // a viewable copy: asked for again the next time someone opens the original
+    if (p.recopy_of) return; // redone copies: the batch page offers them again (the photo still shows the other kind)
     if (p.note_id) return void await markRecordNoteFailed(db, p.note_id);
     if (Array.isArray(p.photo_ids))
       return void await db.prepare("UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?)) AND enrich_status = 'running'")
@@ -210,6 +212,15 @@ jobs.post("/:id/result", async (c) => {
     const [done] = await db.batch([finish("done", { width: b.result?.width ?? null, height: b.result?.height ?? null }, null), ...restoreStatements(db, job.kind, pl, b.result)]);
     if (!done.meta.changes) return conflict(c);
     return c.json({ ok: true, applied: await restoreApplied(c.env, job.kind, pl) });
+  }
+  if (job.kind === "recopy") {
+    const v = recopyResult(b.result, pl.media);
+    if (!v) {
+      const r = await finish("failed", null, "invalid recopy result").run();
+      return r.meta.changes ? c.json({ error: "invalid recopy result" }, 422) : conflict(c);
+    }
+    const [done] = await db.batch([finish("done", { media: v.media }, null), ...recopyStatements(db, pl.recopy_of, v)]);
+    return done.meta.changes ? c.json({ ok: true, applied: true }) : conflict(c);
   }
   if (job.kind === "ingest_upload") {
     const error = await checkIngestResult(db, b.result);

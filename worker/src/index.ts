@@ -37,6 +37,7 @@ import { homeApi } from "./home";
 import { commentsApi } from "./comments";
 import { familyApi } from "./family";
 import { petsApi } from "./pets";
+import { recopyApi } from "./recopy";
 import { queueViewCopy, restoreAgent, restoreApi, restoreImg } from "./restore";
 import { badCameraFields, cameraDateStatements, ingestAgent, pairStatements } from "./ingest";
 import { scannerAgent, scannerApi } from "./scanner";
@@ -126,6 +127,7 @@ app.route("/api", petsApi);
 app.route("/api", commentsApi);
 app.route("/api", shareCommentsApi);
 app.route("/api", restoreApi);
+app.route("/api", recopyApi);
 app.route("/img", restoreImg);
 app.route("/agent", restoreAgent);
 app.route("/agent", ingestAgent);
@@ -210,7 +212,7 @@ app.get("/img/:kind/:id", async (c) => {
 
 // ---- agent routes ----
 
-type PhotoRow = { id: string; sha256: string; status: string; ext: string; bytes: number };
+type PhotoRow = { id: string; sha256: string; status: string; ext: string; bytes: number; restoration_id: string | null };
 
 app.post("/agent/photos", async (c) => {
   const b: any = await c.req.json().catch(() => null);
@@ -284,7 +286,7 @@ app.post("/agent/photos", async (c) => {
 async function loadRow(c: any): Promise<PhotoRow | null> {
   const id = c.req.param("id");
   if (!ID_RE.test(id)) return null;
-  return c.env.DB.prepare("SELECT id, sha256, status, ext, bytes FROM photos WHERE id = ?").bind(id).first();
+  return c.env.DB.prepare("SELECT id, sha256, status, ext, bytes, restoration_id FROM photos WHERE id = ?").bind(id).first();
 }
 
 /** Streams the request body to R2. Needs Content-Length so the stream has a known size. */
@@ -321,6 +323,8 @@ for (const kind of ["web", "thumb"] as const) {
     if (!row) return c.json({ error: "not found" }, 404);
     if ((c.req.header("Content-Type") ?? "").split(";")[0].trim() !== "image/webp")
       return c.json({ error: "content type must be image/webp" }, 415);
+    // a restored copy someone kept is never replaced from here (redone copies, lane L)
+    if (row.restoration_id) return c.json({ error: "this photo shows a restored copy someone kept" }, 409);
     const res = await putStream(c, `${kind}/${row.id}.webp`, "image/webp");
     // a copy re-made after the photo is ready gets a new version so cached URLs stop matching
     if (res.status === 200 && row.status === "ready")

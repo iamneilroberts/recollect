@@ -112,6 +112,31 @@ describe("digital photos (#6)", () => {
   });
 });
 
+describe("redoing the copies after a batch's kind changes", () => {
+  it("queues the photos made as another kind, leaves a kept restoration alone, and shows progress until done", async () => {
+    const b = await newBatch();
+    const [p1, p2, kept] = [await makePhoto(b, { media: "print" }), await makePhoto(b, { media: "print" }), await makePhoto(b, { media: "print" })];
+    await E.DB.prepare("UPDATE photos SET restoration_id = 'R1' WHERE id = ?").bind(kept).run();
+    await call(`/api/batches/${b}`, json(await asUser(), { media: "negative" }, "PATCH"));
+    expect(await get(`/api/batches/${b}/recopy`)).toEqual({ to_redo: 2, kept: 1, working: 0 });
+    expect(await (await call(`/api/batches/${b}/recopy`, json(await asUser(), {}))).json()).toEqual({ to_redo: 0, kept: 1, working: 2 });
+    await call(`/api/batches/${b}/recopy`, json(await asUser(), {})); // a second tap queues nothing more
+    const queued = (await E.DB.prepare("SELECT payload FROM jobs WHERE kind = 'recopy'").all()).results.map((j: any) => JSON.parse(j.payload));
+    expect(queued.map((q: any) => q.recopy_of).sort()).toEqual([p1, p2].sort());
+    expect(queued[0]).toMatchObject({ batch_id: b, ext: "jpg", media: "negative", scanner: true });
+    // a kept restoration's copies cannot be replaced from the homelab
+    const h = await asAgent();
+    expect((await call(`/agent/photos/${kept}/web`, { method: "PUT", body: "x", headers: { ...h, "Content-Type": "image/webp", "Content-Length": "1" } })).status).toBe(409);
+    for (let i = 0; i < 2; i++) {
+      const job = ((await (await call("/agent/jobs/next", json(h, { kinds: ["recopy"] }))).json()) as any).job;
+      const r = await call(`/agent/jobs/${job.id}/result`, json(h, { claim_token: job.claim_token, result: { media: "negative", enhance: { negative: "color" }, rotation: 90, print_w_in: 1.4, print_h_in: 0.9, back_score: null } }));
+      expect(r.status).toBe(200);
+    }
+    expect(await get(`/api/batches/${b}/recopy`)).toEqual({ to_redo: 0, kept: 1, working: 0 });
+    expect(await E.DB.prepare("SELECT media, rotation, print_w_in FROM photos WHERE id = ?").bind(p1).first()).toEqual({ media: "negative", rotation: 90, print_w_in: 1.4 });
+  });
+});
+
 describe("pairing backs (#4)", () => {
   it("pairs a confident back with the print before it, and a person can undo it", async () => {
     const b = await newBatch();
