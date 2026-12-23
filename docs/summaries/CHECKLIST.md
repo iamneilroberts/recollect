@@ -1,12 +1,13 @@
 # Checklist: backlog
 
-_Updated: 2026-12-22 23:52 — main; wave 1: D deployed, A and B in review, C building. Plan: docs/summaries/backlog-waves.md_
+_Updated: 2026-12-23 00:00 — main; wave 1: A, B, D deployed; C in review; E (mobile compact, Neil request) building_
 
 ## Wave 1 (parallel lanes)
-- [ ] A faces: #9 unknown-face groups — built (faces-groups 4621831), in review
-- [ ] B hygiene: #38 + #26 — built (hygiene-bulk 3f47bc3), in review
-- [ ] C upload: #23 MR remote upload + #24 folder watcher
+- [x] A faces: #9 — deployed 0a637fc, migration 0011, Worker 72b01812, recollectd restarted (46 faces in 16 groups live)
+- [x] B hygiene: #38 + #26 — deployed 51c1735, migration 0012, Worker 72b01812
+- [ ] C upload: #23 + #24 — built (remote-upload 7f00892), in review; needs Neil: Access bypass app for /u/*
 - [x] D viewer: UI #1, UI #2, #34, #37 — deployed 0f80ca6, Worker a5f24f87, migration 0014 (follow-up: TIFF originals need a viewable rendition on the homelab)
+- [ ] E mobile compact (Neil 2026-12-22: "Improve the mobile device screen real estate usage"): bottom tab bar, one-row gallery toolbar — building (mobile-compact)
 - [ ] Review, merge, deploy wave 1
 
 ## Wave 2: home and navigation
