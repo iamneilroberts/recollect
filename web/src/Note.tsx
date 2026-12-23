@@ -56,8 +56,8 @@ export function NoteBox({ photoId, note, status, facts, label = "Note about this
 }
 
 /** The caption shown with a photo. Saved as typed and locked: the app never rewrites it. */
-export function CaptionBox({ photoId, caption, onSaved }: { photoId: string; caption: string | null; onSaved: () => void }) {
-  const [text, setText] = useState(caption ?? "");
+export function CaptionBox({ photoId, caption, ai, onSaved }: { photoId: string; caption: string | null; ai?: string | null; onSaved: () => void }) {
+  const [text, setText] = useState(caption ?? ai ?? "");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -79,8 +79,8 @@ export function CaptionBox({ photoId, caption, onSaved }: { photoId: string; cap
   if (!editing)
     return (
       <p className="caption">
-        {caption ? <span>{caption} </span> : null}
-        <button className="linkish" onClick={() => setEditing(true)}>{caption ? "Edit caption" : "+ Add a caption"}</button>
+        {caption ? <span>{caption} </span> : ai ? <span>{ai} <span className="src ai">AI</span> </span> : null}
+        <button className="linkish" onClick={() => setEditing(true)}>{caption || ai ? "Edit caption" : "+ Add a caption"}</button>
       </p>
     );
   return (
@@ -92,7 +92,7 @@ export function CaptionBox({ photoId, caption, onSaved }: { photoId: string; cap
       </label>
       <div className="row">
         <button className="big primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save caption"}</button>
-        <button className="big" onClick={() => { setText(caption ?? ""); setEditing(false); }}>Cancel</button>
+        <button className="big" onClick={() => { setText(caption ?? ai ?? ""); setEditing(false); }}>Cancel</button>
       </div>
       {err && <p className="error">{err}</p>}
     </div>

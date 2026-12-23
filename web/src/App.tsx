@@ -6,6 +6,7 @@ import { Batch } from "./Batch";
 import { People, Person } from "./People";
 import { AutoTags } from "./AutoTags";
 import { Review } from "./Review";
+import { Changes } from "./Changes";
 import { PhotoView } from "./PhotoView";
 
 export function App() {
@@ -45,6 +46,8 @@ export function App() {
         <Batches />
       ) : sec === "people" ? (
         <People />
+      ) : path.startsWith("#/review/changes") ? (
+        <Changes />
       ) : path.startsWith("#/review/auto") ? (
         <AutoTags />
       ) : sec === "review" ? (

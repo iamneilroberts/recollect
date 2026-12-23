@@ -1,13 +1,18 @@
 // Dev-only mock of the Worker API (vite serve with MOCK=1). Never imported by src/, so never in dist.
 import type { Plugin } from "vite";
 
-type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[] };
+type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[]; enrich_status?: string | null; enriched_at?: number | null; stale?: boolean; enrichAt?: number };
+type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number };
 type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number };
 type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; priors: any; priors_status: string; created_at: number; parseAt?: number };
 
 export function mockApi(): Plugin {
-  const batches: Bt[] = [{ id: "unsorted", title: "Unsorted", context: "", physical_source: null, priors: null, priors_status: "none", created_at: 0 }];
+  const b1priors = { people: [{ name: "Kat", relation: "wife" }], place: { name: "Grandma's house", city: "Thornton", state: "Arizona", country: "US" }, date_earliest: "1972-01-01", date_latest: "1975-12-31", event: "Christmas" };
+  const batches: Bt[] = [
+    { id: "unsorted", title: "Unsorted", context: "", physical_source: null, priors: null, priors_status: "none", created_at: 0 },
+    { id: "b1", title: "Grandma's album", context: "Christmas at Grandma's house in Thornton, early 70s", physical_source: "blue album", priors: b1priors, priors_status: "ready", created_at: 1 },
+  ];
   const photos: P[] = [];
   let active: string | null = null;
   let n = 0;
@@ -36,7 +41,7 @@ export function mockApi(): Plugin {
   addPhoto("unsorted", 1100, 800, false, 0, 1996); // landscape
   addPhoto("unsorted", 800, 1100, true, 90, 1998); // stored sideways, rotation fixes it
   addPhoto("unsorted", 1100, 800, true, 270, 2003);
-  addPhoto("unsorted", 800, 1100, false, 0, 1975);
+  addPhoto("b1", 800, 1100, false, 0, 1975);
   addPhoto("unsorted", 1100, 800, false, 0, 2015);
   addFace("p1", 0.3, 0.3, 0.2, "confirmed", "kat");
   addFace("p1", 0.7, 0.5, 0.2);
@@ -50,6 +55,85 @@ export function mockApi(): Plugin {
   addFace("p5", 0.5, 0.35, 0.3, "confirmed", "kat");
   addFace("p6", 0.35, 0.5, 0.2, "confirmed", "kat");
   addFace("p6", 0.7, 0.5, 0.2, "confirmed", "sal");
+  // ---- M3 enrichment: assertions, shown values, pending changes ----
+  const asr: As[] = [];
+  let an = 0;
+  const RANK = ["user", "batch_context", "rule", "face_match", "claude", "jev"];
+  const FIELDS = ["category", "caption", "description", "date_earliest", "date_latest", "date_precision", "place", "setting", "scene", "occasion", "event", "tags", "visible_text", "back_text", "color_type", "has_date_stamp", "open_questions"];
+  const FREE = ["caption", "description", "tags", "visible_text", "back_text", "scene", "open_questions"];
+  const put = (photo_id: string, field: string, value: any, source = "claude", o: Partial<As> = {}) => {
+    const a: As = { id: `a${++an}`, photo_id, field, value, source, locked: false, status: source === "user" ? "accepted" : "proposed", pending: false, confidence: source === "claude" ? 0.6 + (an % 4) * 0.1 : null, evidence: [], at: Date.now() + an, ...o };
+    asr.push(a);
+    return a;
+  };
+  // photo notes and typed captions still live in p.facts (source user); they compete like any other assertion
+  const live = (p: P, field: string): As[] => [
+    ...asr.filter((a) => a.photo_id === p.id && a.field === field && !a.pending && a.status !== "rejected" && a.status !== "superseded"),
+    ...(p.facts ?? []).filter((f: any) => f.field === field).map((f: any, i: number): As => ({ id: `fact-${p.id}-${field}-${i}`, photo_id: p.id, field, value: f.value, source: f.source, locked: !!f.locked, status: "accepted", pending: false, confidence: null, evidence: [], at: 0 })),
+  ];
+  const best = (p: P, field: string) =>
+    live(p, field).sort((a, b) => Number(b.locked) - Number(a.locked) || RANK.indexOf(a.source) - RANK.indexOf(b.source) || (b.confidence ?? 0) - (a.confidence ?? 0) || b.at - a.at)[0];
+  const shownOf = (p: P) => {
+    const o: Record<string, any> = {};
+    for (const f of FIELDS) { const a = best(p, f); if (a) o[f] = { value: a.value, source: a.source, locked: a.locked, assertion_id: a.id, confidence: a.confidence, evidence: a.evidence }; }
+    return o;
+  };
+  const cur = (p: P, field: string) => { const a = best(p, field); return a ? { value: a.value, source: a.source } : null; };
+  const pendingOf = (p: P) => asr.filter((a) => a.photo_id === p.id && a.pending).map((a) => ({ assertion_id: a.id, field: a.field, value: a.value, evidence: a.evidence, current: cur(p, a.field) }));
+  const dateLabel = (p: P) => {
+    const lo = best(p, "date_earliest")?.value?.slice(0, 4), hi = best(p, "date_latest")?.value?.slice(0, 4);
+    return lo && hi ? (lo === hi ? lo : `${lo}–${hi}`) : lo ?? hi ?? null;
+  };
+  /** A Claude value, applied with the contract's rules (locked: skip; differs from a shown value: held as pending). */
+  const applyAI = (p: P, field: string, value: any, evidence: string[] = []) => {
+    const all = live(p, field);
+    if (all.some((a) => a.locked)) return;
+    const shownA = best(p, field);
+    let pending = false;
+    if (shownA && JSON.stringify(shownA.value) !== JSON.stringify(value)) {
+      const lo = best(p, "date_earliest")?.value, hi = best(p, "date_latest")?.value;
+      const inside = (field === "date_earliest" || field === "date_latest") && lo && hi && value >= lo && value <= hi;
+      const agrees = field === "place" && Object.entries(value).every(([k, v]) => v == null || shownA.value?.[k] == null || shownA.value[k] === v);
+      pending = !(FREE.includes(field) && shownA.source === "claude" && !shownA.locked) && !inside && !agrees;
+    }
+    // older AI values go; the shown one stays while the new value waits for a yes
+    for (const a of asr.filter((x) => x.photo_id === p.id && x.field === field && x.source === "claude" && !x.locked && x.status !== "rejected" && (x.pending || !pending))) a.status = "superseded";
+    put(p.id, field, value, "claude", { pending, evidence });
+  };
+  const runAI = (p: P, recheck: boolean) => {
+    const y = (p.year ?? 1990) + (recheck ? -1 : 0), y2 = (p.year ?? 1990) + (recheck ? 1 : 0);
+    applyAI(p, "category", "candid people", ["Two or more people, not posed"]);
+    applyAI(p, "caption", recheck ? `People together at home, about ${p.year ?? 1990}` : `A family moment, ${p.year ?? 1990}`);
+    applyAI(p, "description", "Indoors with warm light. Two people sit on a patterned couch; a lamp and framed pictures are behind them.");
+    applyAI(p, "date_earliest", `${y}-01-01`, ["Print border and colour cast fit the era"]);
+    applyAI(p, "date_latest", `${y2}-12-31`, ["Print border and colour cast fit the era"]);
+    applyAI(p, "setting", "indoor");
+    applyAI(p, "tags", ["couch", "lamp", "family"]);
+    p.enrich_status = "done"; p.enriched_at = Date.now(); p.stale = false; p.enrichAt = undefined;
+  };
+  const queue = (p: P, delay: number) => { p.enrich_status = "queued"; p.enrichAt = Date.now() + delay; };
+  {
+    const [p1, p2, p3, p4, p5, p6] = photos;
+    for (const p of [p1, p2, p3, p4]) runAI(p, false);
+    const cat = asr.find((a) => a.photo_id === "p1" && a.field === "category")!;
+    cat.locked = true; cat.status = "accepted"; // an accepted AI value
+    applyAI(p1, "place", { name: null, city: "Monroe", state: "Arizona", country: "US" }, ["Lilac bushes typical of New England"]);
+    applyAI(p1, "open_questions", ["Who is the child on the right?", "Is this the Monroe house or Grandma's?"]);
+    applyAI(p1, "visible_text", "HAPPY BIRTHDAY");
+    put("p2", "event", "Sal's 2nd birthday", "user", { locked: true }); // a value you typed
+    applyAI(p2, "occasion", "birthday", ["A cake with two candles"]);
+    applyAI(p3, "place", { name: null, city: "Thornton", state: "Arizona", country: "US" }, ["Same porch as the batch's other photos"]);
+    // a re-run that disagrees: held as pending changes
+    applyAI(p2, "date_earliest", "1994-06-01", ["Sal looks about 2 (born 1992)", "Birthday cake with 2 candles"]);
+    applyAI(p2, "date_latest", "1994-06-30", ["Sal looks about 2 (born 1992)"]);
+    applyAI(p3, "place", { name: "Brightwater Gardens", city: "Monroe", state: "Arizona", country: "US" }, ["The sign behind them reads BRIGHTWATER"]);
+    p4.stale = true; // new info since it was checked
+    put("p5", "place", b1priors.place, "batch_context", { confidence: 0.9 });
+    put("p5", "date_earliest", b1priors.date_earliest, "batch_context");
+    put("p5", "date_latest", b1priors.date_latest, "batch_context");
+    p5.enrich_status = null;
+    queue(p6, 12000);
+  }
   const counts = (p: P) => {
     const fs = faces.filter((f) => f.photo_id === p.id);
     return { faces_total: fs.length, identified_count: fs.filter((f) => f.status === "confirmed").length, unidentified_count: fs.filter((f) => f.status === "unknown" || f.status === "suggested").length, ignored_count: fs.filter((f) => f.status === "ignored").length };
@@ -79,7 +163,7 @@ export function mockApi(): Plugin {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">${g}</svg>`;
   };
 
-  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p) });
+  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p), caption: best(p, "caption")?.value ?? null, date_label: dateLabel(p), enrich_status: p.enrich_status ?? null });
   const bview = (b: Bt) => ({ ...b, active: active === b.id, priors: b.priors });
   const parse = (b: Bt) => {
     b.priors_status = "parsing";
@@ -96,7 +180,13 @@ export function mockApi(): Plugin {
     if (active && Date.now() - lastScan > 6000) {
       lastScan = Date.now();
       addPhoto(active, n % 3 === 0 ? 1100 : 800, n % 3 === 0 ? 800 : 1100);
+      queue(photos[photos.length - 1], 10000);
     }
+    for (const p of photos)
+      if (p.enrichAt && (p.enrich_status === "queued" || p.enrich_status === "running")) {
+        if (Date.now() > p.enrichAt) runAI(p, p.enriched_at != null);
+        else if (Date.now() > p.enrichAt - 5000) p.enrich_status = "running";
+      }
   };
   let lastScan = Date.now();
 
@@ -186,7 +276,43 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "GET") {
           const p = photos.find((x) => x.id === r![1]);
           if (!p) return send({ error: "not found" }, 404);
-          return send({ photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview) }); // same shape as the Worker
+          return send({ photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale } }); // same shape as the Worker
+        }
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/fields$/)) && m === "PATCH") {
+          const p = photos.find((x) => x.id === r![1]);
+          if (!p) return send({ error: "not found" }, 404);
+          if (!FIELDS.includes(body.field)) return send({ error: `unknown field ${body.field}` }, 422);
+          if (body.accept) {
+            const a = asr.find((x) => x.id === body.accept && x.photo_id === p.id && x.field === body.field);
+            if (!a) return send({ error: "no such value" }, 404);
+            a.locked = true; a.status = "accepted";
+            return send({ ok: true });
+          }
+          if (body.value == null || body.value === "") return send({ error: "value required" }, 422);
+          for (const a of asr.filter((x) => x.photo_id === p.id && x.field === body.field && x.source === "user")) a.status = "superseded";
+          put(p.id, body.field, body.value, "user", { locked: true });
+          return send({ ok: true });
+        }
+        if (path === "/api/enrich" && m === "POST") {
+          const fronts = photos.filter((p) => !p.discarded && !p.back_of);
+          const pick = body.photo_ids ? fronts.filter((p) => body.photo_ids.includes(p.id)) : body.batch_id ? fronts.filter((p) => p.batch_id === body.batch_id) : body.stale ? fronts.filter((p) => p.stale) : [];
+          pick.slice(0, 500).forEach((p, i) => queue(p, 8000 + i * 1500));
+          return send({ queued: Math.min(pick.length, 500) });
+        }
+        if (path === "/api/changes" && m === "GET") {
+          const b = url.searchParams.get("batch_id");
+          const changes = photos.filter((p) => !p.discarded && (!b || p.batch_id === b)).flatMap((p) =>
+            pendingOf(p).map((c) => ({ ...c, photo_id: p.id, confidence: asr.find((a) => a.id === c.assertion_id)!.confidence, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } })));
+          return send({ changes, stale: photos.filter((p) => p.stale && !p.discarded).length });
+        }
+        if (path === "/api/changes" && m === "POST") {
+          let changed = 0;
+          for (const a of asr.filter((x) => x.pending && body.assertion_ids.includes(x.id))) {
+            changed++;
+            a.pending = false;
+            if (body.action === "accept") { a.locked = true; a.status = "accepted"; } else a.status = "rejected";
+          }
+          return send({ changed });
         }
         if (path === "/api/photos") return send({ photos: photos.filter((p) => !p.discarded && !p.back_of).map(pub).sort((a, b) => b.ready_at - a.ready_at), next: null });
         if (path === "/api/batches" && m === "GET")
