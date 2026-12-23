@@ -10,6 +10,8 @@ import { jobs } from "./jobs";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { egressApi, sharesApi } from "./shares";
 import { search } from "./search";
+import { recordsApi } from "./records";
+import { notesAgent, notesApi } from "./remember";
 import { publicShares } from "./sharepage";
 import { withListFields } from "./shown";
 import { newId } from "./ulid";
@@ -62,6 +64,9 @@ app.route("/api/albums", albums);
 app.route("/api", search);
 app.route("/api/shares", sharesApi);
 app.route("/api", egressApi);
+app.route("/api", recordsApi);
+app.route("/api", notesApi);
+app.route("/agent", notesAgent);
 app.route("/s", publicShares);
 
 // ---- browser routes ----

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { audit, canDecide, egressFields, myRequests, personEgress } from "./egress";
-import { type AssertionRow, markStale, resolve } from "./shown";
+import { type AssertionRow, liveAssertions, markStale, resolve } from "./shown";
 import { newId } from "./ulid";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -26,6 +26,27 @@ export const queueMatch = (db: D1Database) => {
      SELECT ?1, 'match', 'queued', '{}', ?2, ?2
      WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind = 'match' AND status = 'queued')`,
   ).bind(newId(now), now);
+};
+
+/**
+ * Queue a match job that starts from these photos (M5 level 2): their batch first, then the same place and period,
+ * then the rest (/agent/faces/labels?focus=). A match job already queued takes the photos into its focus.
+ */
+export const queueMatchFocus = (db: D1Database, photoIds: string[]) => {
+  const now = Date.now(), focus = JSON.stringify(photoIds);
+  return [
+    db.prepare(
+      `UPDATE jobs SET updated_at = ?2, payload = json_object('focus', json((SELECT json_group_array(value) FROM (
+         SELECT value FROM (SELECT value FROM json_each(COALESCE(json_extract(jobs.payload, '$.focus'), '[]'))
+                            UNION SELECT value FROM json_each(?1)) LIMIT 100))))
+       WHERE kind = 'match' AND status = 'queued'`,
+    ).bind(focus, now),
+    db.prepare(
+      `INSERT INTO jobs (id, kind, status, payload, created_at, updated_at)
+       SELECT ?1, 'match', 'queued', json_object('focus', json(?2)), ?3, ?3
+       WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind = 'match' AND status = 'queued')`,
+    ).bind(newId(now), focus, now),
+  ];
 };
 
 const COUNTS = `faces_total = (SELECT COUNT(*) FROM faces f WHERE f.photo_id = photos.id),
@@ -119,6 +140,8 @@ faceAgent.get("/photos/:id/web", async (c) => {
 
 faceAgent.get("/faces/labels", async (c) => {
   const db = c.env.DB;
+  const focus = [...new Set((c.req.query("focus") ?? "").split(",").filter(Boolean))];
+  if (focus.length > 100 || !focus.every((x) => ID_RE.test(x))) return c.json({ error: "focus must be up to 100 photo ids" }, 400);
   const [people, confirmed, rejected, open, years] = await Promise.all([
     db.prepare("SELECT id, birth_year, death_year FROM people ORDER BY id").all(),
     db.prepare("SELECT id AS face_id, person_id, photo_id FROM faces WHERE status = 'confirmed' AND manual = 0 ORDER BY id").all<any>(),
@@ -130,13 +153,36 @@ faceAgent.get("/faces/labels", async (c) => {
     photoYears(db, null),
   ]);
   const yr = (photoId: string) => years.get(photoId) ?? NO_YEARS;
+  const tier = focus.length ? await focusTiers(db, focus, open.results.map((f) => f.photo_id as string), years) : null;
+  const openOut = open.results.map((f) => ({ face_id: f.face_id, year_lo: yr(f.photo_id).year_lo, year_hi: yr(f.photo_id).year_hi, date_locked: yr(f.photo_id).date_locked,
+    ...(tier ? { tier: tier(f.photo_id) } : {}) }));
+  if (tier) openOut.sort((a: any, b: any) => a.tier - b.tier); // stable: face id order within a tier
   return c.json({
     people: people.results,
     confirmed: confirmed.results.map((f) => ({ face_id: f.face_id, person_id: f.person_id, year_lo: yr(f.photo_id).year_lo, year_hi: yr(f.photo_id).year_hi })),
     rejected: rejected.results,
-    open: open.results.map((f) => ({ face_id: f.face_id, year_lo: yr(f.photo_id).year_lo, year_hi: yr(f.photo_id).year_hi, date_locked: yr(f.photo_id).date_locked })),
+    open: openOut,
   });
 });
+
+/**
+ * The match order around the focus photos: 0 = the same batch as one of them, 1 = the same shown place record as one
+ * of them and an overlapping period (a photo without dates overlaps any), 2 = the rest.
+ */
+async function focusTiers(db: D1Database, focus: string[], photoIds: string[], years: Map<string, PhotoYears>) {
+  const all = [...new Set([...focus, ...photoIds])];
+  const [{ results }, places] = await Promise.all([
+    db.prepare("SELECT id, batch_id FROM photos WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(all)).all<{ id: string; batch_id: string }>(),
+    liveAssertions(db, all, ["place"]).then(resolve),
+  ]);
+  const batchOf = new Map(results.map((r) => [r.id, r.batch_id]));
+  const placeOf = (id: string) => places.get(id)?.place?.ref_id ?? null;
+  const overlap = (a?: PhotoYears, b?: PhotoYears) => !a || !b || (a.year_lo! <= b.year_hi! && b.year_lo! <= a.year_hi!);
+  const batches = new Set(focus.map((id) => batchOf.get(id)));
+  const spots = focus.filter((id) => placeOf(id)).map((id) => ({ place: placeOf(id), years: years.get(id) }));
+  return (photoId: string) =>
+    batches.has(batchOf.get(photoId)) ? 0 : spots.some((s) => s.place === placeOf(photoId) && overlap(s.years, years.get(photoId))) ? 1 : 2;
+}
 
 // ---- browser routes ----
 
@@ -152,7 +198,7 @@ type PersonIn = {
 };
 
 /** Validates the person fields present in `b` (all of them optional when `partial`). Returns the picked fields or an error. */
-function validatePerson(b: any, partial: boolean): { ok: true; value: PersonIn } | { ok: false } {
+export function validatePerson(b: any, partial: boolean): { ok: true; value: PersonIn } | { ok: false } {
   if (!b || typeof b !== "object" || Array.isArray(b)) return { ok: false };
   const v: PersonIn = {};
   const has = (k: string) => b[k] !== undefined;
@@ -180,7 +226,7 @@ function validatePerson(b: any, partial: boolean): { ok: true; value: PersonIn }
 
 const personOut = (p: any) => ({ ...p, nicknames: p.nicknames ? JSON.parse(p.nicknames) : null });
 
-function insertPerson(db: D1Database, v: PersonIn, email: string) {
+export function insertPerson(db: D1Database, v: PersonIn, email: string) {
   const id = newId();
   const now = Date.now();
   return {
@@ -311,7 +357,10 @@ faceApi.post("/faces/bulk", async (c) => {
   const stmts: D1PreparedStatement[] = [];
   if (b.action === "reject")
     stmts.push(db.prepare(`INSERT OR IGNORE INTO face_rejections (face_id, person_id, created_at) SELECT id, person_id, ? FROM faces WHERE ${pick}`).bind(now, sel));
-  stmts.push(act, recountOfFaces(db, JSON.parse(sel)), queueMatch(db));
+  const focus = b.action === "confirm"
+    ? (await db.prepare(`SELECT DISTINCT photo_id FROM faces WHERE ${pick} LIMIT 100`).bind(sel).all<{ photo_id: string }>()).results.map((r) => r.photo_id)
+    : [];
+  stmts.push(act, recountOfFaces(db, JSON.parse(sel)), ...(focus.length ? queueMatchFocus(db, focus) : [queueMatch(db)]));
   if (b.action === "confirm") stmts.push(markStale(db, "id IN (SELECT photo_id FROM faces WHERE id IN (SELECT value FROM json_each(?)))", sel));
   const res = await db.batch(stmts);
   return c.json({ changed: res[b.action === "reject" ? 1 : 0].meta.changes });
@@ -379,7 +428,9 @@ faceApi.post("/faces/:id", async (c) => {
     default:
       return c.json({ error: "invalid body" }, 400);
   }
-  stmts.push(recountPhotos(db, [face.photo_id]), queueMatch(db));
+  // a newly named face starts matching from its own photo's batch, place and period (M5 level 2)
+  const named = b.action === "confirm" || b.action === "new_person";
+  stmts.push(recountPhotos(db, [face.photo_id]), ...(named ? queueMatchFocus(db, [face.photo_id]) : [queueMatch(db)]));
   if (["confirm", "new_person", "clear"].includes(b.action)) stmts.push(markStale(db, "id = ?", face.photo_id));
   await db.batch(stmts);
   const out = await db.prepare(

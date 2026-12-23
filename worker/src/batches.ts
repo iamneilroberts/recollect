@@ -3,6 +3,7 @@ import type { Env } from "./env";
 import { queueMatch } from "./faces";
 import { type Priors, sha256Hex, validatePriors } from "./priors";
 import { markStale, withListFields } from "./shown";
+import { getPlace, Linker } from "./records";
 import { newId } from "./ulid";
 
 export type HEnv = { Bindings: Env; Variables: { email: string; role: string } };
@@ -33,6 +34,7 @@ export function priorFields(priors: Priors): [string, unknown, string | null][] 
  */
 export async function batchContextStatements(
   db: D1Database, batchId: string, priors: Priors | null, context: string, photoIds?: string[],
+  link = new Linker(db, "system", true),
 ): Promise<D1PreparedStatement[]> {
   const only = photoIds ? " AND id IN (SELECT value FROM json_each(?))" : "";
   const onlyArgs = photoIds ? [JSON.stringify(photoIds)] : [];
@@ -47,18 +49,24 @@ export async function batchContextStatements(
   if (!priors) return stmts;
   const hash = await sha256Hex(context);
   const now = Date.now();
-  for (const [field, value, evidence] of priorFields(priors)) {
+  for (const [field, raw, evidence] of priorFields(priors)) {
+    // the place and event link to records (M5); the batch's priors name the place record it linked to
+    const { place_id: hint, ...plain } = field === "place" ? (raw as Priors["place"] & {}) : { place_id: null };
+    const value = field === "place" ? plain : raw;
+    const ref = await link.ref(field, value, hint);
+    if (field === "place" && ref)
+      stmts.push(db.prepare("UPDATE batches SET priors = json_set(priors, '$.place.place_id', ?) WHERE id = ? AND json_type(priors, '$.place') = 'object'").bind(ref, batchId));
     stmts.push(
       db.prepare(
-        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, inputs_hash, created_by, created_at)
-         SELECT 'photo', id, ?, ?, 'batch_context', NULL, ?, 'proposed', 0, ?, ?, ?
+        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, inputs_hash, created_by, created_at, ref_id)
+         SELECT 'photo', id, ?, ?, 'batch_context', NULL, ?, 'proposed', 0, ?, ?, ?, ?
          FROM photos WHERE batch_id = ? AND status = 'ready'${only}
            AND NOT EXISTS (SELECT 1 FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = photos.id
                            AND a.field = ? AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))`,
-      ).bind(field, JSON.stringify(value), JSON.stringify(evidence ? [evidence] : []), hash, batchId, now, batchId, ...onlyArgs, field),
+      ).bind(field, JSON.stringify(value), JSON.stringify(evidence ? [evidence] : []), hash, batchId, now, ref, batchId, ...onlyArgs, field),
     );
   }
-  return stmts;
+  return [...link.stmts.splice(0), ...stmts]; // drained: a caller may share the Linker across batches
 }
 
 async function parseStatement(db: D1Database, batchId: string, context: string, creator: string) {
@@ -110,7 +118,11 @@ async function loadBatch(db: D1Database, id: string) {
      FROM batches b WHERE b.id = ?`,
   ).bind(id).first<BatchRow & { active: number }>();
   if (!r) return null;
-  return { ...r, priors: r.priors ? JSON.parse(r.priors) : null, active: !!r.active };
+  const priors = r.priors ? JSON.parse(r.priors) : null;
+  // a linked place shows its record's current parts
+  const rec = priors?.place?.place_id ? await getPlace(db, priors.place.place_id) : null;
+  if (rec) priors.place = { name: rec.name, city: rec.city, state: rec.state, country: rec.country, place_id: rec.id };
+  return { ...r, priors, active: !!r.active };
 }
 
 const getBatchRow = (db: D1Database, id: string) =>
@@ -151,7 +163,7 @@ batches.patch("/:id", async (c) => {
   if (priors) {
     set("priors", JSON.stringify(priors));
     set("priors_status", "edited");
-    extra.push(...(await batchContextStatements(c.env.DB, id, priors, context)), queueMatch(c.env.DB));
+    extra.push(...(await batchContextStatements(c.env.DB, id, priors, context, undefined, new Linker(c.env.DB, email, true))), queueMatch(c.env.DB));
   } else if (contextChanged && cur.priors_status !== "edited") {
     if (context.trim() !== "") {
       set("priors_status", "parsing");
