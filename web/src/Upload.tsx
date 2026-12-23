@@ -46,6 +46,8 @@ function send(batchId: string, file: File, progress: (n: number) => void): Promi
   });
 }
 
+export { send as sendFile }; // the phone capture page (#22) sends through the same route
+
 const mb = (n: number) => `${(n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0)} MB`;
 
 /** Drag scans or a folder from this computer into a batch. The homelab adds them when it is on. */

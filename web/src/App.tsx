@@ -4,6 +4,7 @@ import { api, useHash } from "./api";
 import { Gallery } from "./Gallery";
 import { Batches } from "./Batches";
 import { Batch } from "./Batch";
+import { Capture } from "./Capture";
 import { People, Person } from "./People";
 import { EventPage, Events, PlacePage, Places } from "./Records";
 import { AutoTags } from "./AutoTags";
@@ -41,6 +42,7 @@ export function App() {
 
   const [path, query = ""] = hash.split("?");
   const m = path.match(/^#\/batches\/([^/]+)$/);
+  const cap = path.match(/^#\/batches\/([^/]+)\/capture$/);
   const ph = path.match(/^#\/photo\/([^/]+)$/);
   const pe = path.match(/^#\/people\/([^/]+)$/);
   const pl = path.match(/^#\/places\/([^/]+)$/);
@@ -120,6 +122,8 @@ export function App() {
         <Album key={al[1]} id={decodeURIComponent(al[1])} />
       ) : sec === "albums" ? (
         <Albums />
+      ) : cap ? (
+        <Capture key={cap[1]} id={decodeURIComponent(cap[1])} />
       ) : m ? (
         <Batch key={m[1]} id={decodeURIComponent(m[1])} />
       ) : sec === "batches" ? (
