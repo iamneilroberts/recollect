@@ -76,7 +76,7 @@ export type Basis = { sample_face_id?: string; sample_year?: number | null; age_
 export type Face = {
   id: string; x: number; y: number; w: number; h: number;
   status: "unknown" | "suggested" | "confirmed" | "ignored";
-  person_id: string | null; person_name: string | null;
+  person_id: string | null; person_name: string | null; manual?: number;
   match_score: number | null; match_basis: Basis | string | null;
 };
 export type Counts = { faces_total?: number; identified_count?: number; unidentified_count?: number; ignored_count?: number };

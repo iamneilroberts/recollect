@@ -247,7 +247,7 @@ app.get("/api/photos/:id", async (c) => {
   ).bind(id).all<any>();
   const assertions = results.map((a) => ({ ...a, value: JSON.parse(a.value), evidence: a.evidence ? JSON.parse(a.evidence) : [], locked: !!a.locked }));
   const { results: faceRows } = await c.env.DB.prepare(
-    `SELECT f.id, f.x, f.y, f.w, f.h, f.status, f.person_id, pe.display_name AS person_name, f.match_score, f.match_basis
+    `SELECT f.id, f.x, f.y, f.w, f.h, f.status, f.manual, f.person_id, pe.display_name AS person_name, f.match_score, f.match_basis
      FROM faces f LEFT JOIN people pe ON pe.id = f.person_id WHERE f.photo_id = ? ORDER BY f.x, f.id`,
   ).bind(id).all<any>();
   const faces = faceRows.map((f) => ({ ...f, match_basis: f.match_basis ? JSON.parse(f.match_basis) : null }));

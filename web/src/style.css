@@ -123,3 +123,8 @@ button.chip { position:static; font:inherit; font-size:.9rem; padding:.45rem .8r
 .notebox { margin:.75rem 0; }
 .notebox .big { margin-top:.5rem; }
 .notebox .sub { margin:.4rem 0 0; }
+.fbox.draft { border-color:#4da3ff; border-style:dashed; pointer-events:none; }
+.stage.placing .fbox { pointer-events:none; }
+.stage.placing .stagebox { cursor:crosshair; }
+.placebar { margin:.5rem 0; }
+.placebar .row { flex-wrap:wrap; }

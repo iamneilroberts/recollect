@@ -20,6 +20,10 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [photo, setPhoto] = useState<PhotoDetail | null>(null);
   const [error, setError] = useState("");
   const [sheetId, setSheetId] = useState<string | null>(null);
+  // a face placed by hand where none was detected: tap to place (tap again to move), resize, then name it
+  const [placing, setPlacing] = useState(false);
+  const [draft, setDraft] = useState<Box | null>(null);
+  const [draftOpen, setDraftOpen] = useState(false);
   const [showIgnored, setShowIgnored] = useState(false);
   const [note, setNote] = useState("");
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
@@ -85,6 +89,22 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const ignored = faces.filter((f) => f.status === "ignored").length;
   const visible = faces.filter((f) => showIgnored || f.status !== "ignored");
   const sheetFace = faces.find((f) => f.id === sheetId) ?? null;
+  const boxAt = (cx: number, cy: number, w: number, h: number): Box =>
+    ({ w, h, x: Math.min(Math.max(cx - w / 2, 0), 1 - w), y: Math.min(Math.max(cy - h / 2, 0), 1 - h) });
+  const placeAt = (e: React.MouseEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height;
+    const [x, y] = rot === 90 ? [v, 1 - u] : rot === 180 ? [1 - u, 1 - v] : rot === 270 ? [1 - v, u] : [u, v]; // screen -> stored
+    const side = draft ? null : 0.12 * Math.min(sw, sh);
+    setDraft(boxAt(x, y, draft?.w ?? side! / sw, draft?.h ?? side! / sh));
+  };
+  const resize = (k: number) => {
+    if (!draft) return;
+    const f = k < 1 ? k : Math.min(k, 1 / draft.w, 1 / draft.h);
+    if (k < 1 && Math.min(draft.w, draft.h) * k < 0.02) return;
+    setDraft(boxAt(draft.x + draft.w / 2, draft.y + draft.h / 2, draft.w * f, draft.h * f));
+  };
+  const stopPlacing = () => { setPlacing(false); setDraft(null); setDraftOpen(false); };
   const parts = [`${named} named`, `${unknown} unknown`];
   if (ignored) parts.push(`${ignored} ignored`);
   const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "ignored" ? "ign" : "unk");
@@ -103,7 +123,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         </div>
       )}
       <div
-        className="stage"
+        className={"stage" + (placing ? " placing" : "")}
         ref={stage}
         onTouchStart={(e) => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }}
         onTouchEnd={(e) => {
@@ -114,7 +134,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
         }}
       >
-        <div className="stagebox" style={{ width: dw * s, height: dh * s }}>
+        <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing ? placeAt : undefined}>
           <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
             <img src={imgUrl("web", photo)} alt="" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
             {visible.map((f) => (
@@ -126,6 +146,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
                 onClick={() => setSheetId(f.id)}
               />
             ))}
+            {draft && <div className="fbox draft" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.w * 100}%`, height: `${draft.h * 100}%` }} />}
           </div>
           {visible.map((f) => {
             const text = f.status === "confirmed" ? f.person_name : f.status === "suggested" ? `${f.person_name ?? ""}?` : f.status === "ignored" ? "ignored" : "";
@@ -145,6 +166,19 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         <label className="check">
           <input type="checkbox" checked={showIgnored} onChange={(e) => setShowIgnored(e.target.checked)} /> Show ignored
         </label>
+      )}
+      {!placing ? (
+        <button className="big" onClick={() => setPlacing(true)}>+ Tag someone the app missed</button>
+      ) : (
+        <div className="card placebar">
+          <p className="sub">{draft ? "Tap again to move the box. Size it to their face or head." : "Tap the person's face, or where it would be."}</p>
+          <div className="row">
+            {draft && <button className="big" onClick={() => resize(1 / 1.25)} aria-label="Smaller box">−</button>}
+            {draft && <button className="big" onClick={() => resize(1.25)} aria-label="Bigger box">+</button>}
+            {draft && <button className="big primary" onClick={() => setDraftOpen(true)}>Who is this?</button>}
+            <button className="big" onClick={stopPlacing}>Cancel</button>
+          </div>
+        </div>
       )}
       <button
         className="big"
@@ -177,11 +211,27 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           }}
         />
       )}
+      {draft && draftOpen && (
+        <FaceSheet
+          face={{ id: "", ...draft, status: "unknown", person_id: null, person_name: null, match_score: null, match_basis: null }}
+          draft={draft}
+          photo={photo}
+          onClose={() => setDraftOpen(false)}
+          onChanged={async () => {
+            await load();
+            stopPlacing();
+          }}
+        />
+      )}
     </main>
   );
 }
 
-function FaceSheet({ face, photo, onClose, onChanged }: { face: Face; photo: PhotoDetail; onClose: () => void; onChanged: (keepOpen: boolean) => Promise<void> }) {
+type Box = { x: number; y: number; w: number; h: number };
+
+function FaceSheet({ face, draft, photo, onClose, onChanged }: {
+  face: Face; draft?: Box; photo: PhotoDetail; onClose: () => void; onChanged: (keepOpen: boolean) => Promise<void>;
+}) {
   const [mode, setMode] = useState<"main" | "pick" | "new">("main");
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [q, setQ] = useState("");
@@ -202,7 +252,9 @@ function FaceSheet({ face, photo, onClose, onChanged }: { face: Face; photo: Pho
     setBusy(true);
     setError("");
     try {
-      await api("POST", `/api/faces/${face.id}`, body);
+      const b = body as { action: string; person_id?: string; person?: object };
+      if (draft) await api("POST", `/api/photos/${photo.id}/faces`, { ...draft, person_id: b.person_id, person: b.person });
+      else await api("POST", `/api/faces/${face.id}`, body);
       await onChanged(keepOpen);
     } catch (e) {
       setError(`That did not work (${(e as Error).message})`);
@@ -236,7 +288,13 @@ function FaceSheet({ face, photo, onClose, onChanged }: { face: Face; photo: Pho
               </div>
             )}
             {face.status === "confirmed" && (
-              <button className="big" disabled={busy} onClick={() => act({ action: "clear" })}>Not {who}</button>
+              <>
+                <button className="big" onClick={() => setMode("pick")}>Change to someone else</button>
+                <button className="big" onClick={() => setMode("new")}>Change to a new person</button>
+                <button className="big" disabled={busy} onClick={() => act({ action: "clear" })}>
+                  {face.manual ? "Remove this tag" : `Not ${who}`}
+                </button>
+              </>
             )}
             {face.status === "ignored" ? (
               <button className="big" disabled={busy} onClick={() => act({ action: "unignore" })}>Stop ignoring this face</button>
@@ -244,7 +302,7 @@ function FaceSheet({ face, photo, onClose, onChanged }: { face: Face; photo: Pho
               <>
                 {face.status !== "confirmed" && <button className="big" onClick={() => setMode("pick")}>Pick someone already added</button>}
                 {face.status !== "confirmed" && <button className="big" onClick={() => setMode("new")}>New person</button>}
-                {face.status !== "confirmed" && <button className="big" disabled={busy} onClick={() => act({ action: "ignore" })}>Not family / ignore</button>}
+                {face.status !== "confirmed" && !draft && <button className="big" disabled={busy} onClick={() => act({ action: "ignore" })}>Not family / ignore</button>}
               </>
             )}
           </div>

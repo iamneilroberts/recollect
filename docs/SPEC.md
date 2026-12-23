@@ -53,6 +53,9 @@ Nine slices. M0 to M5 are built in order and each is usable on its own. MC, MR a
 - A family member's account links to their person record.
 - **Done when:** after a person is confirmed in 5 photos the app suggests them in other photos of the same batch, the unidentified count drops as faces are named, and the queue sorts by unidentified count.
 
+- Added by override, 2026-12-22: tag a person where no face was detected. Tap the photo to place a box, resize it, and name it. A placed box is always named, counts as identified, shows on the person's timeline, and is not used as a matching sample (it has no embedding). "Not this person" removes it.
+- Added by override, 2026-12-22: change a wrong person tag. A named face can be renamed to an existing or new person. The old person is recorded as "not this face".
+
 ### M3. Enrichment: classify, caption, date, place
 
 - Jev answers quick typed questions per photo: category, color type, indoor or outdoor, date stamp present, looks like a photo back, and similar.
@@ -185,3 +188,4 @@ Rules while locked:
 | 2026-12-20 | Override: automatic enhancement on ingest added to the MVP as slice ME. Parked item 7 narrowed. Trial: `docs/summaries/2026-12-20-enhance-trial.md`. | Neil |
 | 2026-12-21 | Override: moving photos between batches added to M1. | Neil |
 | 2026-12-22 | Override: per-photo notes and swiping between photos added to M1. Rotate added to the photo view as a fix. | Neil |
+| 2026-12-22 | Overrides: tagging a person without a detected face, and changing a wrong person tag, added to M2. | Neil |

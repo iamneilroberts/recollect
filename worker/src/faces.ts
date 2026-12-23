@@ -111,7 +111,7 @@ faceAgent.get("/faces/labels", async (c) => {
   const db = c.env.DB;
   const [people, confirmed, rejected, open, years] = await Promise.all([
     db.prepare("SELECT id, birth_year, death_year FROM people ORDER BY id").all(),
-    db.prepare("SELECT id AS face_id, person_id, photo_id FROM faces WHERE status = 'confirmed' ORDER BY id").all<any>(),
+    db.prepare("SELECT id AS face_id, person_id, photo_id FROM faces WHERE status = 'confirmed' AND manual = 0 ORDER BY id").all<any>(),
     db.prepare("SELECT face_id, person_id FROM face_rejections ORDER BY face_id, person_id").all(),
     db.prepare(
       `SELECT f.id AS face_id, f.photo_id FROM faces f JOIN photos p ON p.id = f.photo_id
@@ -286,7 +286,7 @@ faceApi.post("/faces/bulk", async (c) => {
 faceApi.post("/faces/:id", async (c) => {
   const id = c.req.param("id");
   const db = c.env.DB;
-  const face = ID_RE.test(id) ? await db.prepare("SELECT id, photo_id, status, person_id, match_score, match_basis FROM faces WHERE id = ?").bind(id).first<any>() : null;
+  const face = ID_RE.test(id) ? await db.prepare("SELECT id, photo_id, status, person_id, match_score, match_basis, manual FROM faces WHERE id = ?").bind(id).first<any>() : null;
   if (!face) return c.json({ error: "not found" }, 404);
   const b: any = await c.req.json().catch(() => null);
   const now = Date.now();
@@ -294,6 +294,9 @@ faceApi.post("/faces/:id", async (c) => {
   const stmts: D1PreparedStatement[] = [];
   const confirm = (personId: string) => {
     const keep = face.person_id === personId; // a suggestion for the same person keeps its score and basis
+    // renaming a named face: it is not the old person, so never suggest them for it again
+    if (face.status === "confirmed" && !keep)
+      stmts.push(db.prepare("INSERT OR IGNORE INTO face_rejections (face_id, person_id, created_at) VALUES (?, ?, ?)").bind(id, face.person_id, now));
     stmts.push(
       db.prepare("DELETE FROM face_rejections WHERE face_id = ? AND person_id = ?").bind(id, personId),
       db.prepare(
@@ -302,6 +305,8 @@ faceApi.post("/faces/:id", async (c) => {
     );
   };
 
+  // a hand-placed face is always named: it can be renamed or removed, nothing else
+  if (face.manual && !["confirm", "new_person", "clear"].includes(b?.action)) return c.json({ error: "not for a placed face" }, 400);
   switch (b?.action) {
     case "confirm": {
       if (typeof b.person_id !== "string" || !ID_RE.test(b.person_id) ||
@@ -333,7 +338,9 @@ faceApi.post("/faces/:id", async (c) => {
       break;
     case "clear":
       if (face.status !== "confirmed") return c.json({ error: "face is not confirmed" }, 400);
-      stmts.push(db.prepare(`UPDATE faces SET status = 'unknown', ${clearSuggestion}, updated_at = ? WHERE id = ?`).bind(now, id));
+      stmts.push(face.manual
+        ? db.prepare("DELETE FROM faces WHERE id = ?").bind(id)
+        : db.prepare(`UPDATE faces SET status = 'unknown', ${clearSuggestion}, updated_at = ? WHERE id = ?`).bind(now, id));
       break;
     default:
       return c.json({ error: "invalid body" }, 400);
@@ -344,7 +351,45 @@ faceApi.post("/faces/:id", async (c) => {
     "SELECT id, photo_id, status, person_id, match_score, match_basis FROM faces WHERE id = ?",
   ).bind(id).first<any>();
   const counts = await db.prepare("SELECT faces_total, identified_count, unidentified_count, ignored_count FROM photos WHERE id = ?").bind(face.photo_id).first();
-  return c.json({ face: { ...out, match_basis: out.match_basis ? JSON.parse(out.match_basis) : null }, counts });
+  return c.json({ face: out ? { ...out, match_basis: out.match_basis ? JSON.parse(out.match_basis) : null } : null, counts });
+});
+
+const inUnit = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+
+/** Place a face by hand where none was detected, and name it: {x, y, w, h} (0..1 of the stored image) plus person_id or person. */
+faceApi.post("/photos/:id/faces", async (c) => {
+  const photoId = c.req.param("id");
+  const db = c.env.DB;
+  const photo = ID_RE.test(photoId) ? await db.prepare("SELECT id FROM photos WHERE id = ? AND status = 'ready' AND discarded = 0").bind(photoId).first() : null;
+  if (!photo) return c.json({ error: "not found" }, 404);
+  const b: any = await c.req.json().catch(() => null);
+  const box = b && [b.x, b.y, b.w, b.h].every(inUnit) && b.w >= 0.005 && b.h >= 0.005 && b.x + b.w <= 1.0001 && b.y + b.h <= 1.0001;
+  if (!box) return c.json({ error: "invalid box" }, 400);
+  const email = c.get("email");
+  const now = Date.now();
+  const stmts: D1PreparedStatement[] = [];
+  let personId: string;
+  if (b.person_id !== undefined) {
+    if (typeof b.person_id !== "string" || !ID_RE.test(b.person_id) ||
+        !(await db.prepare("SELECT 1 AS x FROM people WHERE id = ?").bind(b.person_id).first())) return c.json({ error: "unknown person" }, 400);
+    personId = b.person_id;
+  } else {
+    const v = validatePerson(b.person, false);
+    if (!v.ok) return c.json({ error: "invalid body" }, 400);
+    const p = insertPerson(db, { display_name: v.value.display_name, relation_to_me: v.value.relation_to_me, birth_year: v.value.birth_year }, email);
+    stmts.push(p.stmt);
+    personId = p.id;
+  }
+  const id = newId();
+  stmts.push(
+    db.prepare(
+      `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, manual, confirmed_by, confirmed_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 'confirmed', ?, 1, ?, ?, ?, ?)`,
+    ).bind(id, photoId, b.x, b.y, b.w, b.h, personId, email, now, now, now),
+    recountPhotos(db, [photoId]),
+  );
+  await db.batch(stmts);
+  return c.json({ face: { id, photo_id: photoId, status: "confirmed", person_id: personId, manual: 1 } });
 });
 
 faceApi.get("/review", async (c) => {

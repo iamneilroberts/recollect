@@ -2,7 +2,7 @@
 import type { Plugin } from "vite";
 
 type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[] };
-type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string> };
+type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number };
 type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; priors: any; priors_status: string; created_at: number; parseAt?: number };
 
@@ -55,7 +55,7 @@ export function mockApi(): Plugin {
     return { faces_total: fs.length, identified_count: fs.filter((f) => f.status === "confirmed").length, unidentified_count: fs.filter((f) => f.status === "unknown" || f.status === "suggested").length, ignored_count: fs.filter((f) => f.status === "ignored").length };
   };
   const pname = (id: string | null) => people.find((x) => x.id === id)?.display_name ?? null;
-  const fview = (f: Fc) => ({ id: f.id, x: f.x, y: f.y, w: f.w, h: f.h, status: f.status, person_id: f.person_id, person_name: pname(f.person_id), match_score: f.match_score, match_basis: f.match_basis });
+  const fview = (f: Fc) => ({ id: f.id, x: f.x, y: f.y, w: f.w, h: f.h, status: f.status, person_id: f.person_id, person_name: pname(f.person_id), match_score: f.match_score, match_basis: f.match_basis, manual: f.manual ?? 0 });
   const mid = (p: P) => p.year ?? 9999;
   const tile = (f: Fc) => { const p = photos.find((x) => x.id === f.photo_id)!; return { face_id: f.id, photo_id: p.id, copies_v: p.copies_v, rotation: p.rotation, x: f.x, y: f.y, w: f.w, h: f.h, year_lo: p.year, year_hi: p.year, match_score: f.match_score ?? undefined, match_basis: f.match_basis }; };
   const prow = (x: Pe) => {
@@ -146,6 +146,13 @@ export function mockApi(): Plugin {
           }
           return send({ ok: true });
         }
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/faces$/)) && m === "POST") { // a face placed by hand, always named
+          let pid = body.person_id;
+          if (!pid) { const x: Pe = { id: `pe${people.length + 1}`, full_name: null, nicknames: [], death_year: null, notes: null, display_name: body.person.display_name, relation_to_me: body.person.relation_to_me ?? null, birth_year: body.person.birth_year ?? null }; people.push(x); pid = x.id; }
+          const f: Fc = { id: `m${faces.length + 1}x${Date.now() % 1000}`, photo_id: r[1], x: body.x, y: body.y, w: body.w, h: body.h, ux: body.x, uy: body.y, uw: body.w, uh: body.h, status: "confirmed", person_id: pid, match_score: null, match_basis: null, rejected: new Set(), manual: 1 };
+          faces.push(f);
+          return send({ face: { id: f.id, status: "confirmed", person_id: pid, manual: 1 } });
+        }
         if ((r = path.match(/^\/api\/faces\/(\w+)$/)) && m === "POST") {
           const f = faces.find((q) => q.id === r![1]);
           if (!f) return send({ error: "not found" }, 404);
@@ -155,6 +162,7 @@ export function mockApi(): Plugin {
           else if (a === "new_person") { const x: Pe = { id: `pe${people.length + 1}`, full_name: null, nicknames: [], death_year: null, notes: null, display_name: body.person.display_name, relation_to_me: body.person.relation_to_me ?? null, birth_year: body.person.birth_year ?? null }; people.push(x); f.status = "confirmed"; f.person_id = x.id; f.match_basis = null; }
           else if (a === "reject") { if (f.person_id) f.rejected.add(f.person_id); reset(); }
           else if (a === "ignore") { reset(); f.status = "ignored"; }
+          else if (a === "clear" && f.manual) faces.splice(faces.indexOf(f), 1);
           else if (a === "unignore" || a === "clear") reset();
           else return send({ error: "bad action" }, 400);
           return send({ ok: true });

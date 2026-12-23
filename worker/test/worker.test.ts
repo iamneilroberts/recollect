@@ -944,3 +944,45 @@ describe("photo notes", () => {
     expect((await patch(id, { note: "x".repeat(2001) })).status).toBe(400);
   });
 });
+
+describe("hand-placed faces", () => {
+  it("places a named box where no face was found; it counts, stays out of matching labels, and 'not this person' removes it", async () => {
+    const id = await photo();
+    const kat = await mkPerson("Kat");
+    const place = async (body: unknown) => call(`/api/photos/${id}/faces`, json(await asUser(), body));
+    expect((await place({ x: 0.9, y: 0.1, w: 0.2, h: 0.1, person_id: kat.id })).status).toBe(400); // runs off the edge
+    expect((await place({ x: 0.1, y: 0.1, w: 0.1, h: 0.1 })).status).toBe(400); // nobody named
+    const r = await place({ x: 0.1, y: 0.2, w: 0.1, h: 0.15, person_id: kat.id });
+    expect(r.status).toBe(200);
+    const f = ((await r.json()) as any).face.id;
+    expect(await faceRow(f)).toMatchObject({ status: "confirmed", person_id: kat.id, manual: 1, confirmed_by: "neil@example.com" });
+    expect([(await row(id)).faces_total, (await row(id)).identified_count]).toEqual([1, 1]);
+
+    const nb = await place({ x: 0.5, y: 0.5, w: 0.1, h: 0.1, person: { display_name: "Jordan", relation_to_me: "son" } });
+    const jordan = await E.DB.prepare("SELECT id FROM people WHERE display_name = 'Jordan'").first();
+    expect(await faceRow(((await nb.json()) as any).face.id)).toMatchObject({ person_id: jordan.id, manual: 1 });
+
+    const labels = (await (await call("/agent/faces/labels", { headers: await asAgent() })).json()) as any;
+    expect(labels.confirmed.map((x: any) => x.face_id)).not.toContain(f);
+    const detail = (await (await call(`/api/photos/${id}`, { headers: await asUser() })).json()) as any;
+    expect(detail.faces.find((x: any) => x.id === f).manual).toBe(1);
+
+    expect((await act(f, { action: "ignore" })).status).toBe(400);
+    expect((await act(f, { action: "clear" })).status).toBe(200);
+    expect(await faceRow(f)).toBeNull();
+    expect([(await row(id)).faces_total, (await row(id)).identified_count]).toEqual([1, 1]);
+  });
+});
+
+describe("changing a person tag", () => {
+  it("renames a named face to someone else and records the old person as 'not this face'", async () => {
+    const id = await photo();
+    const kat = await mkPerson("Kat");
+    const amy = await mkPerson("Amy");
+    const f = await mkFace(id, { status: "confirmed", person_id: kat.id });
+    expect((await act(f, { action: "confirm", person_id: amy.id })).status).toBe(200);
+    expect(await faceRow(f)).toMatchObject({ status: "confirmed", person_id: amy.id });
+    expect(await E.DB.prepare("SELECT person_id FROM face_rejections WHERE face_id = ?").bind(f).all().then((r: any) => r.results)).toEqual([{ person_id: kat.id }]);
+    expect([(await row(id)).identified_count]).toEqual([1]);
+  });
+});
