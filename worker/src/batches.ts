@@ -53,7 +53,7 @@ export async function batchContextStatements(
     // the place and event link to records (M5); the batch's priors name the place record it linked to
     const { place_id: hint, ...plain } = field === "place" ? (raw as Priors["place"] & {}) : { place_id: null };
     const value = field === "place" ? plain : raw;
-    const ref = await link.ref(field, value, hint);
+    const ref = await link.ref(field, value, { batch: batchId, lo: priors.date_earliest, hi: priors.date_latest }, hint);
     if (field === "place" && ref)
       stmts.push(db.prepare("UPDATE batches SET priors = json_set(priors, '$.place.place_id', ?) WHERE id = ? AND json_type(priors, '$.place') = 'object'").bind(ref, batchId));
     stmts.push(

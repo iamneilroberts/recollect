@@ -33,12 +33,15 @@ export const queueMatch = (db: D1Database) => {
  * then the rest (/agent/faces/labels?focus=). A match job already queued takes the photos into its focus.
  */
 export const queueMatchFocus = (db: D1Database, photoIds: string[]) => {
-  const now = Date.now(), focus = JSON.stringify(photoIds);
+  const now = Date.now(), focus = JSON.stringify([...new Set(photoIds)]);
   return [
+    // the new photos first, then the older focus not among them, at most 100
     db.prepare(
-      `UPDATE jobs SET updated_at = ?2, payload = json_object('focus', json((SELECT json_group_array(value) FROM (
-         SELECT value FROM (SELECT value FROM json_each(COALESCE(json_extract(jobs.payload, '$.focus'), '[]'))
-                            UNION SELECT value FROM json_each(?1)) LIMIT 100))))
+      `UPDATE jobs SET updated_at = ?2, payload = json_object('focus', json((SELECT json_group_array(value ORDER BY g, k) FROM (
+         SELECT value, g, k FROM (SELECT value, 0 AS g, key AS k FROM json_each(?1)
+                                  UNION ALL SELECT value, 1, key FROM json_each(COALESCE(json_extract(jobs.payload, '$.focus'), '[]'))
+                                    WHERE value NOT IN (SELECT value FROM json_each(?1)))
+         ORDER BY g, k LIMIT 100))))
        WHERE kind = 'match' AND status = 'queued'`,
     ).bind(focus, now),
     db.prepare(

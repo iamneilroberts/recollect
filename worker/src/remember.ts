@@ -9,7 +9,7 @@ import { audit } from "./egress";
 import { insertPerson, queueMatch, queueMatchFocus, validatePerson } from "./faces";
 import type { Priors } from "./priors";
 import {
-  BAD, columns, EVENT_RULES, getEvent, getPlace, ID_RE, Linker, parseList, photoItems, PLACE_RULES, recordProblem, renamed, type Rule, shownLinks,
+  BAD, columns, EVENT_RULES, syncPriors, getEvent, getPlace, ID_RE, Linker, parseList, photoItems, PLACE_RULES, recordProblem, renamed, type Rule, shownLinks,
 } from "./records";
 import { markStale, shownValues } from "./shown";
 import { newId } from "./ulid";
@@ -204,9 +204,9 @@ async function changedOf(db: D1Database, n: any) {
   if (n.status !== "applied") return { changed: [], rechecking: 0 };
   const [rows, faces] = await Promise.all([
     db.prepare(
-      `SELECT np.photo_id, np.how, p.enrich_status, p.enriched_at FROM note_photos np JOIN photos p ON p.id = np.photo_id
+      `SELECT np.photo_id, np.how, p.enrich_status, p.enriched_at, p.enrich_stale FROM note_photos np JOIN photos p ON p.id = np.photo_id
        WHERE np.note_id = ? AND p.status = 'ready' AND p.discarded = 0`,
-    ).bind(n.id).all<{ photo_id: string; how: string; enrich_status: string | null; enriched_at: number | null }>(),
+    ).bind(n.id).all<{ photo_id: string; how: string; enrich_status: string | null; enriched_at: number | null; enrich_stale: number }>(),
     db.prepare(
       `SELECT DISTINCT f.photo_id FROM faces f JOIN photos p ON p.id = f.photo_id
        WHERE f.person_id IN (SELECT value FROM json_each(?)) AND f.status IN ('suggested','auto') AND f.updated_at >= ?
@@ -220,7 +220,7 @@ async function changedOf(db: D1Database, n: any) {
   let rechecking = 0;
   for (const r of rows.results) {
     if (r.how !== "recheck") continue;
-    if (r.enrich_status === "done" && (r.enriched_at ?? 0) >= n.applied_at) add(r.photo_id, "rechecked");
+    if (r.enrich_status === "done" && !r.enrich_stale && (r.enriched_at ?? 0) >= n.applied_at) add(r.photo_id, "rechecked");
     else if (r.enrich_status === "queued" || r.enrich_status === "running") rechecking++;
   }
   const items = new Map((await photoItems(db, [...how.keys()])).map((p: any) => [p.id, p]));
@@ -354,7 +354,7 @@ notesApi.post("/notes/:id/apply", async (c) => {
       renamed({ name: cur.name, aliases: JSON.stringify(cur.aliases) }, v);
       const cols = columns(v);
       stmts.push(db.prepare(`UPDATE ${TABLE[type]} SET ${cols.map(([k]) => `${k} = ?`).join(", ")}, status = 'confirmed', updated_at = ? WHERE id = ?`)
-        .bind(...cols.map(([, x]) => x), t, id));
+        .bind(...cols.map(([, x]) => x), t, id), ...(type === "place" ? [syncPriors(db, id)] : []));
     } else if (type === "person") {
       const birth = v.birth_year !== undefined ? v.birth_year : cur.birth_year, death = v.death_year !== undefined ? v.death_year : cur.death_year;
       if (typeof birth === "number" && typeof death === "number" && death < birth) return c.json({ error: "death_year is before birth_year" }, 400);

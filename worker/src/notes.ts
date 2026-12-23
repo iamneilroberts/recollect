@@ -2,7 +2,7 @@ import { priorFields } from "./batches";
 import { queueMatch } from "./faces";
 import { type Priors, sha256Hex } from "./priors";
 import { markStale } from "./shown";
-import { Linker } from "./records";
+import { Linker, whereOf } from "./records";
 import { newId } from "./ulid";
 
 /**
@@ -50,8 +50,9 @@ export async function applyNote(db: D1Database, photoId: string, hash: string, p
   const now = Date.now();
   const stmts = [supersedeNoteFacts(db, photoId)];
   const link = new Linker(db, creator || "system", true);
+  const where = await whereOf(db, photoId, priors.date_earliest, priors.date_latest);
   for (const [field, value, evidence] of priorFields(priors)) {
-    const ref = await link.ref(field, value); // place and event link to records (M5)
+    const ref = await link.ref(field, value, where); // place and event link to records (M5)
     stmts.push(
       db.prepare(
         `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, inputs_hash, created_by, created_at, ref_id)

@@ -19,30 +19,43 @@ export const parseList = (s: string | null | undefined): string[] => {
 
 export type PlaceParts = { name?: string | null; city?: string | null; state?: string | null; country?: string | null };
 type PlaceRec = { id: string; name: string | null; aliases: string; city: string | null; state: string | null; status: string };
-type EventRec = { id: string; name: string; aliases: string; status: string };
+type EventRec = { id: string; name: string; aliases: string; date_earliest: string | null; date_latest: string | null; status: string };
+/** Where a value is going: the photo's (or batch's) batch, and its date range when known. */
+export type Where = { batch: string | null; lo?: string | null; hi?: string | null };
 
 const namesOf = (r: { name: string | null; aliases: string }) => [r.name, ...parseList(r.aliases)].map(norm).filter(Boolean);
 
 /** A place value can be linked when it has a name or a city. */
 export const linkablePlace = (v: PlaceParts | null | undefined): v is PlaceParts => !!v && (!!norm(v.name) || !!norm(v.city));
 
-/** Name or alias matches (case-insensitive) and the cities agree when both have one; a value without a name matches a nameless record of its city. */
-export function placeMatches(r: { name: string | null; aliases: string; city: string | null }, v: PlaceParts): boolean {
-  const n = norm(v.name), c = norm(v.city);
-  if (n) return namesOf(r).includes(n) && (!c || !norm(r.city) || norm(r.city) === c);
-  return !!c && !norm(r.name) && norm(r.city) === c;
+/**
+ * The name (or an alias) and the city and the state all agree, case-insensitive and trimmed; an empty part only
+ * agrees with an empty part (a value without a name matches a nameless record). Country is not compared.
+ */
+export function placeMatches(r: { name: string | null; aliases: string; city: string | null; state: string | null }, v: PlaceParts): boolean {
+  const n = norm(v.name);
+  return (n ? namesOf(r).includes(n) : !norm(r.name)) && norm(r.city) === norm(v.city) && norm(r.state) === norm(v.state);
 }
 
+/** Two date ranges overlap; each needs at least one end, a missing end is open. */
+const overlaps = (a: [unknown, unknown], b: [unknown, unknown]) => {
+  const [alo, ahi] = a.map((x) => (typeof x === "string" ? x : null)), [blo, bhi] = b.map((x) => (typeof x === "string" ? x : null));
+  return !!(alo || ahi) && !!(blo || bhi) && (!alo || !bhi || alo <= bhi) && (!blo || !ahi || blo <= ahi);
+};
+
 /**
- * Links place and event values to records: a record whose name or an alias matches (case-insensitive; for a place
- * the cities must agree when both have one), else a new record. `person`: a person typed the value, so a new record
- * is confirmed and a proposed record it links to becomes confirmed; otherwise (Claude) a new record is proposed.
+ * Links place and event values to records, else makes a new record. A place links when name (or alias), city and
+ * state all agree (placeMatches); a value with only a name ("Home") also needs the record to be linked already in
+ * the same batch (or named by `hint`). An event links on name or alias when the record is already linked in the same
+ * batch, or both it and the value have dates and they overlap. `person`: a person typed the value, so a new record is
+ * confirmed and a proposed record it links to becomes confirmed; otherwise (Claude) a new record is proposed.
  * Writes go into `stmts` for the caller's D1 batch; `guard` is an SQL condition (with its args) every write needs.
  */
 export class Linker {
   stmts: D1PreparedStatement[] = [];
   private places?: PlaceRec[];
   private events?: EventRec[];
+  private batches: Record<string, Map<string, Set<string>>> = {};
   constructor(private db: D1Database, private creator: string, private person: boolean,
               private guard: { sql: string; args: unknown[] } = { sql: "1", args: [] }) {}
 
@@ -53,15 +66,35 @@ export class Linker {
     return (this.places ??= (await this.db.prepare("SELECT id, name, aliases, city, state, status FROM places").all<PlaceRec>()).results);
   }
 
-  /** The record id for a place value (null when it has neither name nor city). `hint` wins among matching records. */
-  async place(v: PlaceParts | null | undefined, hint?: string | null): Promise<string | null> {
+  /** record id -> batches of the photos with a live, shown-eligible assertion linked to it */
+  private async batchesOf(field: "place" | "event") {
+    if (!this.batches[field]) {
+      const { results } = await this.db.prepare(
+        `SELECT DISTINCT a.ref_id AS id, p.batch_id FROM assertions a JOIN photos p ON p.id = a.subject_id
+         WHERE a.subject_type = 'photo' AND a.field = ? AND a.ref_id IS NOT NULL AND a.status NOT IN ('superseded','rejected') AND a.pending = 0`,
+      ).bind(field).all<{ id: string; batch_id: string }>();
+      const m = new Map<string, Set<string>>();
+      for (const r of results) m.set(r.id, (m.get(r.id) ?? new Set()).add(r.batch_id));
+      this.batches[field] = m;
+    }
+    return this.batches[field];
+  }
+
+  private async linked(field: "place" | "event", id: string, where: Where) {
+    const b = await this.batchesOf(field);
+    if (where.batch) b.set(id, (b.get(id) ?? new Set()).add(where.batch)); // later values of this batch follow it
+    return id;
+  }
+
+  /** The record id for a place value (null when it has neither name nor city). `hint` (the batch priors' record) wins. */
+  async place(v: PlaceParts | null | undefined, where: Where, hint?: string | null): Promise<string | null> {
     if (!linkablePlace(v)) return null;
     const all = await this.loadPlaces();
-    const exact = (r: PlaceRec) => norm(r.name) === norm(v.name) && norm(r.city) === norm(v.city) && norm(r.state) === norm(v.state);
-    const hits = all.filter((r) => placeMatches(r, v)).sort((a, b) =>
-      +(b.id === hint) - +(a.id === hint) || +exact(b) - +exact(a) ||
-      +(b.status === "confirmed") - +(a.status === "confirmed") || (a.id < b.id ? -1 : 1));
-    if (hits.length) return this.touch("places", hits[0]);
+    const nameOnly = !norm(v.city) && !norm(v.state);
+    const inBatch = await this.batchesOf("place");
+    const hits = all.filter((r) => placeMatches(r, v) && (!nameOnly || r.id === hint || (!!where.batch && !!inBatch.get(r.id)?.has(where.batch))))
+      .sort((a, b) => +(b.id === hint) - +(a.id === hint) || +(b.status === "confirmed") - +(a.status === "confirmed") || (a.id < b.id ? -1 : 1));
+    if (hits.length) return this.linked("place", this.touch("places", hits[0]), where);
     const now = Date.now();
     const r: PlaceRec = { id: newId(now), name: clean(v.name), aliases: "[]", city: clean(v.city), state: clean(v.state), status: this.person ? "confirmed" : "proposed" };
     all.push(r);
@@ -69,29 +102,31 @@ export class Linker {
       `INSERT INTO places (id, name, city, state, country, status, created_by, created_at, updated_at)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${this.guard.sql}`,
     ).bind(r.id, r.name, r.city, r.state, clean(v.country), r.status, this.creator, now, now, ...this.guard.args));
-    return r.id;
+    return this.linked("place", r.id, where);
   }
 
   /** The record id for an event value (null for anything but a non-empty string). */
-  async event(v: unknown): Promise<string | null> {
+  async event(v: unknown, where: Where): Promise<string | null> {
     const n = norm(v);
     if (!n) return null;
-    const all = (this.events ??= (await this.db.prepare("SELECT id, name, aliases, status FROM events").all<EventRec>()).results);
-    const hits = all.filter((r) => namesOf(r).includes(n)).sort((a, b) =>
-      +(norm(b.name) === n) - +(norm(a.name) === n) || +(b.status === "confirmed") - +(a.status === "confirmed") || (a.id < b.id ? -1 : 1));
-    if (hits.length) return this.touch("events", hits[0]);
+    const all = (this.events ??= (await this.db.prepare("SELECT id, name, aliases, date_earliest, date_latest, status FROM events").all<EventRec>()).results);
+    const inBatch = await this.batchesOf("event");
+    const hits = all.filter((r) => namesOf(r).includes(n) &&
+      ((!!where.batch && !!inBatch.get(r.id)?.has(where.batch)) || overlaps([r.date_earliest, r.date_latest], [where.lo, where.hi])))
+      .sort((a, b) => +(norm(b.name) === n) - +(norm(a.name) === n) || +(b.status === "confirmed") - +(a.status === "confirmed") || (a.id < b.id ? -1 : 1));
+    if (hits.length) return this.linked("event", this.touch("events", hits[0]), where);
     const now = Date.now();
-    const r: EventRec = { id: newId(now), name: (v as string).trim(), aliases: "[]", status: this.person ? "confirmed" : "proposed" };
+    const r: EventRec = { id: newId(now), name: (v as string).trim(), aliases: "[]", date_earliest: null, date_latest: null, status: this.person ? "confirmed" : "proposed" };
     all.push(r);
     this.stmts.push(this.db.prepare(
       `INSERT INTO events (id, name, status, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ? WHERE ${this.guard.sql}`,
     ).bind(r.id, r.name, r.status, this.creator, now, now, ...this.guard.args));
-    return r.id;
+    return this.linked("event", r.id, where);
   }
 
   /** The record for a place or event field value. */
-  ref(field: string, value: unknown, hint?: string | null) {
-    return field === "place" ? this.place(value as PlaceParts, hint) : field === "event" ? this.event(value) : Promise.resolve(null);
+  ref(field: string, value: unknown, where: Where, hint?: string | null) {
+    return field === "place" ? this.place(value as PlaceParts, where, hint) : field === "event" ? this.event(value, where) : Promise.resolve(null);
   }
 
   private touch(table: "places" | "events", r: { id: string; status: string }) {
@@ -102,6 +137,26 @@ export class Linker {
     return r.id;
   }
 }
+
+/** Where a photo's values go: its batch, and the given dates or else its shown dates. */
+export async function whereOf(db: D1Database, photoId: string, lo?: string | null, hi?: string | null): Promise<Where> {
+  const p = await db.prepare("SELECT batch_id FROM photos WHERE id = ?").bind(photoId).first<{ batch_id: string }>();
+  if (lo || hi) return { batch: p?.batch_id ?? null, lo, hi };
+  const s = (await liveAssertions(db, [photoId], ["date_earliest", "date_latest"]).then(resolve)).get(photoId);
+  return { batch: p?.batch_id ?? null, lo: s?.date_earliest?.value as string | null, hi: s?.date_latest?.value as string | null };
+}
+
+/**
+ * Batch priors keep their place's current parts, so later photos of the batch (and moves into it) still match the
+ * record after it is edited or merged. Run after the record's own update.
+ */
+export const syncPriors = (db: D1Database, placeId: string) =>
+  db.prepare(
+    `UPDATE batches SET priors = json_set(priors,
+       '$.place.name', (SELECT name FROM places WHERE id = ?1), '$.place.city', (SELECT city FROM places WHERE id = ?1),
+       '$.place.state', (SELECT state FROM places WHERE id = ?1), '$.place.country', (SELECT country FROM places WHERE id = ?1))
+     WHERE json_extract(priors, '$.place.place_id') = ?1 AND EXISTS (SELECT 1 FROM places WHERE id = ?1)`,
+  ).bind(placeId);
 
 /** A person accepted these assertions: the records they link to are no longer proposals. */
 export const confirmRefsOf = (db: D1Database, assertionIds: number[]) =>
@@ -275,6 +330,7 @@ recordsApi.patch("/places/:id", async (c) => {
   await db.batch([
     db.prepare(`UPDATE places SET ${cols.map(([k]) => `${k} = ?`).concat("status = 'confirmed'", "updated_at = ?").join(", ")} WHERE id = ?`)
       .bind(...cols.map(([, x]) => x), now(), cur.id),
+    syncPriors(db, cur.id),
     markStale(db, "id IN (SELECT value FROM json_each(?))", JSON.stringify(photos)),
   ]);
   return c.json(await placeDetail(db, cur.id));
@@ -368,6 +424,7 @@ async function merge(c: any, type: "place" | "event") {
     db.prepare(`UPDATE ${table} SET ${sets.map(([k]) => `${k} = ?`).join(", ")}, status = 'confirmed', updated_at = ? WHERE id = ?`)
       .bind(...sets.map(([, x]) => x), t, into.id),
     db.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(from.id),
+    ...(type === "place" ? [syncPriors(db, into.id)] : []),
     markStale(db, "id IN (SELECT value FROM json_each(?))", JSON.stringify(moved)),
     audit(db, c.get("email"), `${type}_merge`, type, into.id, { from: from.id, name: from.name }),
   ]);

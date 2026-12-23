@@ -3,7 +3,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { validDate } from "./priors";
-import { confirmRefsOf, getEvent, getPlace, Linker, parseList } from "./records";
+import { confirmRefsOf, getEvent, getPlace, Linker, parseList, whereOf } from "./records";
 import { liveAssertions, resolve, type Shown, shownValues } from "./shown";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -162,8 +162,11 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
   const claimed = (i: number, t: number) => `EXISTS (SELECT 1 FROM jobs WHERE id = ?${i} AND status = 'running' AND claim_token = ?${t})`;
   // Claude's places and events link to records; a new record it causes is a proposal (M5)
   const link = new Linker(db, "claude", false, { sql: "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND status = 'running' AND claim_token = ?)", args: [job.id, job.token] });
+  const { results: batchRows } = await db.prepare("SELECT id, batch_id FROM photos WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<{ id: string; batch_id: string }>();
+  const batchOf = new Map(batchRows.map((r) => [r.id, r.batch_id]));
   for (const p of res.photos) {
     const shown = shownAll.get(p.id) ?? {};
+    const where = { batch: batchOf.get(p.id) ?? null, lo: (p.fields.date_earliest?.value ?? shown.date_earliest?.value) as string | null, hi: (p.fields.date_latest?.value ?? shown.date_latest?.value) as string | null };
     const dates = p.fields.date_earliest ? datePending(p.fields, shown) : null;
     const datesKept = dates === 1 && kept.has(`${p.id}|dates|${canon(p.fields.date_earliest.value)}|${canon(p.fields.date_latest.value)}`);
     for (const [f, e] of Object.entries(p.fields)) {
@@ -172,7 +175,7 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
       const pe = isDate ? dates! : pendingOf(f, e.value, shown[f]);
       if (pe && (isDate ? datesKept : kept.has(`${p.id}|${f}|${canon(e.value)}`))) continue;
       supersede.push({ p: p.id, f, pe });
-      insert.push({ p: p.id, f, v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence), pe, r: await link.ref(f, e.value) });
+      insert.push({ p: p.id, f, v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence), pe, r: await link.ref(f, e.value, where) });
     }
   }
   const now = Date.now();
@@ -195,9 +198,14 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
                          AND a.field = json_extract(j.value, '$.f') AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))
          AND ${claimed(3, 5)}`,
     ).bind(JSON.stringify(insert), res.model, job.id, now, job.token),
-    // enrich_stale is left alone: it was cleared when the job started, so a flag set during the run survives
-    db.prepare(`UPDATE photos SET enrich_status = 'done', enriched_at = ?1 WHERE id IN (SELECT value FROM json_each(?2)) AND back_of IS NULL AND ${claimed(3, 4)}`)
-      .bind(now, JSON.stringify(ids), job.id, job.token),
+    // enrich_stale is left alone: it was cleared when the job started, so a flag set during the run survives.
+    // A photo a note (M5) asked to re-check after this job started goes back to the queue, to be read with the new facts.
+    db.prepare(
+      `UPDATE photos SET enriched_at = ?1, enrich_status = CASE WHEN enrich_stale = 1 AND EXISTS (
+           SELECT 1 FROM note_photos np JOIN notes n ON n.id = np.note_id
+           WHERE np.photo_id = photos.id AND np.how = 'recheck' AND n.applied_at >= (SELECT created_at FROM jobs WHERE id = ?3)) THEN 'queued' ELSE 'done' END
+       WHERE id IN (SELECT value FROM json_each(?2)) AND back_of IS NULL AND ${claimed(3, 4)}`,
+    ).bind(now, JSON.stringify(ids), job.id, job.token),
     db.prepare(`UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?1)) AND enrich_status = 'running' AND ${claimed(2, 3)}`)
       .bind(JSON.stringify(missing), job.id, job.token),
     finish,
@@ -373,7 +381,7 @@ enrichApi.patch("/photos/:id/fields", async (c) => {
     } else {
       value = FIELDS[field](b.value);
       if (value === BAD || value === null) return c.json({ error: `bad ${field}` }, 400);
-      ref = await link.ref(field, value);
+      ref = await link.ref(field, value, await whereOf(db, id));
     }
     // dates are edited one end at a time: each edit must keep earliest <= the other end showing now
     if (field === "date_earliest" || field === "date_latest") {

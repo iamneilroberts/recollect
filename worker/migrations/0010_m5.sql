@@ -65,17 +65,20 @@ CREATE TABLE note_photos (
 
 -- ---- backfill ----
 -- Places: one per distinct (name, city, state), lowercased and trimmed, among live place values that have a
--- name or a city. The record takes the parts of the best-ranked value (locked, then source rank, then oldest).
--- It is confirmed when any of its values came from a person (anything but Claude or Jev).
+-- name or a city; a value with only a name ("Home") is one place per batch. The record takes the parts of the
+-- best-ranked value (locked, then source rank, then oldest). It is confirmed when any of its values came from a
+-- person (anything but Claude or Jev). The same rules link new values (records.ts placeMatches, Linker).
 CREATE TABLE m5_place_vals AS
-SELECT id, value, source, locked,
-       lower(trim(COALESCE(json_extract(value, '$.name'), ''))) || char(31) ||
-       lower(trim(COALESCE(json_extract(value, '$.city'), ''))) || char(31) ||
-       lower(trim(COALESCE(json_extract(value, '$.state'), ''))) AS k
-FROM assertions
-WHERE subject_type = 'photo' AND field = 'place' AND status NOT IN ('superseded','rejected')
-  AND (CASE WHEN json_valid(value) THEN json_type(value) END) = 'object'
-  AND (trim(COALESCE(json_extract(value, '$.name'), '')) != '' OR trim(COALESCE(json_extract(value, '$.city'), '')) != '');
+SELECT a.id, a.value, a.source, a.locked,
+       lower(trim(COALESCE(json_extract(a.value, '$.name'), ''))) || char(31) ||
+       lower(trim(COALESCE(json_extract(a.value, '$.city'), ''))) || char(31) ||
+       lower(trim(COALESCE(json_extract(a.value, '$.state'), ''))) ||
+       CASE WHEN trim(COALESCE(json_extract(a.value, '$.city'), '')) = '' AND trim(COALESCE(json_extract(a.value, '$.state'), '')) = ''
+            THEN char(31) || COALESCE(p.batch_id, '') ELSE '' END AS k
+FROM assertions a JOIN photos p ON p.id = a.subject_id
+WHERE a.subject_type = 'photo' AND a.field = 'place' AND a.status NOT IN ('superseded','rejected')
+  AND (CASE WHEN json_valid(a.value) THEN json_type(a.value) END) = 'object'
+  AND (trim(COALESCE(json_extract(a.value, '$.name'), '')) != '' OR trim(COALESCE(json_extract(a.value, '$.city'), '')) != '');
 
 CREATE TABLE m5_place_keys AS
 SELECT k, upper(hex(randomblob(13))) AS id FROM (SELECT DISTINCT k FROM m5_place_vals);
@@ -98,22 +101,26 @@ UPDATE assertions SET ref_id = (SELECT pk.id FROM m5_place_vals v JOIN m5_place_
 WHERE id IN (SELECT id FROM m5_place_vals);
 
 -- a batch's priors place names its record, so the batch's photos keep linking to it after a rename
-UPDATE batches SET priors = json_set(priors, '$.place.place_id', (SELECT pk.id FROM m5_place_keys pk WHERE pk.k =
-         lower(trim(COALESCE(json_extract(batches.priors, '$.place.name'), ''))) || char(31) ||
-         lower(trim(COALESCE(json_extract(batches.priors, '$.place.city'), ''))) || char(31) ||
-         lower(trim(COALESCE(json_extract(batches.priors, '$.place.state'), '')))))
-WHERE priors IS NOT NULL AND (CASE WHEN json_valid(priors) THEN json_type(priors, '$.place') END) = 'object'
-  AND EXISTS (SELECT 1 FROM m5_place_keys pk WHERE pk.k =
-         lower(trim(COALESCE(json_extract(batches.priors, '$.place.name'), ''))) || char(31) ||
-         lower(trim(COALESCE(json_extract(batches.priors, '$.place.city'), ''))) || char(31) ||
-         lower(trim(COALESCE(json_extract(batches.priors, '$.place.state'), ''))));
+CREATE TABLE m5_batch_keys AS
+SELECT id,
+       lower(trim(COALESCE(json_extract(priors, '$.place.name'), ''))) || char(31) ||
+       lower(trim(COALESCE(json_extract(priors, '$.place.city'), ''))) || char(31) ||
+       lower(trim(COALESCE(json_extract(priors, '$.place.state'), ''))) ||
+       CASE WHEN trim(COALESCE(json_extract(priors, '$.place.city'), '')) = '' AND trim(COALESCE(json_extract(priors, '$.place.state'), '')) = ''
+            THEN char(31) || id ELSE '' END AS k
+FROM batches
+WHERE priors IS NOT NULL AND (CASE WHEN json_valid(priors) THEN json_type(priors, '$.place') END) = 'object';
 
--- Events: one per distinct event text, lowercased and trimmed, the same way.
+UPDATE batches SET priors = json_set(priors, '$.place.place_id',
+         (SELECT pk.id FROM m5_batch_keys bk JOIN m5_place_keys pk ON pk.k = bk.k WHERE bk.id = batches.id))
+WHERE id IN (SELECT bk.id FROM m5_batch_keys bk JOIN m5_place_keys pk ON pk.k = bk.k);
+
+-- Events: one per batch and distinct event text, lowercased and trimmed ("Christmas" in two boxes is two events).
 CREATE TABLE m5_event_vals AS
-SELECT id, value, source, locked, lower(trim(json_extract(value, '$'))) AS k
-FROM assertions
-WHERE subject_type = 'photo' AND field = 'event' AND status NOT IN ('superseded','rejected')
-  AND (CASE WHEN json_valid(value) THEN json_type(value) END) = 'text' AND trim(json_extract(value, '$')) != '';
+SELECT a.id, a.value, a.source, a.locked, COALESCE(p.batch_id, '') || char(31) || lower(trim(json_extract(a.value, '$'))) AS k
+FROM assertions a JOIN photos p ON p.id = a.subject_id
+WHERE a.subject_type = 'photo' AND a.field = 'event' AND a.status NOT IN ('superseded','rejected')
+  AND (CASE WHEN json_valid(a.value) THEN json_type(a.value) END) = 'text' AND trim(json_extract(a.value, '$')) != '';
 
 CREATE TABLE m5_event_keys AS
 SELECT k, upper(hex(randomblob(13))) AS id FROM (SELECT DISTINCT k FROM m5_event_vals);
@@ -133,5 +140,6 @@ WHERE id IN (SELECT id FROM m5_event_vals);
 
 DROP TABLE m5_place_vals;
 DROP TABLE m5_place_keys;
+DROP TABLE m5_batch_keys;
 DROP TABLE m5_event_vals;
 DROP TABLE m5_event_keys;
