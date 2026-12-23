@@ -5,6 +5,7 @@ import { RecordTabs } from "./Records";
 import { RememberBox } from "./Remember";
 import { PersonSharing } from "./Sharing";
 import { SlideshowButton } from "./Slideshow";
+import { Family, type FamilyData } from "./Family";
 
 export function People() {
   const [rows, setRows] = useState<PersonRow[] | null>(null);
@@ -18,6 +19,8 @@ export function People() {
       <h2>People</h2>
       <p className="hint">People appear here once you name a face in a photo.</p>
       <a className="card autolink" href="#/review/unknown">Name unknown faces in groups →</a>
+      <a className="card autolink" href="#/pets">Pets →</a>
+      <a className="card autolink" href="#/family-tree/import">Import a family tree →</a>
       {error && <p className="error">{error}</p>}
       {rows && rows.length === 0 && <p className="empty">No one yet. Open a photo and tap a face to add someone.</p>}
       <ul className="list people">
@@ -54,6 +57,8 @@ export function Person({ id }: { id: string }) {
   const [admin, setAdmin] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [fromTree, setFromTree] = useState<string[]>([]);
+  const onFamily = useCallback((x: FamilyData) => setFromTree(x.gedcom_fields), []);
 
   const load = useCallback(
     async (fillForm: boolean) => {
@@ -177,6 +182,8 @@ export function Person({ id }: { id: string }) {
 
       <RememberBox target_type="person" target_id={id} name={name} onApplied={() => load(true)} />
 
+      <Family id={id} name={name} self={{ id, display_name: d.person?.display_name ?? d.display_name ?? name, birth_year: birth, death_year: d.person?.death_year ?? d.death_year ?? null, source: null }} onLoaded={onFamily} />
+
       <PersonSharing id={id} name={name} p={d} admin={admin} onSaved={() => load(false)} />
 
       <form className="card" onSubmit={save}>
@@ -194,8 +201,8 @@ export function Person({ id }: { id: string }) {
         <label>Nicknames (separate with commas)<input value={f.nicknames} onChange={set("nicknames")} /></label>
         <label>Who they are to you<input value={f.relation_to_me} onChange={set("relation_to_me")} maxLength={100} placeholder="wife, son, Kat's mother…" /></label>
         <div className="row">
-          <label>Born (year)<input inputMode="numeric" value={f.birth_year} onChange={set("birth_year")} /></label>
-          <label>Died (year)<input inputMode="numeric" value={f.death_year} onChange={set("death_year")} /></label>
+          <label>Born (year){fromTree.includes("birth_year") && <span className="sub"> · from family tree file</span>}<input inputMode="numeric" value={f.birth_year} onChange={set("birth_year")} /></label>
+          <label>Died (year){fromTree.includes("death_year") && <span className="sub"> · from family tree file</span>}<input inputMode="numeric" value={f.death_year} onChange={set("death_year")} /></label>
         </div>
         <label>Notes<textarea rows={3} value={f.notes} onChange={set("notes")} maxLength={2000} /></label>
         <button className="big primary" disabled={!f.display_name.trim()}>Save</button>

@@ -6,6 +6,7 @@ import { NoteBox } from "./Note";
 import { RememberBox } from "./Remember";
 import { UploadBox } from "./Upload";
 import { Blur } from "./Sensitive";
+import { appendText, MicButton } from "./Dictation";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -159,6 +160,7 @@ export function Batch({ id }: { id: string }) {
       </p>
       {error && <p className="error">{error}</p>}
       <h2>{batch.title}</h2>
+      <p><a href={`#/voice?batch=${batch.id}`}>Review by voice →</a></p>
 
       {!isUnsorted && (
         <section className={"card scanbar" + (batch.active ? " on" : "")}>
@@ -311,6 +313,7 @@ export function Batch({ id }: { id: string }) {
                 placeholder="me and my siblings at the house we lived in from 1972 to 1975 in Thornton, Arizona"
               />
             </label>
+            <MicButton onText={(t) => setContext((c) => appendText(c, t))} />
             <label>
               Where the prints are kept
               <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="Mom's blue album, box 3" />

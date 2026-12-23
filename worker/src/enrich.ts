@@ -2,6 +2,7 @@
 // changes to confirm. The contract is docs/summaries/m3-plan.md "Build contract".
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { withFamily } from "./family";
 import { validDate } from "./priors";
 import { confirmRefsOf, getEvent, getPlace, Linker, parseList, whereOf } from "./records";
 import { liveAssertions, resolve, type Shown, shownValues, SOURCE_RANK } from "./shown";
@@ -337,12 +338,13 @@ enrichAgent.get("/enrich/context", async (c) => {
     for (const p of priors?.people ?? []) priorNames.push(p.name);
     batches[b.id] = { title: b.title, context: b.context, priors };
   }
-  const { results: people } = await db.prepare(
-    `SELECT display_name AS name, relation_to_me AS relation, birth_year, death_year FROM people
+  const { results: peopleRows } = await db.prepare(
+    `SELECT id, display_name AS name, relation_to_me AS relation, birth_year, death_year FROM people
      WHERE id IN (SELECT person_id FROM faces WHERE photo_id IN (SELECT value FROM json_each(?1)) AND status = 'confirmed')
         OR lower(display_name) IN (SELECT lower(value) FROM json_each(?2)) OR lower(full_name) IN (SELECT lower(value) FROM json_each(?2))
      ORDER BY display_name COLLATE NOCASE, id`,
-  ).bind(sel, JSON.stringify(priorNames)).all();
+  ).bind(sel, JSON.stringify(priorNames)).all<any>();
+  const people = await withFamily(db, peopleRows);
   const shown = await shownValues(db, [...readable, ...neighbours.results.map((n) => n.id)]);
   // the place and event records the chunk's photos show (M5): notes, aliases and event dates are evidence too
   const refs = (f: string) => JSON.stringify([...new Set(readable.map((id) => shown.get(id)?.[f]?.ref_id).filter(Boolean))]);

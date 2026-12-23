@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Assertion, type NoteInfo } from "./api";
+import { appendText, MicButton } from "./Dictation";
 
 /** One line from the facts read out of a note (source 'user', not locked). */
 function factsText(facts: Assertion[]) {
@@ -47,6 +48,7 @@ export function NoteBox({ photoId, note, status, facts, label = "Note about this
         <textarea rows={2} maxLength={2000} value={text} onChange={(e) => { setText(e.target.value); onEdit?.(); }}
           placeholder="Who, where, when: “Jordan's 2nd birthday at Mom's, 1994”" />
       </label>
+      <MicButton onText={(t) => { setText((c) => appendText(c, t)); onEdit?.(); }} />
       {dirty && <button className="big primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save note"}</button>}
       {err && <p className="error">{err}</p>}
       {!dirty && status === "parsing" && <p className="sub">Reading your note…</p>}

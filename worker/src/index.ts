@@ -32,6 +32,9 @@ import { exportImg, originalResponse, viewingApi } from "./viewing";
 import { galleriesApi } from "./galleries";
 import { keyUploads, madeByUpload, uploadsAgent, uploadsApi } from "./uploads";
 import { homeApi } from "./home";
+import { commentsApi } from "./comments";
+import { familyApi } from "./family";
+import { petsApi } from "./pets";
 
 type Vars = { email: string; role: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -111,6 +114,9 @@ app.route("/api", privacyApi);
 app.route("/api/admin", adminApi);
 app.route("/api/notify", notifyApi);
 app.route("/agent", backupAgent);
+app.route("/api", familyApi);
+app.route("/api", petsApi);
+app.route("/api", commentsApi);
 
 // ---- browser routes ----
 

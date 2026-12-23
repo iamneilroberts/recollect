@@ -6,6 +6,7 @@
 import { Hono } from "hono";
 import { batchContextStatements, type HEnv } from "./batches";
 import { audit } from "./egress";
+import { forgetGedcom } from "./gedcom";
 import { insertPerson, queueMatch, queueMatchFocus, validatePerson } from "./faces";
 import type { Priors } from "./priors";
 import {
@@ -360,7 +361,8 @@ notesApi.post("/notes/:id/apply", async (c) => {
       const birth = v.birth_year !== undefined ? v.birth_year : cur.birth_year, death = v.death_year !== undefined ? v.death_year : cur.death_year;
       if (typeof birth === "number" && typeof death === "number" && death < birth) return c.json({ error: "death_year is before birth_year" }, 400);
       const cols = Object.entries(v).map(([k, x]) => [k, k === "nicknames" && x ? JSON.stringify(x) : x] as const);
-      stmts.push(db.prepare(`UPDATE people SET ${cols.map(([k]) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).bind(...cols.map(([, x]) => x), t, id));
+      stmts.push(db.prepare(`UPDATE people SET ${cols.map(([k]) => `${k} = ?`).join(", ")}${forgetGedcom(cols.map(([k]) => k))}, updated_at = ? WHERE id = ?`)
+        .bind(...cols.map(([, x]) => x), t, id));
       people.add(id);
     } else {
       const priors: Priors = { ...(cur.priors ?? EMPTY_PRIORS) };
