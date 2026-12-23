@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { audit } from "./egress";
 import { queueMatch } from "./faces";
-import { MAX_INDIVIDUALS, parseGedcom } from "./gedcom";
+import { decodeAnsel, MAX_INDIVIDUALS, parseGedcom, tooBig } from "./gedcom";
 import { personReasons, words, type PersonRow } from "./hygiene";
 import { parseList } from "./records";
 import { markStale } from "./shown";
@@ -107,6 +107,31 @@ function rowOf(me: string, relation: string, other: string): [string, string, st
   return null;
 }
 
+/** Each person's parents, from every stored parent link. */
+async function parentGraph(db: D1Database) {
+  const { results } = await db.prepare("SELECT person_a, person_b FROM relationships WHERE type = 'parent'").all<{ person_a: string; person_b: string }>();
+  const g = new Map<string, Set<string>>();
+  for (const r of results) g.set(r.person_b, (g.get(r.person_b) ?? new Set()).add(r.person_a));
+  return g;
+}
+
+/** Making `parent` a parent of `child` would close a loop: `child` is `parent` or one of `parent`'s ancestors. */
+export function makesLoop(parents: Map<string, Set<string>>, parent: string, child: string): boolean {
+  const seen = new Set<string>();
+  let level = [parent];
+  for (let depth = 0; level.length && depth < 100; depth++) {
+    const next: string[] = [];
+    for (const x of level) {
+      if (x === child) return true;
+      if (seen.has(x)) continue;
+      seen.add(x);
+      next.push(...(parents.get(x) ?? []));
+    }
+    level = next;
+  }
+  return false;
+}
+
 familyApi.post("/people/:id/family", async (c) => {
   const db = c.env.DB, id = c.req.param("id");
   if (!(await exists(db, id))) return c.json({ error: "not found" }, 404);
@@ -116,8 +141,8 @@ familyApi.post("/people/:id/family", async (c) => {
   if (b.person_id === id) return c.json({ error: "a person cannot be their own family" }, 400);
   if (!(await exists(db, b.person_id))) return c.json({ error: "unknown person" }, 400);
   const [a, bb, type] = row;
-  if (type === "parent" && (await db.prepare("SELECT 1 AS x FROM relationships WHERE person_a = ? AND person_b = ? AND type = 'parent'").bind(bb, a).first()))
-    return c.json({ error: "that would make them each other's parent" }, 400);
+  if (type === "parent" && makesLoop(await parentGraph(db), a, bb))
+    return c.json({ error: "that would make someone their own ancestor" }, 400);
   const email = c.get("email");
   await db.batch([
     // typed in the app: a person's word, so a row a file added becomes theirs
@@ -125,6 +150,7 @@ familyApi.post("/people/:id/family", async (c) => {
       `INSERT INTO relationships (person_a, person_b, type, source, created_by, created_at) VALUES (?, ?, ?, 'user', ?, ?)
        ON CONFLICT (person_a, person_b, type) DO UPDATE SET source = 'user'`,
     ).bind(a, bb, type, email, Date.now()),
+    db.prepare("DELETE FROM relationships_removed WHERE person_a = ? AND person_b = ? AND type = ?").bind(a, bb, type),
     staleFor(db, [a, bb]),
     audit(db, email, "family_add", "person", id, { relation: b.relation, person_id: b.person_id }),
   ]);
@@ -138,6 +164,9 @@ familyApi.delete("/people/:id/family/:relation/:other", async (c) => {
   if (!row) return c.json({ error: "not found" }, 404);
   await db.batch([
     db.prepare("DELETE FROM relationships WHERE person_a = ? AND person_b = ? AND type = ?").bind(...row),
+    // remembered, so a later family tree import does not add it back
+    db.prepare("INSERT OR REPLACE INTO relationships_removed (person_a, person_b, type, removed_by, removed_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(...row, c.get("email"), Date.now()),
     staleFor(db, [id, other]),
     audit(db, c.get("email"), "family_remove", "person", id, { relation, person_id: other }),
   ]);
@@ -170,9 +199,11 @@ export function suggestMatches(ind: { name: string; birth_year: number | null; d
   }));
 }
 
+/** {text, encoding?}: "ansel" when the browser sent an ANSEL file byte for byte (one char per byte). */
 async function readText(c: any): Promise<{ text: string; b: any } | null> {
   const b: any = await c.req.json().catch(() => null);
-  return b && typeof b.text === "string" && b.text.length && b.text.length <= MAX_TEXT ? { text: b.text, b } : null;
+  if (!b || typeof b.text !== "string" || !b.text.length || b.text.length > MAX_TEXT || !(b.encoding === undefined || b.encoding === "ansel")) return null;
+  return { text: b.encoding === "ansel" ? decodeAnsel(b.text) : b.text, b };
 }
 
 const loadPeople = async (db: D1Database) =>
@@ -182,6 +213,8 @@ familyApi.post("/gedcom/preview", async (c) => {
   const r = await readText(c);
   if (!r) return c.json({ error: "send the family tree file's text (up to 5 MB)" }, 400);
   const g = parseGedcom(r.text);
+  const big = tooBig(g);
+  if (big) return c.json({ error: big }, 413);
   if (!g.individuals.length) return c.json({ error: "no people found; is this a GEDCOM (.ged) file?" }, 400);
   const people = (await loadPeople(c.env.DB)).map((p) => ({ ...p, keys: keysOf([p.display_name, p.full_name, ...parseList(p.nicknames)]) }));
   return c.json({
@@ -202,6 +235,8 @@ familyApi.post("/gedcom/import", async (c) => {
   if (!r || !choices || typeof choices !== "object" || Array.isArray(choices) || Object.keys(choices).length > MAX_INDIVIDUALS)
     return c.json({ error: "invalid body" }, 400);
   const g = parseGedcom(r.text);
+  const big = tooBig(g);
+  if (big) return c.json({ error: big }, 413);
   const existing = new Map((await loadPeople(db)).map((p) => [p.id, p]));
   const now = Date.now();
   const target = new Map<string, string>(); // xref -> person id
@@ -233,14 +268,25 @@ familyApi.post("/gedcom/import", async (c) => {
       linked.set(p.id, cur);
     } else if (ch !== undefined && ch !== "skip") return c.json({ error: `bad choice for ${ind.xref}` }, 400);
   }
+  // links a person removed stay removed; a parent link that would make someone their own ancestor is left out
+  const [graph, { results: gone }] = await Promise.all([
+    parentGraph(db),
+    db.prepare("SELECT person_a, person_b, type FROM relationships_removed").all<{ person_a: string; person_b: string; type: string }>(),
+  ]);
+  const removed = new Set(gone.map((x) => `${x.person_a}|${x.person_b}|${x.type}`));
   const rels = new Map<string, [string, string, string]>();
+  const add = (a: string, b: string, t: string) => { const k = `${a}|${b}|${t}`; if (!removed.has(k)) rels.set(k, [a, b, t]); };
   for (const f of g.families) {
     const ps = [...new Set(f.parents.map((x) => target.get(x)).filter((x): x is string => !!x))];
     for (const ch of f.children) {
       const kid = target.get(ch);
-      if (kid) for (const p of ps) if (p !== kid) rels.set(`${p}|${kid}|parent`, [p, kid, "parent"]);
+      if (kid) for (const p of ps)
+        if (!graph.get(kid)?.has(p) && !removed.has(`${p}|${kid}|parent`) && !makesLoop(graph, p, kid)) {
+          add(p, kid, "parent");
+          graph.set(kid, (graph.get(kid) ?? new Set()).add(p));
+        }
     }
-    if (ps.length === 2) { const [a, b] = ps.sort(); rels.set(`${a}|${b}|spouse`, [a, b, "spouse"]); }
+    if (ps.length === 2) { const [a, b] = ps.sort(); add(a, b, "spouse"); }
   }
   const updates = [...linked.values()].filter((l) => Object.keys(l.set).length).map((l) => {
     const prev = (() => { try { return JSON.parse(l.old.gedcom_fields ?? "{}") ?? {}; } catch { return {}; } })();
@@ -266,11 +312,10 @@ familyApi.post("/gedcom/import", async (c) => {
        WHERE people.id = json_extract(j.value, '$.id') AND people.full_name IS json_extract(j.value, '$.o_full')
          AND people.birth_year IS json_extract(j.value, '$.o_birth') AND people.death_year IS json_extract(j.value, '$.o_death')`,
     ).bind(JSON.stringify(updates), now),
-    // a pair already the other way round (child as parent) is left out rather than making a loop
     db.prepare(
       `INSERT OR IGNORE INTO relationships (person_a, person_b, type, source, created_by, created_at)
        SELECT r.a, r.b, r.t, 'gedcom', ?2, ?3 FROM (SELECT json_extract(value, '$[0]') AS a, json_extract(value, '$[1]') AS b, json_extract(value, '$[2]') AS t FROM json_each(?1)) r
-       WHERE r.a != r.b AND NOT (r.t = 'parent' AND EXISTS (SELECT 1 FROM relationships x WHERE x.person_a = r.b AND x.person_b = r.a AND x.type = 'parent'))`,
+       WHERE r.a != r.b`,
     ).bind(JSON.stringify([...rels.values()]), email, now),
     // new or changed years change the face matcher's age reasoning
     ...(updates.length || created.some((p) => p.birth !== null || p.death !== null) ? [queueMatch(db)] : []),

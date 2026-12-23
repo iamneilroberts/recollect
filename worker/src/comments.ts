@@ -92,10 +92,14 @@ commentsApi.post("/photos/:id/comments/:cid/note", async (c) => {
   const photo = await readyPhoto(db, id);
   const cm = photo && (await getComment(db, id, cid));
   if (!photo || !cm) return c.json({ error: "not found" }, 404);
-  if (cm.noted_at !== null) return c.json({ error: "this comment is already in the note" }, 409);
+  // claim the comment first (compare-and-set), so two taps at once add it once; give it back if the note is full
+  const claim = await db.prepare("UPDATE comments SET noted_at = ? WHERE id = ? AND noted_at IS NULL").bind(Date.now(), cid).run();
+  if (!claim.meta.changes) return c.json({ error: "this comment is already in the note" }, 409);
   const out = await appendToNote(db, photo, `${cm.author_name ?? cm.author} said: ${cm.text.replace(/\s+/g, " ")}`, c.get("email"));
-  if (!out) return c.json({ error: "the photo's note is full or busy; shorten it or try again" }, 409);
-  await db.prepare("UPDATE comments SET noted_at = ? WHERE id = ?").bind(Date.now(), cid).run();
+  if (!out) {
+    await db.prepare("UPDATE comments SET noted_at = NULL WHERE id = ?").bind(cid).run();
+    return c.json({ error: "the photo's note is full or busy; shorten it or try again" }, 409);
+  }
   return c.json(out);
 });
 

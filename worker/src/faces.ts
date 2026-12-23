@@ -3,6 +3,7 @@ import type { HEnv } from "./batches";
 import { audit, canDecide, egressFields, myRequests, personEgress } from "./egress";
 import { type AssertionRow, liveAssertions, markStale, resolve } from "./shown";
 import { newId } from "./ulid";
+import { forgetGedcom } from "./gedcom";
 import { isSensitive, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -297,7 +298,8 @@ faceApi.patch("/people/:id", async (c) => {
   const stmts: D1PreparedStatement[] = [];
   if (keys.length) {
     const args = keys.map((k) => (k === "nicknames" && val[k] ? JSON.stringify(val[k]) : val[k]));
-    stmts.push(db.prepare(`UPDATE people SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).bind(...args, Date.now(), id));
+    // a person's save: a field a family tree file filled is theirs now (#11)
+    stmts.push(db.prepare(`UPDATE people SET ${keys.map((k) => `${k} = ?`).join(", ")}${forgetGedcom(keys)}, updated_at = ? WHERE id = ?`).bind(...args, Date.now(), id));
     if (birth !== cur.birth_year || death !== cur.death_year) stmts.push(queueMatch(db));
     if (birth !== cur.birth_year || death !== cur.death_year || (val.display_name !== undefined && val.display_name !== cur.display_name))
       stmts.push(markStale(db, "id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status = 'confirmed')", id));

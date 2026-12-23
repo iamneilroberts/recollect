@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, imgUrl, type ImgInfo } from "./api";
-import { appendText, canSpeak, MicButton, speak, stopSpeaking } from "./Dictation";
+import { allowRemoteVoice, appendText, canSpeak, MicButton, speak, stopSpeaking } from "./Dictation";
 import { Blur } from "./Sensitive";
 
 type VPhoto = ImgInfo & { width: number; height: number; sensitive: boolean; caption: string | null; question: string | null; note: string | null };
@@ -47,8 +47,17 @@ export function VoiceReviewer({ items }: { items: VoiceItem[] }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [saved, setSaved] = useState(false);
+  const [ask, setAsk] = useState(false); // no voice on this device: ask before reading aloud through a speech service
   const item = items[i];
-  useEffect(() => { if (item) { setAnswer(""); setErr(""); setSaved(false); speak(item.prompt); } return stopSpeaking; }, [i, item]);
+  useEffect(() => {
+    if (!item) return;
+    setAnswer(""); setErr(""); setSaved(false);
+    const say = () => setAsk(canSpeak && !speak(item.prompt));
+    say();
+    if (canSpeak) speechSynthesis.addEventListener("voiceschanged", say, { once: true }); // the voice list may load late
+    return () => { if (canSpeak) speechSynthesis.removeEventListener("voiceschanged", say); stopSpeaking(); };
+  }, [i, item]);
+  const readAgain = () => setAsk(!speak(item.prompt));
   if (!item) return <p className="empty">That's all for now.</p>;
   async function save() {
     setBusy(true);
@@ -64,6 +73,12 @@ export function VoiceReviewer({ items }: { items: VoiceItem[] }) {
         <img className="vphoto" src={imgUrl("web", item.photo)} style={{ transform: `rotate(${item.photo.rotation}deg)` }} alt="" />
       </Blur>
       <p className="prompt">{item.prompt}</p>
+      {ask && (
+        <p className="sub">
+          This browser has no voice on this device, so reading aloud would send the text to its speech service.{" "}
+          <button className="linkish" onClick={() => { allowRemoteVoice(); readAgain(); }}>Read aloud anyway</button>
+        </p>
+      )}
       {saved ? (
         <div className="card">
           <p>Saved to the photo's note. Recollect will suggest changes for you to check.</p>
@@ -80,7 +95,7 @@ export function VoiceReviewer({ items }: { items: VoiceItem[] }) {
             <button className="big primary" disabled={busy || !answer.trim()} onClick={save}>{busy ? "Saving…" : "Save"}</button>
             <button className="big" onClick={next}>Skip</button>
             {i > 0 && <button className="big" onClick={() => setI(i - 1)}>Back</button>}
-            {canSpeak && <button className="big" onClick={() => speak(item.prompt)}>Read again</button>}
+            {canSpeak && !ask && <button className="big" onClick={readAgain}>Read again</button>}
           </div>
           {err && <p className="error">{err}</p>}
         </>

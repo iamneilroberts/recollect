@@ -14,6 +14,15 @@ CREATE TABLE relationships (
   CHECK (person_a != person_b)
 );
 CREATE INDEX relationships_b ON relationships (person_b);
+-- a link a person removed: a later GEDCOM import does not add it back (adding it by hand clears this)
+CREATE TABLE relationships_removed (
+  person_a   TEXT NOT NULL,
+  person_b   TEXT NOT NULL,
+  type       TEXT NOT NULL,
+  removed_by TEXT NOT NULL,
+  removed_at INTEGER NOT NULL,
+  PRIMARY KEY (person_a, person_b, type)
+);
 
 -- #11: person fields filled from a family tree file, with the value imported (JSON object, e.g. {"birth_year": 1931}).
 -- A field counts as from the file only while it still holds that value and no person has saved it since; an import

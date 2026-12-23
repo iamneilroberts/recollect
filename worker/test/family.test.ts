@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
-import { parseGedcom, yearOf } from "../src/gedcom";
+import { decodeAnsel, MAX_INDIVIDUALS, parseGedcom, yearOf } from "../src/gedcom";
 import { suggestMatches } from "../src/family";
 import { newId } from "../src/ulid";
 
@@ -25,7 +25,7 @@ beforeAll(async () => {
 const ADMIN = "neil@example.com", MOM = "mom@example.com", KID = "kid@example.com";
 
 beforeEach(async () => {
-  await E.DB.exec("DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM relationships; DELETE FROM pets; DELETE FROM photo_pets; DELETE FROM comments; DELETE FROM reactions; DELETE FROM audit_log;");
+  await E.DB.exec("DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM relationships; DELETE FROM relationships_removed; DELETE FROM pets; DELETE FROM photo_pets; DELETE FROM comments; DELETE FROM reactions; DELETE FROM audit_log;");
   await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES (?, 'admin', 0), (?, 'member', 0), (?, 'member', 0)").bind(ADMIN, MOM, KID).run();
 });
 
@@ -77,6 +77,20 @@ describe("GEDCOM (#11)", () => {
     expect([yearOf("ABT 1750/51"), yearOf("12 JAN 1950"), yearOf("unknown")]).toEqual([1750, 1950, null]);
   });
 
+  it("joins CONC and CONT lines, decodes ANSEL, and refuses a file over the cap with a clear error", async () => {
+    const g = parseGedcom(["0 @I1@ INDI", "1 NAME Mary Eliza", "2 CONC beth /Jones/", "1 NOTE first", "2 CONT second"].join("\n"));
+    expect(g.individuals[0].name).toBe("Mary Elizabeth Jones");
+    // ANSEL: the acute accent (0xE2) comes before its letter; 0xB1 is ł
+    expect(decodeAnsel("Jos\u00e2e Wa\u00b1\u00f1esa")).toBe("José Wałęsa");
+    expect(decodeAnsel("Ren\u00e2e")).toBe("René");
+    const r = await req(MOM, "/api/gedcom/preview", { text: "0 HEAD\n1 CHAR ANSEL\n0 @I1@ INDI\n1 NAME Ren\u00e2e /M\u00e8uller/", encoding: "ansel" });
+    expect(((await r.json()) as any).individuals[0].name).toBe("René Müller");
+    const big = Array.from({ length: MAX_INDIVIDUALS + 1 }, (_, i) => `0 @I${i}@ INDI\n1 NAME P${i}`).join("\n");
+    const tooMany = await req(MOM, "/api/gedcom/preview", { text: big });
+    expect(tooMany.status).toBe(413);
+    expect(((await tooMany.json()) as any).error).toMatch(/up to 5000/);
+  });
+
   it("suggests existing people by name and years, and rules out far-apart years", () => {
     const kat = { id: "K", display_name: "Kat", full_name: "Kat Rollins", nicknames: null, birth_year: 1968, death_year: null, relation_to_me: "wife" };
     const other = { ...kat, id: "O", birth_year: 1990 };
@@ -104,6 +118,50 @@ describe("GEDCOM (#11)", () => {
     const ruby = fam.parents[1].id;
     expect((await get(KID, `/api/people/${ruby}/family`)).spouses.map((x: any) => x.display_name)).toEqual(["Warren Banks"]);
     expect((await get(KID, `/api/people/${ruby}/family`)).gedcom_fields.sort()).toEqual(["birth_year", "death_year"]);
+  });
+
+  it("a value a person saved is never changed by a re-import, even when it equals what the file said", async () => {
+    const ged = (year: number) => `0 @I1@ INDI\n1 NAME Ruby /Banks/\n1 BIRT\n2 DATE ${year}`;
+    const [ruby, other] = [await mkPerson("Ruby Banks"), await mkPerson("Ruby Banks")];
+    for (const id of [ruby, other]) await req(MOM, "/api/gedcom/import", { text: ged(1931), choices: { "@I1@": { person_id: id } } });
+    await req(MOM, `/api/people/${ruby}`, { display_name: "Ruby Banks", birth_year: 1931 }, "PATCH"); // the form saved unchanged
+    for (const id of [ruby, other]) await req(MOM, "/api/gedcom/import", { text: ged(1932), choices: { "@I1@": { person_id: id } } });
+    const year = async (id: string) => (await E.DB.prepare("SELECT birth_year FROM people WHERE id = ?").bind(id).first()).birth_year;
+    expect(await year(ruby)).toBe(1931);
+    expect(await year(other)).toBe(1932); // still only what a file said, so a newer file may change it
+  });
+
+  it("a link a person removed is not added back by a re-import", async () => {
+    const [mom, kid] = [await mkPerson("Ann Banks"), await mkPerson("Bo Banks")];
+    const ged = "0 @A@ INDI\n1 NAME Ann /Banks/\n0 @B@ INDI\n1 NAME Bo /Banks/\n0 @F@ FAM\n1 WIFE @A@\n1 CHIL @B@";
+    const choices = { "@A@": { person_id: mom }, "@B@": { person_id: kid } };
+    await req(MOM, "/api/gedcom/import", { text: ged, choices });
+    expect((await get(MOM, `/api/people/${kid}/family`)).parents.map((x: any) => x.id)).toEqual([mom]);
+    await req(MOM, `/api/people/${kid}/family/parent/${mom}`, undefined, "DELETE");
+    expect(((await (await req(MOM, "/api/gedcom/import", { text: ged, choices })).json()) as any).relationships).toBe(0);
+    expect((await get(MOM, `/api/people/${kid}/family`)).parents).toEqual([]);
+    // adding it back by hand is a person's word again
+    await req(MOM, `/api/people/${kid}/family`, { relation: "parent", person_id: mom });
+    expect((await get(MOM, `/api/people/${kid}/family`)).parents.map((x: any) => x.id)).toEqual([mom]);
+  });
+
+  it("no one becomes their own ancestor: by hand, by import, or by a merge", async () => {
+    const [a, b, c] = [await mkPerson("Ann"), await mkPerson("Bob"), await mkPerson("Cal")];
+    await req(MOM, `/api/people/${a}/family`, { relation: "child", person_id: b });
+    await req(MOM, `/api/people/${b}/family`, { relation: "child", person_id: c });
+    expect((await req(MOM, `/api/people/${a}/family`, { relation: "parent", person_id: c })).status).toBe(400);
+    const ged = "0 @A@ INDI\n1 NAME Ann\n0 @C@ INDI\n1 NAME Cal\n0 @F@ FAM\n1 HUSB @C@\n1 CHIL @A@";
+    const r = (await (await req(MOM, "/api/gedcom/import", { text: ged, choices: { "@A@": { person_id: a }, "@C@": { person_id: c } } })).json()) as any;
+    expect(r.relationships).toBe(0);
+    // Dan is Ann's parent and Ann is Eve's; merging Eve into Dan would make Ann and Dan each other's parent
+    const [d, e] = [await mkPerson("Dan"), await mkPerson("Eve")];
+    await req(MOM, `/api/people/${a}/family`, { relation: "parent", person_id: d });
+    await req(MOM, `/api/people/${a}/family`, { relation: "child", person_id: e });
+    expect((await req(ADMIN, `/api/people/${e}/merge`, { into: d })).status).toBe(200);
+    const loops = await E.DB.prepare(
+      "SELECT COUNT(*) AS n FROM relationships r WHERE r.type = 'parent' AND (r.person_a = r.person_b OR EXISTS (SELECT 1 FROM relationships x WHERE x.type = 'parent' AND x.person_a = r.person_b AND x.person_b = r.person_a))",
+    ).first();
+    expect(loops.n).toBe(0);
   });
 
   it("family links typed in the app: no loops, removable, and moved by a merge", async () => {
@@ -166,6 +224,12 @@ describe("comments and reactions (#16)", () => {
     expect(r).toEqual({ note: `${MOM} said: Taken at Lake Morton, 1975`, note_status: "parsing" });
     expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'parse_priors'").first()).n).toBe(1);
     expect((await req(KID, `/api/photos/${p}/comments/${c.id}/note`, {})).status).toBe(409);
+    // two taps at once add it once
+    const d = (await (await req(MOM, `/api/photos/${p}/comments`, { text: "Grandpa took it" })).json()) as any;
+    const both = await Promise.all([1, 2].map(async () => (await req(KID, `/api/photos/${p}/comments/${d.id}/note`, {})).status));
+    expect(both.sort()).toEqual([200, 409]);
+    const note = (await E.DB.prepare("SELECT note FROM photos WHERE id = ?").bind(p).first()).note as string;
+    expect(note.split("Grandpa took it").length).toBe(2);
   });
 });
 

@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { audit, decidable, effectivePref, type Pref } from "./egress";
+import { forgetGedcom } from "./gedcom";
 import { queueMatch, recountOfFaces } from "./faces";
 import { ID_RE, parseList, shownLinks } from "./records";
 import { markStale } from "./shown";
@@ -311,7 +312,7 @@ hygieneApi.post("/people/:id/merge", async (c) => {
   const t = Date.now();
   await db.batch([
     db.prepare(
-      `UPDATE people SET full_name = ?, nicknames = ?, relation_to_me = ?, birth_year = ?, death_year = ?, notes = ?, egress_pref = ?, steward_email = ?,
+      `UPDATE people SET full_name = ?, nicknames = ?, relation_to_me = ?, birth_year = ?, death_year = ?, notes = ?, egress_pref = ?, steward_email = ?${forgetGedcom(["full_name", "birth_year", "death_year"])},
          updated_at = ? WHERE id = ?`,
     ).bind(fullName, nicknames.length ? JSON.stringify(nicknames.slice(0, 10)) : null, fill("relation_to_me"), birth, death, notes, pref,
       fill("steward_email"), t, into.id),
@@ -339,6 +340,14 @@ hygieneApi.post("/people/:id/merge", async (c) => {
     db.prepare("UPDATE OR IGNORE relationships SET person_b = ?1 WHERE person_b = ?2").bind(into.id, from.id),
     db.prepare("UPDATE OR IGNORE relationships SET person_a = person_b, person_b = person_a WHERE type = 'spouse' AND person_a > person_b"),
     db.prepare("DELETE FROM relationships WHERE person_a = ?1 OR person_b = ?1 OR (type = 'spouse' AND person_a > person_b)").bind(from.id),
+    // a parent link the merge turned around (one was the other's parent, the other the merged person's) goes both ways now: drop it
+    db.prepare(
+      `DELETE FROM relationships WHERE type = 'parent' AND (person_a = ?1 OR person_b = ?1)
+         AND EXISTS (SELECT 1 FROM relationships x WHERE x.type = 'parent' AND x.person_a = relationships.person_b AND x.person_b = relationships.person_a)`,
+    ).bind(into.id),
+    db.prepare("UPDATE OR IGNORE relationships_removed SET person_a = ?1 WHERE person_a = ?2").bind(into.id, from.id),
+    db.prepare("UPDATE OR IGNORE relationships_removed SET person_b = ?1 WHERE person_b = ?2").bind(into.id, from.id),
+    db.prepare("DELETE FROM relationships_removed WHERE person_a = ?1 OR person_b = ?1").bind(from.id),
     db.prepare("DELETE FROM people WHERE id = ?").bind(from.id),
     recountOfFaces(db, refused.map((r) => r.id)),
     markStale(db, "id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status = 'confirmed')", into.id),

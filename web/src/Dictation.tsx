@@ -5,13 +5,32 @@ export const canDictate = !!SR;
 export const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
 const SEEN = "recollect.voiceNotice";
 
-/** Read text aloud (cancels whatever was being read). */
-export function speak(text: string) {
-  if (!canSpeak) return;
+const REMOTE_OK = "recollect.remoteVoice";
+
+/** A voice that runs on this device (localService), in the browser's language if there is one; else null. */
+function localVoice(): SpeechSynthesisVoice | null {
+  const vs = speechSynthesis.getVoices().filter((v) => v.localService);
+  const lang = navigator.language.toLowerCase();
+  return vs.find((v) => v.lang.toLowerCase() === lang) ?? vs.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2))) ?? vs[0] ?? null;
+}
+/** The person agreed that a speech service may read text aloud when this device has no voice of its own. */
+export const remoteVoiceOk = () => { try { return localStorage.getItem(REMOTE_OK) === "1"; } catch { return false; } };
+export const allowRemoteVoice = () => { try { localStorage.setItem(REMOTE_OK, "1"); } catch { /* private mode: this session only */ } };
+
+/**
+ * Read text aloud (cancels whatever was being read) with a voice on this device. Returns false, saying nothing, when
+ * only an online voice could read it (the text, which may hold names and captions, would go to the browser's speech
+ * service) and the person has not allowed that. The voice list can load late: listen for "voiceschanged".
+ */
+export function speak(text: string): boolean {
+  if (!canSpeak) return false;
   speechSynthesis.cancel();
+  const v = localVoice();
+  if (!v && !remoteVoiceOk()) return false;
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = navigator.language;
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = navigator.language;
   speechSynthesis.speak(u);
+  return true;
 }
 export const stopSpeaking = () => { if (canSpeak) speechSynthesis.cancel(); };
 

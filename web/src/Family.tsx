@@ -96,9 +96,29 @@ type Indiv = { xref: string; name: string; sex: "M" | "F" | null; birth_year: nu
 type Preview = { individuals: Indiv[]; families: number; warnings: string[] };
 type Choice = "new" | "skip" | { person_id: string };
 
+type GedText = { text: string; encoding?: "ansel" };
+
+/**
+ * A .ged file as text, by the character set its header names. ANSEL (older genealogy programs) is sent byte for byte
+ * (one char per byte) and decoded by the Worker; ANSI as Windows-1252; UTF-16 by its byte-order mark; else UTF-8.
+ */
+async function readGedcom(file: File): Promise<GedText> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (buf[0] === 0xff && buf[1] === 0xfe) return { text: new TextDecoder("utf-16le").decode(buf) };
+  if (buf[0] === 0xfe && buf[1] === 0xff) return { text: new TextDecoder("utf-16be").decode(buf) };
+  const head = String.fromCharCode(...buf.subarray(0, 4000));
+  const set = /\n\s*1\s+CHAR\s+(\S+)/i.exec(head)?.[1]?.toUpperCase();
+  if (set === "ANSEL") {
+    let text = "";
+    for (let i = 0; i < buf.length; i += 8192) text += String.fromCharCode(...buf.subarray(i, i + 8192));
+    return { text, encoding: "ansel" };
+  }
+  return { text: new TextDecoder(set === "ANSI" ? "windows-1252" : "utf-8").decode(buf) };
+}
+
 /** #/family-tree/import: read a .ged file, check each person against who is already here, then import. */
 export function GedcomImport() {
-  const [text, setText] = useState("");
+  const [text, setText] = useState<GedText>({ text: "" });
   const [pv, setPv] = useState<Preview | null>(null);
   const [ch, setCh] = useState<Record<string, Choice>>({});
   const [busy, setBusy] = useState(false);
@@ -110,9 +130,9 @@ export function GedcomImport() {
     if (!file) return;
     setBusy(true); setError(""); setPv(null);
     try {
-      const t = await file.text();
-      if (t.length > 5_000_000) throw new Error("that file is too big (5 MB at most)");
-      const r = await api<Preview>("POST", "/api/gedcom/preview", { text: t });
+      if (file.size > 5_000_000) throw new Error("that file is too big (5 MB at most)");
+      const t = await readGedcom(file);
+      const r = await api<Preview>("POST", "/api/gedcom/preview", t);
       setText(t); setPv(r);
       setCh(Object.fromEntries(r.individuals.map((i) => [i.xref, i.matches.length ? "skip" : "new"])));
     } catch (e2) { setError(`Could not read that file (${(e2 as Error).message})`); }
@@ -120,7 +140,7 @@ export function GedcomImport() {
   }
   async function run() {
     setBusy(true);
-    try { setDone(await api("POST", "/api/gedcom/import", { text, choices: ch })); setError(""); }
+    try { setDone(await api("POST", "/api/gedcom/import", { ...text, choices: ch })); setError(""); }
     catch (e) { setError(`The import did not work (${(e as Error).message})`); }
     finally { setBusy(false); }
   }
