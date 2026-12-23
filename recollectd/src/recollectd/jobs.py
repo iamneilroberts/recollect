@@ -1,5 +1,5 @@
 """Job runner: polls the Worker for jobs (parse_priors, parse_note, enrich, faces, match, group,
-ingest_upload, scenes, memories), runs them, posts the result."""
+ingest_upload, scenes, memories, restore, view_copy), runs them, posts the result."""
 import logging
 import threading
 import time
@@ -20,11 +20,12 @@ from recollectd.memories import memories
 from recollectd.priors import UsageLimit, parse_priors
 from recollectd.remote import Unreadable, ingest_upload
 from recollectd.remember import parse_note
+from recollectd.restore import Colorizer, restore_job, view_copy_job
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories"]
-LOCAL_KINDS = ["faces", "match", "group", "ingest_upload", "scenes"]  # no Claude needed: still claimed while the usage pause is on
+KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy"]
+LOCAL_KINDS = ["faces", "match", "group", "ingest_upload", "scenes", "restore", "view_copy"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
 
@@ -42,6 +43,7 @@ class JobRunner:
         self.analyzer = analyzer or (lambda im: facelib.analyze(im, cfg.data))
         self._store = store
         self._scene_store = None
+        self.colorizer = Colorizer(cfg.data / "models" / "colorization" / "eccv16.onnx")  # optional: skipped when missing
         self.stop = threading.Event()
 
     def _post(self, path: str, body: dict) -> dict:
@@ -107,6 +109,10 @@ class JobRunner:
                 result = self.noter(p)
             elif kind == "ingest_upload":
                 result = ingest_upload(self.up, p["upload_id"], self.cfg.work)
+            elif kind == "restore":
+                result = restore_job(self.up, p, self.cfg.work, self.colorizer)
+            elif kind == "view_copy":
+                result = view_copy_job(self.up, p, self.cfg.work)
             else:
                 result = self.handler(p.get("context", ""), p.get("creator", ""))
             outcome = ("result", {"claim_token": tok, "result": result})

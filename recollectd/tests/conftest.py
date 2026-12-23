@@ -26,6 +26,8 @@ class Fake:
         self.enrich_context = None  # body of /agent/enrich/context
         self.note_context = None  # body of /agent/notes/:id/context
         self.uploads = {}  # upload id -> (meta dict, file bytes) for /agent/uploads/:id[/file]
+        self.originals = {}  # photo id -> bytes of /agent/backup/original/:id
+        self.restore_put_status = 200  # 409: the restoration was dropped
 
 
 @pytest.fixture
@@ -43,6 +45,14 @@ def fake():
             u = re.fullmatch(r"/agent/uploads/([^/]+)(/file)?", self.path)
             if self.command == "GET" and u and u[2] and u[1] in st.uploads:
                 data = st.uploads[u[1]][1]
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            o = re.fullmatch(r"/agent/backup/original/([^/]+)", self.path)
+            if self.command == "GET" and o and o[1] in st.originals:
+                data = st.originals[o[1]]
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -75,6 +85,8 @@ def fake():
                 out = {"id": "01TEST", "status": "ready" if st.existing_ready else "uploading"}
             elif re.fullmatch(r"/agent/photos/01TEST/(original|web|thumb)", self.path):
                 out = {}
+            elif self.command == "PUT" and re.fullmatch(r"/agent/(restorations/[^/]+/(full|web|thumb)|photos/[^/]+/view)", self.path):
+                out, code = {"ok": True}, st.restore_put_status if "/restorations/" in self.path else 200
             elif self.path == "/agent/photos/01TEST/complete":
                 code = st.complete_status
                 out = {"id": "01TEST", "status": "ready", "sha256": st.complete_sha or st.sha}

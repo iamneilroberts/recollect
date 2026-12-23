@@ -35,6 +35,7 @@ import { homeApi } from "./home";
 import { commentsApi } from "./comments";
 import { familyApi } from "./family";
 import { petsApi } from "./pets";
+import { queueViewCopy, restoreAgent, restoreApi, restoreImg } from "./restore";
 
 type Vars = { email: string; role: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -117,6 +118,9 @@ app.route("/agent", backupAgent);
 app.route("/api", familyApi);
 app.route("/api", petsApi);
 app.route("/api", commentsApi);
+app.route("/api", restoreApi);
+app.route("/img", restoreImg);
+app.route("/agent", restoreAgent);
 
 // ---- browser routes ----
 
@@ -147,9 +151,9 @@ app.get("/api/photos", async (c) => {
 app.get("/img/:kind/:id", async (c) => {
   const { kind, id } = c.req.param();
   if (!["thumb", "web", "original"].includes(kind) || !ID_RE.test(id)) return c.notFound();
-  const row = await c.env.DB.prepare("SELECT ext, back_of FROM photos WHERE id = ? AND status = 'ready'")
+  const row = await c.env.DB.prepare("SELECT ext, back_of, view_copy FROM photos WHERE id = ? AND status = 'ready'")
     .bind(id)
-    .first<{ ext: string; back_of: string | null }>();
+    .first<{ ext: string; back_of: string | null; view_copy: number }>();
   if (!row) return c.notFound();
   const flags = await frontFlags(c.env.DB, id);
   if (!flags || !canSee(flags, c.get("email"), c.get("role"))) return c.notFound();
@@ -174,13 +178,19 @@ app.get("/img/:kind/:id", async (c) => {
     await audit(c.env.DB, c.get("email"), "download", "photo", id).run();
     return res;
   }
-  const key = kind === "original" ? `originals/${id}.${row.ext}` : `${kind}/${id}.webp`;
+  // browsers can't show TIFF: the in-app view gets the homelab's viewable copy (every pixel, no fixes), made on first ask
+  const tiffView = kind === "original" && row.ext === "tif";
+  if (tiffView && !row.view_copy) {
+    await queueViewCopy(c.env.DB, id).run();
+    return c.json({ error: "this scan is a TIFF file, which browsers can't show. A viewable copy is being made on the home computer; try again in a few minutes", state: "preparing" }, 409);
+  }
+  const key = tiffView ? `view/${id}.jpg` : kind === "original" ? `originals/${id}.${row.ext}` : `${kind}/${id}.webp`;
   const obj = await c.env.BUCKET.get(key);
   if (!obj) return c.notFound();
   if (kind === "original") await audit(c.env.DB, c.get("email"), "view_original", "photo", id).run();
   return new Response(obj.body, {
     headers: {
-      "Content-Type": kind === "original" ? EXT_TYPES[row.ext] : "image/webp",
+      "Content-Type": tiffView ? "image/jpeg" : kind === "original" ? EXT_TYPES[row.ext] : "image/webp",
       "Content-Length": String(obj.size),
       // ?v=<copies_v> makes the URL unique per copy, so it can be cached for good; without it always revalidate
       "Cache-Control": cache,

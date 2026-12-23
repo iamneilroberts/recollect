@@ -11,11 +11,12 @@ import { Linker } from "./records";
 import { applyScenesResult, queueScenes, validateScenesResult } from "./scenes";
 import { backfillStatements, nightOf } from "./backfill";
 import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals, validateProposals } from "./remember";
+import { checkRestoreResult, markRestoreFailed, restoreApplied, restoreStatements } from "./restore";
 import { checkIngestResult, dropStaging, ingestedStatement, markUploadFailed } from "./uploads";
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories"];
+export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
@@ -29,6 +30,8 @@ async function markJobFailed(db: D1Database, payload: string) {
   try {
     const p = JSON.parse(payload);
     if (p.upload_id) return void await markUploadFailed(db, p.upload_id);
+    if (p.restoration_id) return void await markRestoreFailed(db, p.restoration_id);
+    if (p.view_of) return; // a viewable copy: asked for again the next time someone opens the original
     if (p.note_id) return void await markRecordNoteFailed(db, p.note_id);
     if (Array.isArray(p.photo_ids))
       return void await db.prepare("UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?)) AND enrich_status = 'running'")
@@ -181,6 +184,18 @@ jobs.post("/:id/result", async (c) => {
   }
 
   const pl = JSON.parse(job.payload);
+  if (job.kind === "restore" || job.kind === "view_copy") {
+    const error = await checkRestoreResult(c.env, job.kind, pl, b.result);
+    if (error !== null) {
+      const r = await finish("failed", null, `invalid ${job.kind} result: ${error}`).run();
+      if (!r.meta.changes) return conflict(c);
+      await markJobFailed(db, job.payload);
+      return c.json({ error }, 422);
+    }
+    const [done] = await db.batch([finish("done", { width: b.result?.width ?? null, height: b.result?.height ?? null }, null), ...restoreStatements(db, job.kind, pl, b.result)]);
+    if (!done.meta.changes) return conflict(c);
+    return c.json({ ok: true, applied: await restoreApplied(c.env, job.kind, pl) });
+  }
   if (job.kind === "ingest_upload") {
     const error = await checkIngestResult(db, b.result);
     if (error !== null) {

@@ -44,6 +44,18 @@ def _dpi(im: Image.Image) -> int | None:
     return round(float(d[0]))
 
 
+def to_8bit(im: Image.Image) -> Image.Image:
+    """8-bit L or RGB with the same pixels. 16-bit greyscale (I;16, I) is scaled down, not clipped at 255. Keeps
+    im.info (dpi, icc_profile). Shared by ingest (prepare) and restoration, so both crop the same picture."""
+    if im.mode in ("I;16", "I;16B", "I;16L", "I"):
+        a = np.asarray(im, dtype=np.float64)
+        top = 65535.0 if a.max() > 255 else 255.0
+        out = Image.fromarray((a * 255 / top + .5).astype(np.uint8), "L")
+        out.info.update(im.info)
+        return out
+    return im if im.mode in ("L", "RGB") else im.convert("RGB")
+
+
 def find_box(im: Image.Image) -> tuple[int, int, int, int] | None:
     """Print bounding box via the calibration prep.py method, or None."""
     a = np.asarray(im.convert("RGB")).astype(float).mean(axis=2)
@@ -80,8 +92,7 @@ def prepare(src: Path, work_root: Path) -> Prepared:
     sha = hashlib.sha256(data).hexdigest()
     with Image.open(src) as im:
         im.load()
-        if im.mode not in ("L", "RGB"):
-            im = im.convert("RGB")
+        im = to_8bit(im)
         dpi = _dpi(im)
         w, h = im.size
         cropped = crop_to_print(im, dpi)

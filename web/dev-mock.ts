@@ -19,6 +19,11 @@ export function mockApi(): Plugin {
   const people: Pe[] = [];
   const faces: Fc[] = [];
   const stars = new Set<string>(); // #37: the dev user's starred photo ids
+  // #7 restoration: one row per request; the mock "homelab" finishes a request 3 s after it was made
+  type Rs = { id: string; photo_id: string; status: string; request: { fixes: string[]; base: string }; at: number };
+  const restorations: Rs[] = [];
+  const keptOf = new Map<string, string>(); // photo id -> kept restoration id
+  const isBw = (id: string) => Number(id.slice(1)) % 3 === 0;
   let myPerson: string | null = null;
   let fn = 0;
   const addPhoto = (batch_id: string, w: number, h: number, sideways = false, rotation = 0, year: number | null = null) => {
@@ -348,6 +353,8 @@ export function mockApi(): Plugin {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">${g}</svg>`;
   };
 
+  /** dev only: a restored copy is drawn brighter, with "restored" written on it */
+  const restoredSvg = (p: P, kind: string) => svg(p, kind).replace("40% 55%", isBw(p.id) ? "70% 50%" : "65% 58%").replace("</svg>", `<text x="8" y="40%" font-size="24" fill="#fff">restored</text></svg>`);
   const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p), caption: best(p, "caption")?.value ?? null, date_label: dateLabel(p), enrich_status: p.enrich_status ?? null, sensitive: sens.has(p.id) });
   /** dev only: word match on caption, date label, note and tagged names, like the Worker's search; null with no filters */
   // #15: a decade like "70s" / "1970s" comes out of the words; filler words are dropped (roughly as the Worker does)
@@ -767,7 +774,36 @@ export function mockApi(): Plugin {
           const p = photos.find((x) => x.id === r![2]);
           if (!p) return send({ error: "not found" }, 404);
           res.setHeader("content-type", "image/svg+xml");
-          return res.end(svg(p, r[1]));
+          return res.end(keptOf.has(p.id) && r[1] !== "original" ? restoredSvg(p, r[1]) : svg(p, r[1]));
+        }
+        // ---- #7 restoration ----
+        for (const x of restorations) if (x.status === "working" && Date.now() - x.at > 3000) x.status = "ready";
+        const rview = (x: Rs) => { const p = photos.find((q) => q.id === x.photo_id)!; const up = x.request.fixes.includes("upscale") ? 2 : 1; return { ...x, created_by: ME, created_at: x.at, error: null, width: (p.sideways ? p.h : p.w) * up, height: (p.sideways ? p.w : p.h) * up, settings: x.status === "ready" || x.status === "kept" ? { v: 1, base: x.request.base } : null }; };
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/restore(?:\/(undo)|\/(\w+)\/(keep|discard))?$/))) {
+          const pid = r[1], live = restorations.filter((x) => x.photo_id === pid && x.status !== "dropped").reverse();
+          if (m === "GET") { const k = live.find((x) => x.id === keptOf.get(pid)), c = live.find((x) => x.status !== "kept"); return send({ kept: k ? rview(k) : null, candidate: c ? rview(c) : null, bw: isBw(pid), fixes: ["dust", "fade", "colorize", "upscale"] }); }
+          if (r[2] === "undo") { if (!keptOf.has(pid)) return send({ error: "This photo already shows its plain copy." }, 409); restorations.find((x) => x.id === keptOf.get(pid))!.status = "dropped"; keptOf.delete(pid); photos.find((q) => q.id === pid)!.copies_v++; return send({ ok: true }); }
+          if (r[4]) {
+            const x = live.find((q) => q.id === r![3]);
+            if (!x) return send({ error: "not found" }, 404);
+            if (r[4] === "discard") { x.status = "dropped"; return send({ ok: true }); }
+            if (x.status !== "ready") return send({ error: "This restoration is not ready to keep." }, 409);
+            const old = keptOf.get(pid); if (old) restorations.find((q) => q.id === old)!.status = "dropped";
+            x.status = "kept"; keptOf.set(pid, x.id); photos.find((q) => q.id === pid)!.copies_v++;
+            return send({ ok: true });
+          }
+          if (body.fixes?.includes("colorize") && !isBw(pid)) return send({ error: "Colors can only be added to a black-and-white photo." }, 400);
+          for (const x of live) if (x.status !== "kept") x.status = "dropped";
+          const x: Rs = { id: `rs${restorations.length + 1}`, photo_id: pid, status: "working", request: { fixes: body.fixes ?? [], base: body.base ?? "enhanced" }, at: Date.now() };
+          restorations.push(x);
+          return send({ restoration: rview(x) });
+        }
+        if ((r = path.match(/^\/img\/restore\/(\w+)\/(before|after|full)$/))) {
+          const x = restorations.find((q) => q.id === r![1]), p = x && photos.find((q) => q.id === x.photo_id);
+          if (!p) return send({ error: "not found" }, 404);
+          if (r[2] === "full" && (sens.has(p.id) || egress(p.id) !== "allowed")) return send({ error: "someone in this photo does not allow it to leave", state: "blocked" }, 403);
+          res.setHeader("content-type", "image/svg+xml");
+          return res.end(r[2] === "before" ? svg(p, "web") : restoredSvg(p, "web"));
         }
         // ---- #38 hygiene, #26 bulk apply ----
         if (path === "/api/hygiene" && m === "GET") return send(hygiene());
