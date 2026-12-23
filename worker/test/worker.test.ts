@@ -2257,3 +2257,153 @@ describe("M5 notes: I remembered something", () => {
     expect((await call("/api/places", json({}, { name: "x" }))).status).toBe(401);
   });
 });
+
+// ---- #38 place and person hygiene, #26 bulk apply ----
+
+const newPerson = (body: Record<string, unknown>) => apiJson("/api/people", body);
+/** A face of this person on the photo, confirmed (by `by`) unless another status is given. */
+async function faceOf(photo: string, person: string | null, status = "confirmed", by: string | null = "neil@example.com") {
+  const id = newId();
+  await E.DB.prepare(
+    `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, match_score, confirmed_by, confirmed_at, created_at, updated_at)
+     VALUES (?, ?, 0.1, 0.1, 0.2, 0.2, 0.9, ?, ?, ?, ?, ?, 0, 0)`,
+  ).bind(id, photo, status, person, status === "confirmed" ? null : 0.7, status === "confirmed" ? by : null, status === "confirmed" ? 1 : null).run();
+  return id;
+}
+const newPlace = (body: Record<string, unknown>) => apiJson("/api/places", body);
+
+describe("#38 hygiene: likely duplicates", () => {
+  beforeEach(async () => { await E.DB.exec("DELETE FROM hygiene_dismissed;"); });
+
+  it("suggests place variants and same-name people; different towns, far-apart births and people seen together are not; Not the same is remembered", async () => {
+    const hosp = await newPlace({ name: "Providence Hospital", city: "Monroe", state: "Arizona" });
+    const hosp2 = await newPlace({ name: "Providence hospital in Monroe AZ" });
+    const nola = await newPlace({ city: "New Orleans", state: "Louisiana" });
+    const nola2 = await newPlace({ name: "New Orleans" });
+    await newPlace({ name: "Providence Hospital", city: "Pemberton", state: "Florida" }); // another town: never with the Monroe one
+    const addrA = await newPlace({ name: "Nana's", address: "12 Elm St.", city: "Thornton" });
+    const addrB = await newPlace({ name: "The old farm", address: "12 elm street", city: "Thornton" });
+    await newPlace({ name: "Lake house", city: "Dalton" });
+
+    const jon = await newPerson({ display_name: "Jon Smith", birth_year: 1951 });
+    const john = await newPerson({ display_name: "John Smith", birth_year: 1950 });
+    const kat = await newPerson({ display_name: "Kat" });
+    const katR = await newPerson({ display_name: "Kathleen", full_name: "Kat Rollins" });
+    await newPerson({ display_name: "John Smith", birth_year: 1990 }); // born 40 years apart from the other John Smith
+    const ann1 = await newPerson({ display_name: "Ann Lee" });
+    const ann2 = await newPerson({ display_name: "Ann Lee" });
+    const [p] = await mkPhotos(1);
+    await faceOf(p, ann1.id);
+    await faceOf(p, ann2.id); // both named in one photo: two people
+
+    const h = await apiJson("/api/hygiene");
+    const pairs = (l: any[]) => l.map((x) => [x.a.id, x.b.id].sort().join("|")).sort();
+    const want = (...xs: [string, string][]) => xs.map((x) => [...x].sort().join("|")).sort();
+    expect(pairs(h.places)).toEqual(want([hosp.id, hosp2.id], [nola.id, nola2.id], [addrA.id, addrB.id]));
+    expect(h.places.find((x: any) => x.a.id === addrA.id || x.b.id === addrA.id).reasons).toEqual(["same address"]);
+    expect(pairs(h.people)).toEqual(want([jon.id, john.id], [kat.id, katR.id]));
+    expect(h.people.find((x: any) => [x.a.id, x.b.id].includes(kat.id)).reasons[0]).toBe("“Kat” may be short for “Kat Rollins”");
+    expect(await apiJson("/api/hygiene/count")).toEqual({ places: 3, people: 2, total: 5 });
+
+    expect((await api("/api/hygiene/dismiss", { kind: "person", a: kat.id, b: kat.id })).status).toBe(400);
+    expect((await api("/api/hygiene/dismiss", { kind: "person", a: katR.id, b: kat.id })).status).toBe(200);
+    expect(await apiJson("/api/hygiene/count")).toEqual({ places: 3, people: 1, total: 4 });
+  });
+});
+
+describe("#38 merges keep confirmed facts, provenance and privacy", () => {
+  it("place merge: a person's locked value stays the person's and locked, an AI value stays AI, both now read the kept place", async () => {
+    const [mine, ai] = await mkPhotos(2);
+    await editField(mine, { field: "place", value: { name: "Providence hospital in Monroe AZ", city: null, state: null, country: null } });
+    await enrichOnce([ai], () => ({ place: F({ name: "Providence hospital in Monroe AZ", city: null, state: null, country: null }) }));
+    const keep = await newPlace({ name: "Providence Hospital", city: "Monroe", state: "Arizona" });
+    const from = (await shownPlace(mine)).ref_id;
+    expect((await shownPlace(ai)).ref_id).toBe(from);
+    await apiJson(`/api/places/${from}/merge`, { into: keep.id });
+    expect(await shownPlace(mine)).toMatchObject({ ref_id: keep.id, source: "user", locked: true, value: { name: "Providence Hospital", city: "Monroe" } });
+    expect(await shownPlace(ai)).toMatchObject({ ref_id: keep.id, source: "claude", locked: false });
+  });
+
+  it("person merge: faces keep their status and who confirmed them; the stricter sharing choice, the sign-in, steward, overrides and notes carry over", async () => {
+    await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('kat@example.com', 'member', 0), ('sal@example.com', 'member', 0)").run();
+    const keep = await newPerson({ display_name: "Kathleen", birth_year: 1968 });
+    const dup = await newPerson({ display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife" });
+    await api(`/api/people/${keep.id}`, { egress_pref: "allow" }, "PATCH");
+    await api(`/api/people/${dup.id}`, { egress_pref: "never" }, "PATCH");
+    await api("/api/users/kat@example.com", { person_id: dup.id }, "PATCH");
+    const [p1, p2, p3] = await mkPhotos(3);
+    const f1 = await faceOf(p1, dup.id, "confirmed", "sal@example.com");
+    const f2 = await faceOf(p2, dup.id, "suggested", null);
+    const f3 = await faceOf(p3, keep.id, "suggested", null); // a person said this face is not Kat
+    await E.DB.prepare("INSERT INTO face_rejections (face_id, person_id, created_at) VALUES (?, ?, 0)").bind(f3, dup.id).run();
+    await E.DB.prepare("INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at) VALUES (?, ?, 'deny', 'kat@example.com', 0), (?, ?, 'allow', 'neil@example.com', 0)")
+      .bind(p1, dup.id, p1, keep.id).run();
+    await api("/api/notes", { target_type: "person", target_id: dup.id, text: "loved the beach" });
+
+    // a member who decides only for one of them may not merge; an admin may
+    expect((await call(`/api/people/${dup.id}/merge`, json(await asUser("kat@example.com"), { into: keep.id }))).status).toBe(403);
+    expect((await api(`/api/people/${dup.id}/merge`, { into: dup.id })).status).toBe(400);
+    const m = await apiJson(`/api/people/${dup.id}/merge`, { into: keep.id });
+    expect(m).toMatchObject({ id: keep.id, display_name: "Kathleen", full_name: "Kat Rollins", nicknames: ["Kat", "Katty"], relation_to_me: "wife", birth_year: 1968, egress_pref: "never" });
+    expect(await E.DB.prepare("SELECT id FROM people WHERE id = ?").bind(dup.id).first()).toBeNull();
+    const face = (id: string) => E.DB.prepare("SELECT status, person_id, confirmed_by FROM faces WHERE id = ?").bind(id).first();
+    expect(await face(f1)).toEqual({ status: "confirmed", person_id: keep.id, confirmed_by: "sal@example.com" });
+    expect(await face(f2)).toMatchObject({ status: "suggested", person_id: keep.id });
+    expect(await face(f3)).toMatchObject({ status: "unknown", person_id: null });
+    expect((await E.DB.prepare("SELECT person_id FROM users WHERE email = 'kat@example.com'").first()).person_id).toBe(keep.id);
+    expect((await E.DB.prepare("SELECT decision FROM egress_overrides WHERE photo_id = ? AND person_id = ?").bind(p1, keep.id).first()).decision).toBe("deny");
+    expect((await apiJson(`/api/notes?target_type=person&target_id=${keep.id}`)).notes.length).toBe(1);
+    expect((await E.DB.prepare("SELECT action FROM audit_log WHERE action = 'person_merge'").first())).toBeTruthy();
+    // two people with their own sign-ins are never merged
+    const sal = await newPerson({ display_name: "Sal" });
+    await api("/api/users/sal@example.com", { person_id: sal.id }, "PATCH");
+    expect((await api(`/api/people/${sal.id}/merge`, { into: keep.id })).status).toBe(409);
+  });
+});
+
+describe("#26 bulk apply to selected photos", () => {
+  it("fills empty and AI values as a person's; leaves a different value a person confirmed and lists it; overwrite is per photo", async () => {
+    const [empty, ai, mine, same] = await mkPhotos(4);
+    const lake = { name: "Lake house", city: "Dalton", state: "Arizona", country: null };
+    await enrichOnce([ai], () => ({ place: F({ name: "Beach", city: "Gulf Shores", state: "Arizona", country: null }), description: F("a beach day") }));
+    await editField(mine, { field: "place", value: { name: "Grandma's house", city: "Thornton", state: "Arizona", country: null } });
+    await editField(same, { field: "place", value: lake });
+    const ids = [empty, ai, mine, same];
+    const r = await apiJson("/api/photos/bulk", { photo_ids: ids, place: lake, description: "1994 lake trip", date_earliest: "1994-06-01", date_latest: "1994-08-31" });
+    expect(r.applied).toEqual({ date: 4, place: 2, event: 0, description: 4, person: 0 });
+    expect(r.unchanged).toBe(1);
+    expect(r.conflicts).toEqual([{ photo_id: mine, field: "place", current: expect.objectContaining({ name: "Grandma's house" }), photo: expect.objectContaining({ id: mine }) }]);
+    for (const id of [empty, ai, same]) expect(await shownPlace(id)).toMatchObject({ source: "user", locked: true, value: { name: "Lake house" } });
+    expect((await shownPlace(mine)).value.name).toBe("Grandma's house");
+    expect((await detail(ai)).shown.description).toMatchObject({ value: "1994 lake trip", source: "user", locked: true });
+    expect((await placeRows()).filter((p: any) => p.name === "Lake house").length).toBe(1); // one record for every photo
+
+    // the person picks "use the new one" for that photo
+    const o = await apiJson("/api/photos/bulk", { photo_ids: [mine], place: lake, overwrite: [mine] });
+    expect([o.applied.place, o.conflicts]).toEqual([1, []]);
+    expect((await shownPlace(mine)).value.name).toBe("Lake house");
+    // a second run changes nothing and lists nothing
+    const again = await apiJson("/api/photos/bulk", { photo_ids: ids, place: lake, description: "1994 lake trip" });
+    expect([again.applied.place, again.applied.description, again.unchanged, again.conflicts]).toEqual([0, 0, 8, []]);
+    // a different locked date is a conflict too
+    const d = await apiJson("/api/photos/bulk", { photo_ids: [empty], date_earliest: "1995-01-01", date_latest: "1995-12-31" });
+    expect(d.conflicts.map((x: any) => [x.field, x.current])).toEqual([["date", ["1994-06-01", "1994-08-31"]]]);
+
+    for (const bad of [{ photo_ids: [] }, { photo_ids: ids }, { photo_ids: ids, date_earliest: "1995-01-01" }, { photo_ids: ids, place: lake, place_id: "0".repeat(26) },
+      { photo_ids: ids, event_id: "0".repeat(26) }, { photo_ids: ids, person_id: "0".repeat(26) }, { photo_ids: ids, mood: "x" }])
+      expect((await api("/api/photos/bulk", bad)).status).toBe(400);
+  });
+
+  it("tags a person on every photo once, as a person's tag for the whole photo; their sharing choice then applies", async () => {
+    const ruby = await newPerson({ display_name: "Ruby" });
+    await api(`/api/people/${ruby.id}`, { egress_pref: "never" }, "PATCH");
+    const [a, b] = await mkPhotos(2);
+    await faceOf(a, ruby.id);
+    const r = await apiJson("/api/photos/bulk", { photo_ids: [a, b], person_id: ruby.id });
+    expect([r.applied.person, r.unchanged]).toEqual([1, 1]);
+    expect(await E.DB.prepare("SELECT x, y, w, h, status, manual, confirmed_by FROM faces WHERE photo_id = ?").bind(b).first())
+      .toEqual({ x: 0, y: 0, w: 1, h: 1, status: "confirmed", manual: 1, confirmed_by: "neil@example.com" });
+    expect((await row(b)).identified_count).toBe(1);
+    expect((await apiJson(`/api/photos/${b}/egress`)).state).toBe("blocked");
+  });
+});
