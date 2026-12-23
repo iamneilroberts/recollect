@@ -1373,3 +1373,24 @@ describe("M3 lists", () => {
     expect((await row(back)).enrich_status).toBeNull();
   });
 });
+
+describe("M3 batch context is a starting guess", () => {
+  it("an AI date inside the batch's range and an AI place that adds to the batch's show instead; outside, the batch shows", async () => {
+    const [a, b] = await mkPhotos(2);
+    const prior = (id: string, field: string, value: unknown) =>
+      E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, ?, ?, 'batch_context', 'proposed', 0, 0)")
+        .bind(id, field, JSON.stringify(value)).run();
+    for (const id of [a, b]) {
+      await prior(id, "date_earliest", "1990-01-01");
+      await prior(id, "date_latest", "1999-12-31");
+      await prior(id, "place", { name: null, city: "Monroe", state: "Arizona", country: null });
+    }
+    await enrichOnce([a, b], (id: string) => id === a
+      ? { date_earliest: F("1997-01-01"), date_latest: F("1997-01-31"), place: F({ name: "Grandma's house", city: "Monroe", state: "Arizona", country: null }) }
+      : { date_earliest: F("1985-01-01"), date_latest: F("1986-12-31"), place: F({ name: "Lake house", city: "Dalton", state: "Arizona", country: null }) });
+    const da = await detail(a), db = await detail(b);
+    expect([da.shown.date_earliest.value, da.shown.date_latest.value, da.shown.date_earliest.source]).toEqual(["1997-01-01", "1997-01-31", "claude"]);
+    expect(da.shown.place).toMatchObject({ value: { name: "Grandma's house", city: "Monroe" }, source: "claude" });
+    expect([db.shown.date_earliest.value, db.shown.date_earliest.source, db.shown.place.source]).toEqual(["1990-01-01", "batch_context", "batch_context"]);
+  });
+});

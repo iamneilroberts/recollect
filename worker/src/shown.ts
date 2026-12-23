@@ -27,13 +27,43 @@ export async function liveAssertions(db: D1Database, photoIds: string[], fields?
   return results;
 }
 
-/** The winner of each (photo, field) among the given rows. */
+type Place = { name?: string | null; city?: string | null; state?: string | null; country?: string | null };
+
+/** b's non-null parts all agree with a, and b adds at least one part a lacks. */
+function refinesPlace(a: Place | null, b: Place | null): boolean {
+  if (!a || !b) return false;
+  const keys = ["name", "city", "state", "country"] as const;
+  const norm = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : null);
+  return keys.every((k) => !norm(a[k]) || norm(a[k]) === norm(b[k])) && keys.some((k) => !norm(a[k]) && norm(b[k]));
+}
+
+/**
+ * The winner of each (photo, field) among the given rows. A batch's context is a starting guess: when an AI value
+ * narrows it (a date range inside the batch's range, a place that agrees with the batch's and adds detail), the
+ * narrower value shows instead. Locked values and a person's own values are never displaced.
+ */
 export function resolve(rows: AssertionRow[]): Map<string, Record<string, Shown>> {
   const win = new Map<string, AssertionRow>();
+  const ai = new Map<string, AssertionRow>(); // best claude row per (photo, field)
   for (const r of rows) {
     const k = `${r.subject_id}|${r.field}`;
     const cur = win.get(k);
     if (!cur || better(r, cur) < 0) win.set(k, r);
+    if (r.source === "claude") { const a = ai.get(k); if (!a || better(r, a) < 0) ai.set(k, r); }
+  }
+  const isBatch = (r: AssertionRow | undefined) => !!r && r.source === "batch_context" && !r.locked;
+  for (const photo of new Set(rows.map((r) => r.subject_id))) {
+    const lo = win.get(`${photo}|date_earliest`), hi = win.get(`${photo}|date_latest`);
+    const alo = ai.get(`${photo}|date_earliest`), ahi = ai.get(`${photo}|date_latest`);
+    if (isBatch(lo) && isBatch(hi) && alo && ahi) {
+      const [bl, bh, cl, ch] = [lo!, hi!, alo, ahi].map((r) => parse(r.value) as string);
+      if (cl >= bl && ch <= bh && cl <= ch && (cl !== bl || ch !== bh)) {
+        win.set(`${photo}|date_earliest`, alo);
+        win.set(`${photo}|date_latest`, ahi);
+      }
+    }
+    const pl = win.get(`${photo}|place`), apl = ai.get(`${photo}|place`);
+    if (isBatch(pl) && apl && refinesPlace(parse(pl!.value), parse(apl.value))) win.set(`${photo}|place`, apl);
   }
   const out = new Map<string, Record<string, Shown>>();
   for (const r of win.values()) {
