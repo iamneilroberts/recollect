@@ -686,3 +686,34 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .fs .fsbar { display:flex; position:absolute; top:calc(.5rem + env(safe-area-inset-top)); right:calc(.5rem + env(safe-area-inset-right)); z-index:4; align-items:center; gap:.5rem; color:#f1ebe2; }
 .fsbar span { padding:.35rem .8rem; border-radius:999px; background:rgba(27,24,21,.86); font-size:.95rem; }
 .fsbar button { width:2.75rem; height:2.75rem; display:flex; align-items:center; justify-content:center; border:0; border-radius:999px; background:rgba(27,24,21,.86); color:#f1ebe2; cursor:pointer; }
+/* phone library (issue #1 step 3, mockup library-tray-mobile): hold a tile to start selecting, a check circle on every
+   tile while selecting, Done in place of Select, and a dark tray above the tab bar in place of the select bar.
+   Wider screens keep the select bar; the tray and Done are hidden there. */
+.tray, .tools .done { display:none; }
+@media (max-width:699px) {
+  .tools .hint, .selbar { display:none; }
+  .tools .done { display:inline-block; }
+  .sbar .tools:has(.done) { flex-basis:auto; order:0; }
+  .grid .cell { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+  body:has(.tray) .cell[aria-pressed]::after { content:""; position:absolute; top:6px; right:6px; width:26px; height:26px; border:2px solid #faf7f2; border-radius:50%; background:rgba(42,36,32,.3); display:flex; align-items:center; justify-content:center; font-size:.9rem; font-weight:700; }
+  body:has(.tray) .cell[aria-pressed="true"]::after { content:"✓"; background:var(--primary); border-color:var(--primary); color:var(--on-primary); }
+  .tray { display:block; position:fixed; left:0; right:0; bottom:0; z-index:10; padding:6px 12px calc(10px + env(safe-area-inset-bottom)); border-radius:18px 18px 0 0; background:#2a2420; color:#f1ebe2; box-shadow:0 -6px 20px rgba(42,36,32,.25); }
+  .tray .grab { display:block; width:40px; height:5px; margin:0 auto 2px; border-radius:999px; background:#8c8177; }
+  .trayhead { display:flex; align-items:center; }
+  .trayhead strong { margin-right:auto; font:600 1.25rem/1.2 var(--font-head); }
+  .trayhead button { min-height:2.75rem; padding:0 .5rem; border:0; background:none; color:inherit; font:inherit; text-decoration:underline; cursor:pointer; }
+  .traythumbs { display:flex; gap:6px; min-height:40px; overflow-x:auto; margin:0 0 8px; padding:0; list-style:none; scrollbar-width:none; }
+  .traythumbs li { flex:none; width:40px; height:40px; overflow:hidden; border-radius:3px; background:#3a332d; }
+  .traythumbs img { display:block; width:100%; height:100%; object-fit:cover; }
+  .traythumbs .sens-label { display:none; }
+  .trayacts { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:4px; }
+  .trayacts button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; min-height:56px; padding:4px 2px; border:0; border-radius:10px; background:none; color:inherit; font:inherit; font-size:.8125rem; line-height:1.15; cursor:pointer; }
+  .trayacts button.on { background:#e8a06a; color:#1b1815; font-weight:700; }
+  .trayacts button:disabled { opacity:.4; cursor:default; }
+  .trayacts svg { width:22px; height:22px; flex:none; }
+  body:has(.tray) { padding-bottom:calc(11.5rem + env(safe-area-inset-bottom)); }
+}
+@media (max-width:640px) {
+  .tray { bottom:calc(var(--tabbar) + env(safe-area-inset-bottom)); padding-bottom:10px; }
+  body:has(.tray) { padding-bottom:calc(var(--tabbar) + 11.5rem + env(safe-area-inset-bottom)); }
+}
