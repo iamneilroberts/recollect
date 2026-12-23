@@ -104,9 +104,9 @@ def validate(p) -> dict:
     return p
 
 
-def _claude_cmd(system: str) -> list[str]:
-    return [os.environ.get("RECOLLECT_CLAUDE_BIN", "claude"), "-p", "--model", "sonnet", "--tools", "",
-            "--output-format", "json", "--json-schema", json.dumps(SCHEMA), "--no-session-persistence",
+def _claude_cmd(system: str, schema: dict = SCHEMA, tools: str = "") -> list[str]:
+    return [os.environ.get("RECOLLECT_CLAUDE_BIN", "claude"), "-p", "--model", "sonnet", "--tools", tools,
+            "--output-format", "json", "--json-schema", json.dumps(schema), "--no-session-persistence",
             "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "dontAsk",
             "--system-prompt", system]
 
@@ -128,13 +128,14 @@ def _parse_reset(text: str) -> int | None:
 LIMIT_RE = re.compile(r"usage limit|hit your limit|limit reached|rate.?limit|out of (extra )?usage", re.I)
 
 
-def _call(stdin: str, system: str) -> object:
+def _call(stdin: str, system: str, schema: dict = SCHEMA, tools: str = "", cwd=None,
+          timeout: int = TIMEOUT_S) -> object:
     """One claude -p call; returns the structured output (or parsed result text)."""
     try:
-        cp = subprocess.run(_claude_cmd(system), input=stdin, capture_output=True, text=True,
-                            timeout=TIMEOUT_S, env=_env())
+        cp = subprocess.run(_claude_cmd(system, schema, tools), input=stdin, capture_output=True, text=True,
+                            timeout=timeout, env=_env(), cwd=cwd)
     except subprocess.TimeoutExpired:
-        raise ClaudeError(f"claude timed out after {TIMEOUT_S}s")
+        raise ClaudeError(f"claude timed out after {timeout}s")
     try:
         out = json.loads(cp.stdout)
     except ValueError:

@@ -20,6 +20,7 @@ class Fake:
         self.photo_meta = {}  # photo id -> /agent/photos/:id body
         self.web = b""        # bytes of /agent/photos/:id/web
         self.labels = {"people": [], "confirmed": [], "rejected": [], "open": []}
+        self.enrich_context = None  # body of /agent/enrich/context
 
 
 @pytest.fixture
@@ -43,6 +44,8 @@ def fake():
                 return
             if self.command == "GET" and m:
                 out = st.photo_meta[m[1]]
+            elif self.command == "GET" and self.path.startswith("/agent/enrich/context?"):
+                out = st.enrich_context
             elif self.command == "GET" and self.path == "/agent/faces/labels":
                 out = st.labels
             elif self.path == "/agent/photos":
@@ -54,7 +57,9 @@ def fake():
                 code = st.complete_status
                 out = {"id": "01TEST", "status": "ready", "sha256": st.complete_sha or st.sha}
             elif self.path == "/agent/jobs/next":
-                out = {"job": st.jobs.pop(0) if st.jobs else None}
+                kinds = json.loads(body).get("kinds") or []
+                i = next((i for i, j in enumerate(st.jobs) if j.get("kind", "parse_priors") in kinds), None)
+                out = {"job": st.jobs.pop(i) if i is not None else None}
             elif re.fullmatch(r"/agent/jobs/[^/]+/(heartbeat|result|fail)", self.path):
                 out = {"ok": True}
             else:
@@ -90,6 +95,7 @@ def fake_claude(tmp_path, monkeypatch):
     script = tmp_path / "claude"
     script.write_text(f"""#!/bin/bash
 echo "$@" >> {tmp_path}/argv.log
+ls >> {tmp_path}/cwd.log
 cat >> {tmp_path}/stdin.log
 echo "---" >> {tmp_path}/stdin.log
 sleep "$(cat {tmp_path}/sleep 2>/dev/null || echo 0)"
@@ -108,6 +114,8 @@ cat "$f"
             (tmp_path / "sleep").write_text(str(sleep))
         def stdin(self):
             return (tmp_path / "stdin.log").read_text()
+        def cwd_files(self):
+            return (tmp_path / "cwd.log").read_text().split()
         def argv(self):
             return (tmp_path / "argv.log").read_text()
         def calls(self):
