@@ -64,10 +64,12 @@ export function useSelection() {
   return { on, setOn, picked, setPicked, toggle, stop };
 }
 
-/** The Select button, and while selecting: count, Select all, Cancel, and the move bar. */
+/** The Select button, and while selecting: a bar fixed at the bottom with the count, Select all, Cancel, and
+ * Add to album / Move to batch (each opens a small sheet) / Re-check. */
 export function SelectTools({
   sel, allIds, exclude, onMoved, children,
 }: { sel: ReturnType<typeof useSelection>; allIds: string[]; exclude?: string; onMoved: (note: string) => void; children?: React.ReactNode }) {
+  const [sheet, setSheet] = useState<"album" | "move" | null>(null);
   if (!sel.on)
     return (
       <div className="tools">
@@ -77,41 +79,44 @@ export function SelectTools({
         {children}
       </div>
     );
+  const ids = [...sel.picked];
+  const done = (note: string) => {
+    setSheet(null);
+    sel.stop();
+    onMoved(note);
+  };
+  const n = ids.length;
   return (
-    <div className="tools selecting">
-      <span>{sel.picked.size} selected</span>
-      <button className="big" onClick={() => sel.setPicked(new Set(allIds))}>
-        Select all
-      </button>
-      <button className="big" onClick={sel.stop}>
-        Cancel
-      </button>
-      <button
-        className="big"
-        disabled={!sel.picked.size}
-        onClick={async () => {
-          const ids = [...sel.picked];
-          sel.stop();
-          onMoved(await recheck({ photo_ids: ids }));
-        }}
-      >
-        Re-check
-      </button>
-      <AlbumBar
-        ids={[...sel.picked]}
-        onDone={(note) => {
-          sel.stop();
-          onMoved(note);
-        }}
-      />
-      <MoveBar
-        ids={[...sel.picked]}
-        exclude={exclude}
-        onDone={(note) => {
-          sel.stop();
-          onMoved(note);
-        }}
-      />
-    </div>
+    <>
+      <div className="tools">
+        <p className="hint">Tap photos to select them.</p>
+      </div>
+      <div className="selbar">
+        <div className="row">
+          <span className="count">{n} selected</span>
+          <button className="big" onClick={() => sel.setPicked(new Set(allIds))}>Select all</button>
+          <button className="big" onClick={() => { setSheet(null); sel.stop(); }}>Cancel</button>
+        </div>
+        <div className="row acts">
+          <button className="big" disabled={!n} onClick={() => setSheet("album")}>Add to album</button>
+          <button className="big" disabled={!n} onClick={() => setSheet("move")}>Move to batch</button>
+          <button className="big" disabled={!n} onClick={async () => { sel.stop(); onMoved(await recheck({ photo_ids: ids })); }}>Re-check</button>
+        </div>
+      </div>
+      {sheet && (
+        <div className="backdrop" onClick={() => setSheet(null)}>
+          <div className="sheet" role="dialog" aria-label={sheet === "album" ? "Add to album" : "Move to batch"} onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <div>
+                <strong>{sheet === "album" ? "Add to an album" : "Move to another batch"}</strong>
+                <p className="sub">{n} photo{n === 1 ? "" : "s"}</p>
+              </div>
+              <button className="close-x" onClick={() => setSheet(null)} aria-label="Close">×</button>
+            </div>
+            {sheet === "album" ? <AlbumBar ids={ids} onDone={done} /> : <MoveBar ids={ids} exclude={exclude} onDone={done} />}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

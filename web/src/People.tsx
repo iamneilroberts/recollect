@@ -97,10 +97,10 @@ export function Person({ id }: { id: string }) {
       setError(`Could not change that (${(e as Error).message})`);
     }
   }
-  async function bulk(action: "confirm" | "reject") {
+  async function bulk(action: "confirm" | "reject", face_ids = [...picked]) {
     setBusy(true);
     try {
-      await api("POST", "/api/faces/bulk", { face_ids: [...picked], action });
+      await api("POST", "/api/faces/bulk", { face_ids, action });
       setPicked(new Set());
       await load(false);
     } catch (e) {
@@ -122,17 +122,6 @@ export function Person({ id }: { id: string }) {
       <p><a href="#/people">← All people</a></p>
       <h2>{d.person?.display_name ?? d.display_name}</h2>
       {error && <p className="error">{error}</p>}
-
-      {/* linking an account to a person is admin-only: it decides who can approve sharing for them */}
-      {(admin || mine === d.id || mine === id) && (
-        <section className="card">
-          {mine === d.id || mine === id ? (
-            <p>This is you.{admin && <> <button className="big" onClick={() => setMe(false)}>This isn't me</button></>}</p>
-          ) : (
-            <button className="big" onClick={() => setMe(true)} disabled={mine === undefined}>This is me</button>
-          )}
-        </section>
-      )}
 
       <section>
         <h3>Timeline</h3>
@@ -169,6 +158,10 @@ export function Person({ id }: { id: string }) {
                   <FaceCrop crop={t} className="fill" />
                 </button>
                 <span className="sub">{basisText(t.match_basis)}</span>
+                <span className="row yn">
+                  <button className="big" disabled={busy} onClick={() => bulk("confirm", [t.face_id])} aria-label={`Yes, this is ${name}`}>Yes</button>
+                  <button className="big" disabled={busy} onClick={() => bulk("reject", [t.face_id])} aria-label={`No, not ${name}`}>No</button>
+                </span>
                 <a href={`#/photo/${t.photo_id}`} onClick={() => setPhotoList(d.suggested.map((x) => x.photo_id))}>View photo</a>
               </div>
             ))}
@@ -180,6 +173,14 @@ export function Person({ id }: { id: string }) {
 
       <form className="card" onSubmit={save}>
         <h3>About {name}</h3>
+        {/* linking an account to a person is admin-only: it decides who can approve sharing for them */}
+        {(admin || mine === d.id || mine === id) && (
+          mine === d.id || mine === id ? (
+            <p>This is you.{admin && <> <button type="button" className="big" onClick={() => setMe(false)}>This isn't me</button></>}</p>
+          ) : (
+            <button type="button" className="big" onClick={() => setMe(true)} disabled={mine === undefined}>This is me</button>
+          )
+        )}
         <label>Name<input value={f.display_name} onChange={set("display_name")} required maxLength={100} /></label>
         <label>Full name<input value={f.full_name} onChange={set("full_name")} maxLength={200} /></label>
         <label>Nicknames (separate with commas)<input value={f.nicknames} onChange={set("nicknames")} /></label>

@@ -72,7 +72,7 @@ export function Gallery() {
             aria-label={sel.on ? "Select photo" : "Open photo"}
             aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
           >
-            <TileBody p={p}>{!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}</TileBody>
+            <TileBody p={p}>{!!p.unidentified_count && <span className="chip">{p.unidentified_count} to name</span>}</TileBody>
           </button>
         ))}
       </main>

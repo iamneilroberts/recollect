@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, imgUrl, recheck, setPhotoList, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
-import { TileBody } from "./Details";
+import { dateText, TileBody } from "./Details";
 import { SelectTools, useSelection } from "./Move";
 import { NoteBox } from "./Note";
 
@@ -21,6 +21,7 @@ export function Batch({ id }: { id: string }) {
   const [msg, setMsg] = useState("");
   const sel = useSelection();
   const [note, setNote] = useState("");
+  const [editAbout, setEditAbout] = useState(false);
 
   const fail = (what: string) => (e: Error) => setError(`${what} (${e.message})`);
 
@@ -138,6 +139,15 @@ export function Batch({ id }: { id: string }) {
 
   if (!batch) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
   const isUnsorted = batch.id === "unsorted";
+  // while scanning, the About and "What we know" forms fold into one line
+  const folded = batch.active && !editAbout;
+  const pl = batch.priors?.place;
+  const known = [
+    [pl?.city || pl?.name, pl?.state].filter(Boolean).join(", "),
+    dateText(batch.priors?.date_earliest, batch.priors?.date_latest),
+    batch.priors?.event,
+    (batch.priors?.people ?? []).map((p) => (p.relation ? `${p.name} (${p.relation})` : p.name)).join(", "),
+  ].filter(Boolean).join(" · ");
 
   return (
     <main className="page">
@@ -176,7 +186,7 @@ export function Batch({ id }: { id: string }) {
             <div className="card actions">
               <p className="sub">Latest scan</p>
               <img className="latest" src={imgUrl("thumb", newest)} style={{ transform: `rotate(${newest.rotation}deg)` }} alt="" />
-              <div className="row">
+              <div className="row scanacts">
                 <button className="big" onClick={() => patchPhoto(newest.id, { rotation: (newest.rotation + 90) % 360 })}>
                   ↻ Rotate
                 </button>
@@ -252,14 +262,14 @@ export function Batch({ id }: { id: string }) {
                 >
                   <TileBody p={p}>
                     {hasBack.has(p.id) && <span className="badge">+ back</span>}
-                    {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
+                    {!!p.unidentified_count && <span className="chip">{p.unidentified_count} to name</span>}
                   </TileBody>
                 </button>
               ) : (
                 <a key={p.id} className="cell cap" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(shown.map((x) => x.id))}>
                   <TileBody p={p}>
                     {hasBack.has(p.id) && <span className="badge">+ back</span>}
-                    {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
+                    {!!p.unidentified_count && <span className="chip">{p.unidentified_count} to name</span>}
                   </TileBody>
                 </a>
               ),
@@ -269,7 +279,15 @@ export function Batch({ id }: { id: string }) {
         </section>
       )}
 
-      {!isUnsorted && (
+      {!isUnsorted && folded && (
+        <section className="card">
+          <p className="topline">
+            {parsing ? "Reading your description…" : known || "Nothing about this batch yet."}{" "}
+            <button className="linkish" onClick={() => setEditAbout(true)}>Edit</button>
+          </p>
+        </section>
+      )}
+      {!isUnsorted && !folded && (
         <>
           <section className="card">
             <h3>About this batch</h3>

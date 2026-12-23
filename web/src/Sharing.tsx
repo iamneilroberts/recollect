@@ -7,9 +7,15 @@ const said = (p: EgressPerson) =>
   p.override === "allow" ? "said yes for this photo" : p.override === "deny" ? "said no for this photo"
   : p.decision === "ask" ? "wants to be asked" : p.decision === "never" ? "never shares" : "allows sharing";
 
-/** Who is in this photo and whether each lets it leave the vault; Allow / Deny for this photo where you may decide. */
+const and = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+/** Someone who wants to be asked and has no yes or no for this photo yet. */
+const waiting = (p: EgressPerson) => !p.override && p.decision === "ask";
+
+/** Who is in this photo and whether each lets it leave the vault. Allow / Deny show where your OK is needed;
+ * anywhere else you may decide, behind a small "Change". */
 export function PhotoSharing({ id }: { id: string }) {
   const [e, setE] = useState<PhotoEgress | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -30,16 +36,25 @@ export function PhotoSharing({ id }: { id: string }) {
   }
 
   if (!e) return error ? <p className="error">{error}</p> : null;
+  const mine = e.people.filter((p) => p.can_edit && waiting(p)).map((p) => p.name);
+  const others = e.people.filter(waiting).map((p) => p.name);
+  const head = e.state !== "pending" ? STATE[e.state] : mine.length ? `Waiting for your OK for ${and(mine)}` : others.length ? `Waiting for an OK for ${and(others)}` : STATE.pending;
   return (
     <section className="card sharing">
-      <h3>Sharing: {STATE[e.state]}</h3>
+      <h3>{head}</h3>
       {e.people.length === 0 && <p className="sub">No one is tagged, so links can show it.</p>}
       {error && <p className="error">{error}</p>}
       <ul className="eglist">
         {e.people.map((p) => (
           <li key={p.person_id}>
             <span><strong>{p.name}</strong> <span className="sub">{said(p)}</span></span>
-            {p.can_edit && (
+            {p.can_edit && !waiting(p) && !open.has(p.person_id) && (
+              <span className="row">
+                <button className="linkish" onClick={() => setOpen((s) => new Set(s).add(p.person_id))}>Change</button>
+                {p.override && <button className="linkish" disabled={busy} onClick={() => decide(p.person_id, null)}>Use their usual setting ({PREF[p.pref]})</button>}
+              </span>
+            )}
+            {p.can_edit && (waiting(p) || open.has(p.person_id)) && (
               <span className="row">
                 <button className={"big" + (p.override === "allow" ? " primary" : "")} disabled={busy} aria-pressed={p.override === "allow"} onClick={() => decide(p.person_id, "allow")}>Allow</button>
                 <button className={"big" + (p.override === "deny" ? " primary" : "")} disabled={busy} aria-pressed={p.override === "deny"} onClick={() => decide(p.person_id, "deny")}>Deny</button>
@@ -87,7 +102,7 @@ export function PersonSharing({ id, name, p, admin, onSaved }: { id: string; nam
       {!isDefault && <button className="linkish" onClick={() => save({ egress_pref: null }, "Back to the default.")}>Use the default</button>}
       {admin && (
         <form onSubmit={(e) => { e.preventDefault(); save({ steward_email: steward.trim() || null }, "Saved."); }}>
-          <label>Who decides for {name} (the email of someone with an account; empty means an admin)<input type="email" value={steward} onChange={(e) => { setSteward(e.target.value); setMsg(""); }} placeholder="name@example.com" /></label>
+          <label>Who approves {name}'s photos? Leave blank for an admin.<input type="email" value={steward} onChange={(e) => { setSteward(e.target.value); setMsg(""); }} placeholder="name@example.com" /></label>
           <button className="big">Save</button>
         </form>
       )}

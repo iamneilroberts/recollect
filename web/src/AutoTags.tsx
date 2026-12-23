@@ -73,7 +73,7 @@ export function AutoTags() {
       {error && <p className="error">{error}</p>}
 
       <section className="card">
-        <h3>Auto-tag level</h3>
+        <h3>Auto-tagging</h3>
         <p className="sub">
           Faces the app is sure about get tagged for you to check here. Only people with {d.min_samples} or more named faces, and only
           when the match clearly beats everyone else. Auto-tags don't count as named until you confirm them.

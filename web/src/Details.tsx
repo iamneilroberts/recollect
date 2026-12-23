@@ -4,15 +4,17 @@ import { api, imgUrl, recheck, type Enrich, type ImgInfo, type ListMeta, type Pe
 const CATEGORIES = ["candid people", "posed group", "portrait", "baby or child", "event", "scenery", "building", "vehicle", "pet or animal", "document or other"];
 const OCCASIONS = ["Christmas", "Easter", "Thanksgiving", "birthday", "wedding", "graduation", "vacation", "reunion", "funeral", "holiday other", "none"];
 const SETTINGS = ["indoor", "outdoor"];
+/** Plain words for the category values the AI uses; the stored value does not change. */
+const CAT_WORDS: Record<string, string> = { "candid people": "people, not posed", event: "party or gathering", "document or other": "document or something else" };
 
 type Kind = "select" | "date" | "place" | "tags" | "line" | "text" | "read";
-type Row = { key: string; label: string; kind: Kind; options?: string[]; always?: boolean };
+type Row = { key: string; label: string; kind: Kind; options?: string[]; always?: boolean; hint?: string };
 const ROWS: Row[] = [
-  { key: "category", label: "Category", kind: "select", options: CATEGORIES, always: true },
+  { key: "category", label: "Category", kind: "select", options: CATEGORIES, always: true, hint: "What kind of photo: portrait, group, scenery…" },
   { key: "date", label: "Date", kind: "date", always: true },
   { key: "place", label: "Place", kind: "place", always: true },
-  { key: "event", label: "Event", kind: "line", always: true },
-  { key: "occasion", label: "Occasion", kind: "select", options: OCCASIONS, always: true },
+  { key: "event", label: "Event", kind: "line", always: true, hint: "e.g. Jordan's 2nd birthday" },
+  { key: "occasion", label: "Occasion", kind: "select", options: OCCASIONS, always: true, hint: "The kind of day: birthday, Christmas…" },
   { key: "setting", label: "Setting", kind: "select", options: SETTINGS, always: true },
   { key: "description", label: "Description", kind: "text", always: true },
   { key: "tags", label: "Tags", kind: "tags", always: true },
@@ -45,6 +47,7 @@ export function fmt(field: string, v: unknown): string {
   }
   if (Array.isArray(v)) return v.join(field === "open_questions" ? " · " : ", ");
   if (typeof v === "boolean") return v ? "yes" : "no";
+  if (field === "category") return CAT_WORDS[String(v)] ?? String(v);
   return String(v);
 }
 
@@ -109,6 +112,9 @@ export function ChangeItem({ c, onDone }: { c: ChangeRow; onDone: () => void }) 
     }
   }
   const cur = fmt(c.field, c.current);
+  // "Keep 1996", "Keep Thornton": the first part of the value, cut short
+  const first = c.field === "place" ? cur.split(", ")[0] : cur;
+  const keep = cur ? `Keep ${first.length > 16 ? first.slice(0, 15).trimEnd() + "…" : first}` : "Leave empty";
   return (
     <div className="change">
       {c.photo && (
@@ -124,7 +130,7 @@ export function ChangeItem({ c, onDone }: { c: ChangeRow; onDone: () => void }) 
         {c.evidence.length > 0 && <ul className="evidence">{c.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul>}
         <div className="row">
           <button className="big primary" disabled={busy} onClick={() => act("accept")}>Accept</button>
-          <button className="big" disabled={busy} onClick={() => act("keep")}>Keep</button>
+          <button className="big keep" disabled={busy} onClick={() => act("keep")} title={cur ? `Keep ${cur}` : undefined}>{keep}</button>
         </div>
         {err && <p className="error">{err}</p>}
       </div>
@@ -144,19 +150,26 @@ function statusText(e: Enrich | undefined) {
   return "Not checked yet";
 }
 
-/** Grid tile body: thumbnail (with any badges as children), then date and caption. */
+/** A caption without a trailing mention of the date the tile already shows ("…, about 1996" → "…"). */
+function captionText(caption: string | null | undefined, date: string | null | undefined): string {
+  const c = caption ?? "";
+  if (!date) return c;
+  const esc = date.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const cut = c.replace(new RegExp(`[,;]?\\s*(?:(?:in|about|around|circa)\\s+)?\\(?${esc}\\)?\\.?$`, "i"), "").trim();
+  return cut || c;
+}
+
+/** Grid tile body: thumbnail (with any badges as children), then date and caption (up to 2 lines). */
 export function TileBody({ p, children }: { p: ImgInfo & ListMeta; children?: React.ReactNode }) {
-  const unchecked = p.enrich_status == null || p.enrich_status === "queued" || p.enrich_status === "running";
   return (
     <>
       <span className="th">
         <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
-        {unchecked && <span className="unchk">not checked</span>}
         {children}
       </span>
       <span className="meta">
         <span className="dl">{p.date_label || "\u00a0"}</span>
-        <span className="cp">{p.caption || "\u00a0"}</span>
+        <span className="cp">{captionText(p.caption, p.date_label) || "\u00a0"}</span>
       </span>
     </>
   );
@@ -235,7 +248,7 @@ export function DetailsCard({ id, shown, pending, enrich, onChanged }: {
           <div className="drow" key={r.key}>
             <button className="dval" disabled={r.kind === "read"} onClick={() => setEditing(r.key)}>
               <span className="dlabel">{r.label}</span>
-              <span className={text ? "" : "quiet"}>{text || "Add"}</span>
+              <span className={text ? "" : "quiet"}>{text || (r.hint ? `Add · ${r.hint}` : "Add")}</span>
             </button>
             {s && text && <Src s={s} />}
             {s && text && isAI(s) && !s.locked && r.kind !== "read" && (
@@ -306,10 +319,11 @@ function Editor({ row, value, busy, onSave, onCancel }: { row: Row; value: unkno
   return (
     <form className="dedit" onSubmit={submit}>
       <strong>{row.label}</strong>
+      {row.hint && row.kind === "select" && <p className="sub">{row.hint}</p>}
       {row.kind === "select" && (
         <select value={t} onChange={(e) => setT(e.target.value)} aria-label={row.label} autoFocus>
           <option value="">Choose…</option>
-          {row.options!.map((o) => <option key={o} value={o}>{o}</option>)}
+          {row.options!.map((o) => <option key={o} value={o}>{row.key === "category" ? CAT_WORDS[o] ?? o : o}</option>)}
         </select>
       )}
       {row.kind === "date" && (
@@ -327,7 +341,7 @@ function Editor({ row, value, busy, onSave, onCancel }: { row: Row; value: unkno
           </div>
         </>
       )}
-      {row.kind === "line" && <input value={t} onChange={(e) => setT(e.target.value)} maxLength={200} aria-label={row.label} autoFocus />}
+      {row.kind === "line" && <input value={t} onChange={(e) => setT(e.target.value)} maxLength={200} aria-label={row.label} placeholder={row.hint} autoFocus />}
       {row.kind === "tags" && <input value={t} onChange={(e) => setT(e.target.value)} placeholder="beach, cousins, red car" aria-label={row.label} autoFocus />}
       {row.kind === "text" && (
         <textarea rows={3} value={t} onChange={(e) => setT(e.target.value)} maxLength={row.key === "description" ? 1200 : 2000} aria-label={row.label} autoFocus />
