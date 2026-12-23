@@ -5,6 +5,7 @@ import { Gallery } from "./Gallery";
 import { Batches } from "./Batches";
 import { Batch } from "./Batch";
 import { People, Person } from "./People";
+import { EventPage, Events, PlacePage, Places } from "./Records";
 import { AutoTags } from "./AutoTags";
 import { Review } from "./Review";
 import { Changes } from "./Changes";
@@ -24,9 +25,11 @@ export function App() {
   const m = path.match(/^#\/batches\/([^/]+)$/);
   const ph = path.match(/^#\/photo\/([^/]+)$/);
   const pe = path.match(/^#\/people\/([^/]+)$/);
+  const pl = path.match(/^#\/places\/([^/]+)$/);
+  const ev = path.match(/^#\/events\/([^/]+)$/);
   const al = path.match(/^#\/album\/([^/]+)$/);
   const aladd = path.match(/^#\/album\/([^/]+)\/add$/);
-  const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : path.startsWith("#/people") ? "people" : path.startsWith("#/review") ? "review" : "gallery";
+  const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : "gallery";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   return (
@@ -46,6 +49,14 @@ export function App() {
         <PhotoView key={ph[1]} id={decodeURIComponent(ph[1])} review={query.includes("review=1")} />
       ) : pe ? (
         <Person key={pe[1]} id={decodeURIComponent(pe[1])} />
+      ) : pl ? (
+        <PlacePage key={pl[1]} id={decodeURIComponent(pl[1])} />
+      ) : ev ? (
+        <EventPage key={ev[1]} id={decodeURIComponent(ev[1])} />
+      ) : path.startsWith("#/places") ? (
+        <Places />
+      ) : path.startsWith("#/events") ? (
+        <Events />
       ) : aladd ? (
         <AddPhotos key={aladd[1]} albumId={decodeURIComponent(aladd[1])} />
       ) : al ? (

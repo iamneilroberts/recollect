@@ -227,7 +227,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         ai={aiCaption || null}
         onSaved={load}
       />
-      <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} onChanged={load} />
+      <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} onChanged={load} />
       <p className="counts">{faces.length ? parts.join(" · ") : "No faces found in this photo."}</p>
       {faces.length > 0 && !review && (
         <label className="check">

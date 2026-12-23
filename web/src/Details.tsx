@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, imgUrl, recheck, type Enrich, type ImgInfo, type ListMeta, type Pending, type Shown } from "./api";
+import { useEffect, useState } from "react";
+import { api, imgUrl, placeName, placeWhere, plural, recheck, setPhotoList, type Enrich, type Event, type ImgInfo, type Item, type ListMeta, type Pending, type Place, type Shown } from "./api";
 
 const CATEGORIES = ["candid people", "posed group", "portrait", "baby or child", "event", "scenery", "building", "vehicle", "pet or animal", "document or other"];
 const OCCASIONS = ["Christmas", "Easter", "Thanksgiving", "birthday", "wedding", "graduation", "vacation", "reunion", "funeral", "holiday other", "none"];
@@ -7,13 +7,13 @@ const SETTINGS = ["indoor", "outdoor"];
 /** Plain words for the category values the AI uses; the stored value does not change. */
 const CAT_WORDS: Record<string, string> = { "candid people": "people, not posed", event: "party or gathering", "document or other": "document or something else" };
 
-type Kind = "select" | "date" | "place" | "tags" | "line" | "text" | "read";
+type Kind = "select" | "date" | "place" | "event" | "tags" | "line" | "text" | "read";
 type Row = { key: string; label: string; kind: Kind; options?: string[]; always?: boolean; hint?: string };
 const ROWS: Row[] = [
   { key: "category", label: "Category", kind: "select", options: CATEGORIES, always: true, hint: "What kind of photo: portrait, group, scenery…" },
   { key: "date", label: "Date", kind: "date", always: true },
   { key: "place", label: "Place", kind: "place", always: true },
-  { key: "event", label: "Event", kind: "line", always: true, hint: "e.g. Jordan's 2nd birthday" },
+  { key: "event", label: "Event", kind: "event", always: true, hint: "e.g. Jordan's 2nd birthday" },
   { key: "occasion", label: "Occasion", kind: "select", options: OCCASIONS, always: true, hint: "The kind of day: birthday, Christmas…" },
   { key: "setting", label: "Setting", kind: "select", options: SETTINGS, always: true },
   { key: "description", label: "Description", kind: "text", always: true },
@@ -43,7 +43,7 @@ export function fmt(field: string, v: unknown): string {
   if (field === "date") return dateText((v as unknown[])[0], (v as unknown[])[1]);
   if (field === "place" && typeof v === "object") {
     const p = v as Record<string, string | null>;
-    return [p.name, p.city, p.state, p.country && p.country !== "US" && p.country !== "USA" ? p.country : null].filter(Boolean).join(", ");
+    return [p.name, p.address, p.city, p.state, p.country && p.country !== "US" && p.country !== "USA" ? p.country : null].filter(Boolean).join(", ");
   }
   if (Array.isArray(v)) return v.join(field === "open_questions" ? " · " : ", ");
   if (typeof v === "boolean") return v ? "yes" : "no";
@@ -159,6 +159,19 @@ function captionText(caption: string | null | undefined, date: string | null | u
   return cut || c;
 }
 
+/** A grid of photos that open in the photo view; swiping there goes through this grid. */
+export function PhotoGrid({ photos, badge }: { photos: Item[]; badge?: (p: Item) => React.ReactNode }) {
+  return (
+    <div className="grid strip">
+      {photos.map((p) => (
+        <a key={p.id} className="cell cap" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(photos.map((x) => x.id))}>
+          <TileBody p={p}>{badge?.(p)}</TileBody>
+        </a>
+      ))}
+    </div>
+  );
+}
+
 /** Grid tile body: thumbnail (with any badges as children), then date and caption (up to 2 lines). */
 export function TileBody({ p, children }: { p: ImgInfo & ListMeta; children?: React.ReactNode }) {
   return (
@@ -176,8 +189,8 @@ export function TileBody({ p, children }: { p: ImgInfo & ListMeta; children?: Re
 }
 
 /** The Details card on the photo view: every enriched field with its source, editable, plus changes waiting for a yes. */
-export function DetailsCard({ id, shown, pending, enrich, onChanged }: {
-  id: string; shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; onChanged: () => void | Promise<void>;
+export function DetailsCard({ id, shown, pending, enrich, note, onChanged }: {
+  id: string; shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; note?: string | null; onChanged: () => void | Promise<void>;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -242,14 +255,22 @@ export function DetailsCard({ id, shown, pending, enrich, onChanged }: {
       {rows.map((r) => {
         const s = view(r.key);
         const text = fmt(r.key, s?.value);
+        if (r.key === "open_questions")
+          return <Questions key={r.key} id={id} s={s} note={note ?? ""} onSaved={onChanged} />;
         if (editing === r.key)
-          return <Editor key={r.key} row={r} value={s?.value} busy={busy} onSave={(v) => save(r.key, v)} onCancel={() => { setEditing(null); setErr(""); }} />;
+          return (
+            <Editor key={r.key} row={r} value={s?.value} refId={s?.ref_id} busy={busy} onSave={(v) => save(r.key, v)}
+              onPick={(rid) => run(() => patch(r.key, { [`${r.key}_id`]: rid }))} onCancel={() => { setEditing(null); setErr(""); }} />
+          );
         return (
           <div className="drow" key={r.key}>
             <button className="dval" disabled={r.kind === "read"} onClick={() => setEditing(r.key)}>
               <span className="dlabel">{r.label}</span>
               <span className={text ? "" : "quiet"}>{text || (r.hint ? `Add · ${r.hint}` : "Add")}</span>
             </button>
+            {s?.ref_id && (r.key === "place" || r.key === "event") && (
+              <a className="openrec" href={`#/${r.key}s/${s.ref_id}`} aria-label={`Open this ${r.key}`}>Open</a>
+            )}
             {s && text && <Src s={s} />}
             {s && text && isAI(s) && !s.locked && r.kind !== "read" && (
               <button className="okbtn" disabled={busy} onClick={() => accept(r.key)} aria-label={`Accept ${r.label.toLowerCase()}`}>✓</button>
@@ -262,7 +283,7 @@ export function DetailsCard({ id, shown, pending, enrich, onChanged }: {
 }
 
 /** "1994" or "1994-06" or "1994-06-12" → the first or last real day it covers; null if not a date. */
-function isoDay(s: string, end: boolean): string | null {
+export function isoDay(s: string, end: boolean): string | null {
   const t = s.trim();
   let m: RegExpMatchArray | null;
   if ((m = t.match(/^(\d{4})$/))) return end ? `${m[1]}-12-31` : `${m[1]}-01-01`;
@@ -280,12 +301,49 @@ function isoDay(s: string, end: boolean): string | null {
   return null;
 }
 /** Show a stored day as the shortest thing a person would type: a whole year as "1994". */
-const typed = (v: unknown, end: boolean) => {
+export const typed = (v: unknown, end: boolean) => {
   const s = typeof v === "string" ? v : "";
   return s.endsWith(end ? "-12-31" : "-01-01") ? s.slice(0, 4) : s;
 };
 
-function Editor({ row, value, busy, onSave, onCancel }: { row: Row; value: unknown; busy: boolean; onSave: (v: unknown) => void; onCancel: () => void }) {
+/** Existing places or events whose name, other names or town contain `q`. Tapping one links the photo to it. */
+function Picks({ kind, q, current, busy, onPick }: { kind: "place" | "event"; q: string; current?: string | null; busy: boolean; onPick: (id: string) => void }) {
+  const [all, setAll] = useState<(Place | Event)[] | null>(null);
+  useEffect(() => {
+    api<{ places?: Place[]; events?: Event[] }>("GET", `/api/${kind}s`)
+      .then((r) => setAll((kind === "place" ? r.places : r.events) ?? []))
+      .catch(() => setAll([]));
+  }, [kind]);
+  if (!all?.length) return null;
+  const t = q.trim().toLowerCase();
+  const list = all.filter((r) => !t || [r.name, ...r.aliases, "city" in r ? r.city : null].some((x) => x?.toLowerCase().includes(t)));
+  const label = (r: Place | Event) => ("city" in r ? placeName(r) : r.name);
+  const where = (r: Place | Event) => ("city" in r ? placeWhere(r) : [dateText(r.date_earliest, r.date_latest), r.place && placeName(r.place)].filter(Boolean).join(" · "));
+  return (
+    <div className="picks">
+      <p className="sub">{!t ? `Pick a ${kind} you already have, or type a new one.` : list.length ? "Is it one of these?" : `No ${kind} called that yet. Save adds it.`}</p>
+      {list.length > 0 && (
+        <ul className="plist">
+          {list.slice(0, 6).map((r) => (
+            <li key={r.id}>
+              <button type="button" disabled={busy} onClick={() => onPick(r.id)} aria-current={r.id === current || undefined}>
+                <span>
+                  <strong>{label(r)}</strong>
+                  <span className="sub">{[where(r), plural(r.photo_count, "photo"), r.id === current ? "this photo's now" : ""].filter(Boolean).join(" · ")}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {list.length > 6 && <p className="sub">{list.length - 6} more. Type to narrow the list.</p>}
+    </div>
+  );
+}
+
+function Editor({ row, value, refId, busy, onSave, onPick, onCancel }: {
+  row: Row; value: unknown; refId?: string | null; busy: boolean; onSave: (v: unknown) => void; onPick: (id: string) => void; onCancel: () => void;
+}) {
   const place = (value ?? {}) as Record<string, string | null>;
   const dates = (value ?? [null, null]) as unknown[];
   const [t, setT] = useState(() =>
@@ -335,10 +393,17 @@ function Editor({ row, value, busy, onSave, onCancel }: { row: Row; value: unkno
       {row.kind === "place" && (
         <>
           <label>Place<input value={pl.name} onChange={(e) => setPl({ ...pl, name: e.target.value })} placeholder="Grandma's house" maxLength={200} autoFocus /></label>
+          <Picks kind="place" q={pl.name || pl.city} current={refId} busy={busy} onPick={onPick} />
           <div className="row">
             <label>Town or city<input value={pl.city} onChange={(e) => setPl({ ...pl, city: e.target.value })} maxLength={200} /></label>
             <label>State<input value={pl.state} onChange={(e) => setPl({ ...pl, state: e.target.value })} maxLength={200} /></label>
           </div>
+        </>
+      )}
+      {row.kind === "event" && (
+        <>
+          <input value={t} onChange={(e) => setT(e.target.value)} maxLength={200} aria-label={row.label} placeholder={row.hint} autoFocus />
+          <Picks kind="event" q={t} current={refId} busy={busy} onPick={onPick} />
         </>
       )}
       {row.kind === "line" && <input value={t} onChange={(e) => setT(e.target.value)} maxLength={200} aria-label={row.label} placeholder={row.hint} autoFocus />}
@@ -354,5 +419,56 @@ function Editor({ row, value, busy, onSave, onCancel }: { row: Row; value: unkno
         <button type="button" className="big" onClick={onCancel}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+/** The AI's questions about a photo, each answerable in place. An answer is added to the photo's note as
+ *  "Q: … A: …" (the note reader turns it into facts a person confirmed); answered questions are hidden. */
+function Questions({ id, s, note, onSaved }: { id: string; s?: Shown; note: string; onSaved: () => void | Promise<void> }) {
+  const qs = (Array.isArray(s?.value) ? (s!.value as unknown[]) : []).map(String).filter((q) => q && !note.includes(`Q: ${q}`));
+  const [open, setOpen] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  if (!qs.length) return null;
+  async function save(q: string) {
+    const line = `Q: ${q} A: ${text.trim()}`;
+    const next = note ? `${note}\n${line}` : line;
+    if (next.length > 2000) { setErr("The photo's note is full. Shorten it below, then answer."); return; }
+    setBusy(true);
+    try {
+      await api("PATCH", `/api/photos/${id}`, { note: next });
+      setOpen(null); setText(""); setErr("");
+      await onSaved();
+    } catch (e) {
+      setErr(`Could not save the answer (${(e as Error).message})`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="drow questions">
+      <div className="dval">
+        <span className="dlabel">Questions</span>
+        {qs.map((q) => (
+          <div className="question" key={q}>
+            <p>{q}</p>
+            {open === q ? (
+              <>
+                <textarea rows={2} maxLength={500} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Your answer" />
+                <div className="row">
+                  <button className="big primary" disabled={busy || !text.trim()} onClick={() => save(q)}>{busy ? "Saving…" : "Save answer"}</button>
+                  <button className="big" disabled={busy} onClick={() => { setOpen(null); setText(""); setErr(""); }}>Cancel</button>
+                </div>
+              </>
+            ) : (
+              <button className="big" onClick={() => { setOpen(q); setText(""); setErr(""); }}>Answer</button>
+            )}
+          </div>
+        ))}
+        {err && <p className="error">{err}</p>}
+      </div>
+      {s && <Src s={s} />}
+    </div>
   );
 }
