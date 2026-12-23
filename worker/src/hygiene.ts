@@ -224,11 +224,12 @@ hygieneApi.get("/hygiene", async (c) => {
   return c.json({ places: places.slice(0, MAX_PAIRS), people: people.slice(0, MAX_PAIRS) });
 });
 
-/** How many pairs are waiting (for the landing page). */
-hygieneApi.get("/hygiene/count", async (c) => {
-  const [places, people] = await Promise.all([placePairs(c.env.DB), personPairs(c.env.DB)]);
-  return c.json({ places: places.length, people: people.length, total: places.length + people.length });
-});
+/** How many pairs are waiting (for the landing page and its attention cards). */
+export async function duplicateCount(db: D1Database) {
+  const [places, people] = await Promise.all([placePairs(db), personPairs(db)]);
+  return { places: places.length, people: people.length, total: places.length + people.length };
+}
+hygieneApi.get("/hygiene/count", async (c) => c.json(await duplicateCount(c.env.DB)));
 
 /** "Not the same": {kind: "place" | "person", a, b}. */
 hygieneApi.post("/hygiene/dismiss", async (c) => {

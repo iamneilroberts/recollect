@@ -42,6 +42,7 @@ export function Review() {
   return (
     <main className="page">
       <h2>Review</h2>
+      <a className="card autolink" href="#/feed/all">Help in spare minutes: one quick question at a time →</a>
       {error && <p className="error">{error}</p>}
       {cards && (
         <ul className="todos">
