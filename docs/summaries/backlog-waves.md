@@ -16,7 +16,10 @@ Landing page (#40): signed-in only, the new default tab (Neil).
 | E mobile compact | Neil: "Improve the mobile device screen real estate usage"; UI #4 tab bar, polish #1, #9 | `mobile-compact` | none |
 | F automation | #39, #12, #15, #31 | `automation` | 0015 |
 | G admin and privacy | #29, #17, #20, #18, #19 | `admin-privacy` | 0016 |
-Next free migration: 0017. Job KINDS must match between worker/src/jobs.ts and recollectd jobs.py, or every claim fails with 400 invalid kinds.
+| H home + brand | Branding "Album Corners", #40 landing page, UI #5 Review to-do | `home-brand` | none |
+| I help queues | #28 needs-attention, #33 bored-scrolling feed, #10 ask-the-family; serves GET /api/attention | `help-queues` | 0017 |
+| J viewing + sharing | #14 timeline/map, #35 slideshow, #36 collage/print, #30 smart galleries, #8 XMP export | `viewing-sharing` | 0018 |
+Next free migration: 0019. Job KINDS must match between worker/src/jobs.ts and recollectd jobs.py, or every claim fails with 400 invalid kinds.
 
 ## Wave 2: home and navigation (depends on wave 1)
 Apply branding "Album Corners" (Neil chose it 2026-12-22; spec + file-change list in docs/summaries/branding-2026-12-22.md), #40 landing page, UI #4 bottom tab bar, UI #5 Review as one to-do list, #28 needs-attention queue, #10 ask-the-family queue, #33 bored-scrolling feed
