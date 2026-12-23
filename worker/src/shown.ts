@@ -38,28 +38,41 @@ function refinesPlace(a: Place | null, b: Place | null): boolean {
 }
 
 /**
- * The winner of each (photo, field) among the given rows. A batch's context is a starting guess: when an AI value
- * narrows it (a date range inside the batch's range, a place that agrees with the batch's and adds detail), the
+ * The winner of each (photo, field) among the given rows. The two dates are one range: the better of the two ends'
+ * winners picks the source, and both ends come from that source (an end it lacks stays open), so a range never
+ * shows reversed. A batch's context is a starting guess: when an AI value narrows it (a date range inside the
+ * batch's range, an open end counting as unbounded; a place that agrees with the batch's and adds detail), the
  * narrower value shows instead. Locked values and a person's own values are never displaced.
  */
 export function resolve(rows: AssertionRow[]): Map<string, Record<string, Shown>> {
   const win = new Map<string, AssertionRow>();
   const ai = new Map<string, AssertionRow>(); // best claude row per (photo, field)
+  const bySource = new Map<string, AssertionRow>(); // best date row per (photo, field, source)
+  const keep = (m: Map<string, AssertionRow>, k: string, r: AssertionRow) => { const c = m.get(k); if (!c || better(r, c) < 0) m.set(k, r); };
   for (const r of rows) {
     const k = `${r.subject_id}|${r.field}`;
-    const cur = win.get(k);
-    if (!cur || better(r, cur) < 0) win.set(k, r);
-    if (r.source === "claude") { const a = ai.get(k); if (!a || better(r, a) < 0) ai.set(k, r); }
+    keep(win, k, r);
+    if (r.source === "claude") keep(ai, k, r);
+    if (r.field === "date_earliest" || r.field === "date_latest") keep(bySource, `${k}|${r.source}`, r);
   }
   const isBatch = (r: AssertionRow | undefined) => !!r && r.source === "batch_context" && !r.locked;
+  const setOrOpen = (k: string, r: AssertionRow | undefined) => (r ? win.set(k, r) : win.delete(k));
   for (const photo of new Set(rows.map((r) => r.subject_id))) {
-    const lo = win.get(`${photo}|date_earliest`), hi = win.get(`${photo}|date_latest`);
-    const alo = ai.get(`${photo}|date_earliest`), ahi = ai.get(`${photo}|date_latest`);
-    if (isBatch(lo) && isBatch(hi) && alo && ahi) {
-      const [bl, bh, cl, ch] = [lo!, hi!, alo, ahi].map((r) => parse(r.value) as string);
-      if (cl >= bl && ch <= bh && cl <= ch && (cl !== bl || ch !== bh)) {
-        win.set(`${photo}|date_earliest`, alo);
-        win.set(`${photo}|date_latest`, ahi);
+    const [kl, kh] = [`${photo}|date_earliest`, `${photo}|date_latest`];
+    const wl = win.get(kl), wh = win.get(kh);
+    const top = wl && wh ? (better(wl, wh) <= 0 ? wl : wh) : wl ?? wh;
+    if (top) {
+      const lo = bySource.get(`${kl}|${top.source}`), hi = bySource.get(`${kh}|${top.source}`);
+      setOrOpen(kl, lo);
+      setOrOpen(kh, hi);
+      const alo = ai.get(kl), ahi = ai.get(kh);
+      if (top.source === "batch_context" && !lo?.locked && !hi?.locked && alo && ahi) {
+        const [bl, bh] = [lo, hi].map((r) => (r ? (parse(r.value) as string) : null));
+        const [cl, ch] = [alo, ahi].map((r) => parse(r.value) as string);
+        if ((bl === null || cl >= bl) && (bh === null || ch <= bh) && cl <= ch && (cl !== bl || ch !== bh)) {
+          win.set(kl, alo);
+          win.set(kh, ahi);
+        }
       }
     }
     const pl = win.get(`${photo}|place`), apl = ai.get(`${photo}|place`);
@@ -100,6 +113,10 @@ export async function withListFields<T extends { id: string; enrich_status?: str
   });
 }
 
-/** Mark photos that were already enriched as able to learn more. `where` is an SQL condition on photos. */
+/**
+ * Mark photos that were enriched, or are being enriched now, as able to learn more. `where` is an SQL condition on
+ * photos. A running photo's flag is cleared when its job starts (materialize), so a flag set during the run survives
+ * the result.
+ */
 export const markStale = (db: D1Database, where: string, ...args: unknown[]) =>
-  db.prepare(`UPDATE photos SET enrich_stale = 1 WHERE enrich_status = 'done' AND (${where})`).bind(...args);
+  db.prepare(`UPDATE photos SET enrich_stale = 1 WHERE enrich_status IN ('done','running') AND (${where})`).bind(...args);

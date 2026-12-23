@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
-import { better, markStale } from "./shown";
+import { type AssertionRow, markStale, resolve } from "./shown";
 import { newId } from "./ulid";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -73,34 +73,24 @@ const yearOf = (v: unknown): number | null => {
 };
 
 /**
- * Current best date range per photo, in years. The winning date_earliest / date_latest assertion is the one that is
- * locked first, then by source (user > batch_context > rule > face_match > claude > jev), then confidence, then newest
- * (`better` in shown.ts); pending values are left out.
+ * Current best date range per photo, in years: the shown date range (`resolve` in shown.ts, which takes both ends
+ * from one source so the range is never reversed); pending values are left out.
  * With only one of the two fields, it gives both ends. `photoIds` null = every photo that has a face.
  */
 export async function photoYears(db: D1Database, photoIds: string[] | null): Promise<Map<string, PhotoYears>> {
   const scope = photoIds ? "IN (SELECT value FROM json_each(?))" : "IN (SELECT DISTINCT photo_id FROM faces)";
   const stmt = db.prepare(
-    `SELECT id, subject_id, field, value, source, confidence, locked FROM assertions
+    `SELECT id, subject_id, field, value, source, confidence, evidence, locked FROM assertions
      WHERE subject_type = 'photo' AND field IN ('date_earliest','date_latest') AND status NOT IN ('superseded','rejected')
        AND pending = 0 AND subject_id ${scope}`,
   );
-  const { results } = await (photoIds ? stmt.bind(JSON.stringify(photoIds)) : stmt).all<any>();
-  const best = new Map<string, { lo?: any; hi?: any }>();
-  const parsed = results
-    .map((r) => { let v: unknown = null; try { v = JSON.parse(r.value); } catch { /* skip */ } return { ...r, year: yearOf(v) }; })
-    .filter((r) => r.year !== null);
-  for (const r of parsed) {
-    const e = best.get(r.subject_id) ?? {};
-    const k = r.field === "date_earliest" ? "lo" : "hi";
-    if (!e[k] || better(r, e[k]) < 0) e[k] = r;
-    best.set(r.subject_id, e);
-  }
+  const { results } = await (photoIds ? stmt.bind(JSON.stringify(photoIds)) : stmt).all<AssertionRow>();
   const out = new Map<string, PhotoYears>();
-  for (const [id, e] of best) {
-    const lo = e.lo ?? e.hi;
-    const hi = e.hi ?? e.lo;
-    out.set(id, { year_lo: lo.year, year_hi: hi.year, date_locked: !!(e.lo?.locked || e.hi?.locked) });
+  for (const [id, s] of resolve(results)) {
+    const lo = yearOf(s.date_earliest?.value) ?? yearOf(s.date_latest?.value);
+    const hi = yearOf(s.date_latest?.value) ?? lo;
+    if (lo === null || hi === null) continue;
+    out.set(id, { year_lo: lo, year_hi: hi, date_locked: !!(s.date_earliest?.locked || s.date_latest?.locked) });
   }
   return out;
 }

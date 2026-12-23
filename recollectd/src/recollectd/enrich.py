@@ -86,7 +86,8 @@ class InvalidEnrich(ValueError):
 
 
 def _str(v, n, what):
-    if not isinstance(v, str) or len(v) > n:
+    # length in UTF-16 units, as the Worker's JS .length counts (an emoji is 2)
+    if not isinstance(v, str) or len(v.encode("utf-16-le", "surrogatepass")) // 2 > n:
         raise InvalidEnrich(f"{what} must be a string of at most {n} chars")
 
 

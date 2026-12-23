@@ -108,8 +108,8 @@ export async function checkEnrichResult(db: D1Database, res: EnrichResult): Prom
 
 const canon = (v: unknown) => JSON.stringify(v);
 const lc = (s: unknown) => (typeof s === "string" ? s.trim().toLowerCase() : null);
-/** Every non-null part of the new place agrees with the shown place where that part is known. */
-const placeAgrees = (n: any, s: any) => isObj(n) && isObj(s) && PLACE_KEYS.every((k) => n[k] === null || s[k] === null || s[k] === undefined || lc(n[k]) === lc(s[k]));
+/** The new place keeps every part the shown place has (it may add parts): equal or a refinement. */
+const placeAgrees = (n: any, s: any) => isObj(n) && isObj(s) && PLACE_KEYS.every((k) => !lc(s[k]) || lc(n[k]) === lc(s[k]));
 
 /** 1 = hold for confirmation, 0 = apply now. `shown` is the value showing before this run. */
 function pendingOf(field: string, value: unknown, shown: Shown | undefined): 0 | 1 {
@@ -119,12 +119,11 @@ function pendingOf(field: string, value: unknown, shown: Shown | undefined): 0 |
   return 1;
 }
 
-/** Dates go together: a range inside the shown range (one shown end alone counts for both) is a refinement. */
+/** Dates go together: a range inside the shown range (a shown range missing an end is open there) is a refinement. */
 function datePending(fields: Record<string, Entry>, shown: Record<string, Shown>): 0 | 1 {
-  const lo = (shown.date_earliest ?? shown.date_latest)?.value;
-  const hi = (shown.date_latest ?? shown.date_earliest)?.value;
-  if (typeof lo !== "string" || typeof hi !== "string") return 0;
-  return (fields.date_earliest.value as string) >= lo && (fields.date_latest.value as string) <= hi ? 0 : 1;
+  const lo = shown.date_earliest?.value, hi = shown.date_latest?.value;
+  return (typeof lo !== "string" || (fields.date_earliest.value as string) >= lo) &&
+    (typeof hi !== "string" || (fields.date_latest.value as string) <= hi) ? 0 : 1;
 }
 
 /**
@@ -132,11 +131,29 @@ function datePending(fields: Record<string, Entry>, shown: Record<string, Shown>
  * an AI value nobody accepted gets the new value at once; anything else is held as pending. Pending is decided against
  * the value showing before this run. An older waiting Claude change for the field is always superseded; older
  * unlocked Claude values only when the new one applies at once, so a shown value stays while a change waits.
- * Photos of the job missing from the result are marked failed.
+ * A value that would wait but that a person already kept the shown value over ("keep") is not asked about again
+ * (dates as a pair). Photos of the job missing from the result are marked failed.
+ * `finish` marks the job done in the same D1 batch, and every write requires the job still to be claimed by `token`,
+ * so a failed apply leaves the job running (retried or failed by the job rules) and a lost claim applies nothing.
+ * Returns null when the claim was lost.
  */
-export async function applyEnrichResult(db: D1Database, jobId: string, jobIds: string[], res: EnrichResult) {
+export async function applyEnrichResult(db: D1Database, job: { id: string; token: string }, jobIds: string[], res: EnrichResult, finish: D1PreparedStatement) {
   const ids = res.photos.map((p) => p.id);
-  const live = await liveAssertions(db, ids);
+  const [live, rej] = await Promise.all([
+    liveAssertions(db, ids),
+    db.prepare("SELECT subject_id, field, value, job_id FROM assertions WHERE subject_type = 'photo' AND status = 'rejected' AND subject_id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(ids)).all<{ subject_id: string; field: string; value: string; job_id: string | null }>(),
+  ]);
+  const kept = new Set<string>(); // photo|field|value, and photo|dates|earliest|latest for a pair from one run
+  const keptDates = new Map<string, Record<string, string>>();
+  for (const r of rej.results) {
+    kept.add(`${r.subject_id}|${r.field}|${r.value}`);
+    if (r.field === "date_earliest" || r.field === "date_latest") {
+      const k = `${r.subject_id}|${r.job_id}`;
+      keptDates.set(k, { ...keptDates.get(k), [r.field]: r.value });
+    }
+  }
+  for (const [k, d] of keptDates) if (d.date_earliest && d.date_latest) kept.add(`${k.split("|")[0]}|dates|${d.date_earliest}|${d.date_latest}`);
   const shownAll = resolve(live);
   const lockedSet = new Set(live.filter((a) => a.locked).map((a) => `${a.subject_id}|${a.field}`));
   const supersede: { p: string; f: string; pe: number }[] = [];
@@ -144,35 +161,44 @@ export async function applyEnrichResult(db: D1Database, jobId: string, jobIds: s
   for (const p of res.photos) {
     const shown = shownAll.get(p.id) ?? {};
     const dates = p.fields.date_earliest ? datePending(p.fields, shown) : null;
+    const datesKept = dates === 1 && kept.has(`${p.id}|dates|${canon(p.fields.date_earliest.value)}|${canon(p.fields.date_latest.value)}`);
     for (const [f, e] of Object.entries(p.fields)) {
       if (lockedSet.has(`${p.id}|${f}`)) continue;
-      const pe = f === "date_earliest" || f === "date_latest" || (f === "date_precision" && dates !== null) ? dates! : pendingOf(f, e.value, shown[f]);
+      const isDate = f === "date_earliest" || f === "date_latest" || (f === "date_precision" && dates !== null);
+      const pe = isDate ? dates! : pendingOf(f, e.value, shown[f]);
+      if (pe && (isDate ? datesKept : kept.has(`${p.id}|${f}|${canon(e.value)}`))) continue;
       supersede.push({ p: p.id, f, pe });
       insert.push({ p: p.id, f, v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence), pe });
     }
   }
   const now = Date.now();
   const missing = jobIds.filter((id) => !ids.includes(id));
-  await db.batch([
+  const claimed = (i: number, t: number) => `EXISTS (SELECT 1 FROM jobs WHERE id = ?${i} AND status = 'running' AND claim_token = ?${t})`;
+  const out = await db.batch([
     db.prepare(
       `UPDATE assertions SET status = 'superseded', pending = 0
        WHERE subject_type = 'photo' AND source = 'claude' AND locked = 0 AND status = 'proposed'
          AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.p') = assertions.subject_id
-                     AND json_extract(j.value, '$.f') = assertions.field AND (json_extract(j.value, '$.pe') = 0 OR assertions.pending = 1))`,
-    ).bind(JSON.stringify(supersede)),
+                     AND json_extract(j.value, '$.f') = assertions.field AND (json_extract(j.value, '$.pe') = 0 OR assertions.pending = 1))
+         AND ${claimed(2, 3)}`,
+    ).bind(JSON.stringify(supersede), job.id, job.token),
     db.prepare(
       `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, model, job_id, pending, created_at)
        SELECT 'photo', json_extract(j.value, '$.p'), json_extract(j.value, '$.f'), json_extract(j.value, '$.v'), 'claude',
               json_extract(j.value, '$.c'), json_extract(j.value, '$.e'), 'proposed', 0, ?2, ?3, json_extract(j.value, '$.pe'), ?4
        FROM json_each(?1) j
        WHERE NOT EXISTS (SELECT 1 FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = json_extract(j.value, '$.p')
-                         AND a.field = json_extract(j.value, '$.f') AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))`,
-    ).bind(JSON.stringify(insert), res.model, jobId, now),
-    db.prepare("UPDATE photos SET enrich_status = 'done', enriched_at = ?, enrich_stale = 0 WHERE id IN (SELECT value FROM json_each(?)) AND back_of IS NULL")
-      .bind(now, JSON.stringify(ids)),
-    db.prepare("UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?)) AND enrich_status = 'running'")
-      .bind(JSON.stringify(missing)),
+                         AND a.field = json_extract(j.value, '$.f') AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))
+         AND ${claimed(3, 5)}`,
+    ).bind(JSON.stringify(insert), res.model, job.id, now, job.token),
+    // enrich_stale is left alone: it was cleared when the job started, so a flag set during the run survives
+    db.prepare(`UPDATE photos SET enrich_status = 'done', enriched_at = ?1 WHERE id IN (SELECT value FROM json_each(?2)) AND back_of IS NULL AND ${claimed(3, 4)}`)
+      .bind(now, JSON.stringify(ids), job.id, job.token),
+    db.prepare(`UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?1)) AND enrich_status = 'running' AND ${claimed(2, 3)}`)
+      .bind(JSON.stringify(missing), job.id, job.token),
+    finish,
   ]);
+  if (!out[out.length - 1].meta.changes) return null;
   return { fields: insert.length, pending: insert.filter((r) => r.pe).length };
 }
 
@@ -180,7 +206,8 @@ export async function applyEnrichResult(db: D1Database, jobId: string, jobIds: s
 
 /**
  * Turn queued photos into enrich jobs of up to 10 per batch, in seq order. A short chunk waits until the batch has
- * had no new scan for 2 minutes. One D1 batch, so concurrent pollers never put a photo in two jobs.
+ * had no new photo arrive (by the Worker's clock) for 2 minutes. Starting a photo clears its stale flag: the run
+ * reads the current context. One D1 batch, so concurrent pollers never put a photo in two jobs.
  * (CHUNK is inlined: D1 binds numbers as REAL, which would make the division fractional.)
  */
 export const materializeStatements = (db: D1Database, now: number) => [
@@ -191,10 +218,10 @@ export const materializeStatements = (db: D1Database, now: number) => [
      FROM (SELECT id, batch_id, seq, (ROW_NUMBER() OVER (PARTITION BY batch_id ORDER BY seq, id) - 1) / ${CHUNK} AS chunk
            FROM photos WHERE enrich_status = 'queued' AND status = 'ready' AND discarded = 0 AND back_of IS NULL) q
      GROUP BY q.batch_id, q.chunk
-     HAVING COUNT(*) = ${CHUNK} OR (SELECT MAX(s.scanned_at) FROM photos s WHERE s.batch_id = q.batch_id) < ?2`,
+     HAVING COUNT(*) = ${CHUNK} OR (SELECT MAX(COALESCE(s.ready_at, s.created_at)) FROM photos s WHERE s.batch_id = q.batch_id) < ?2`,
   ).bind(now, now - QUIET_MS),
   db.prepare(
-    `UPDATE photos SET enrich_status = 'running'
+    `UPDATE photos SET enrich_status = 'running', enrich_stale = 0
      WHERE enrich_status = 'queued' AND id IN (SELECT j.value FROM jobs, json_each(jobs.payload, '$.photo_ids') j
                                               WHERE jobs.kind = 'enrich' AND jobs.status = 'queued' AND jobs.created_at = ?)`,
   ).bind(now),
@@ -320,8 +347,8 @@ enrichApi.patch("/photos/:id/fields", async (c) => {
     if (value === BAD || value === null) return c.json({ error: `bad ${field}` }, 400);
     // dates are edited one end at a time: each edit must keep earliest <= the other end showing now
     if (field === "date_earliest" || field === "date_latest") {
-      const other = (await shownValues(db, [id], [field === "date_earliest" ? "date_latest" : "date_earliest"])).get(id);
-      const o = (other?.date_latest ?? other?.date_earliest)?.value as string | undefined;
+      const dates = (await shownValues(db, [id], ["date_earliest", "date_latest"])).get(id); // both: they resolve as a pair
+      const o = dates?.[field === "date_earliest" ? "date_latest" : "date_earliest"]?.value as string | undefined;
       if (o && (field === "date_earliest" ? (value as string) > o : (value as string) < o))
         return c.json({ error: "date_earliest is after date_latest" }, 400);
     }

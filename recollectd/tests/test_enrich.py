@@ -125,6 +125,14 @@ def test_invalid_answers_refused(answer):
         validate(answer, ["p1", "p2"])
 
 
+def test_lengths_count_utf16_units_like_the_worker():
+    ok = copy.deepcopy(ANSWER)
+    ok["photos"][0]["fields"]["caption"] = fv("x" * 298 + "\U0001F600")  # 300 UTF-16 units, 299 code points
+    validate(ok, ["p1", "p2"])
+    with pytest.raises(InvalidEnrich):
+        validate(_bad(lambda f, a: f.update(caption=fv("x" * 299 + "\U0001F600"))), ["p1", "p2"])
+
+
 def test_repair_turn(cfg, served, fake_claude, tmp_path):
     bad = _bad(lambda f, a: f.update(category=fv("selfie")))
     fake_claude.set(wrap(bad), wrap(ANSWER))

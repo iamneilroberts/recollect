@@ -147,9 +147,10 @@ jobs.post("/:id/result", async (c) => {
       await markJobFailed(db, job.payload);
       return c.json({ error }, 422);
     }
-    const done = await finish("done", { photos: v.value.photos.length, model: v.value.model }, null).run();
-    if (!done.meta.changes) return conflict(c);
-    return c.json({ ok: true, applied: await applyEnrichResult(db, id, pl.photo_ids, v.value) });
+    // apply and finish in one D1 batch: a failed apply leaves the job running, so its photos are never stranded
+    const applied = await applyEnrichResult(db, { id, token }, pl.photo_ids, v.value,
+      finish("done", { photos: v.value.photos.length, model: v.value.model }, null));
+    return applied ? c.json({ ok: true, applied }) : conflict(c);
   }
   const v = validatePriors(b.result);
   if (!v.ok) {

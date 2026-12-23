@@ -1064,8 +1064,8 @@ describe("captions", () => {
 
 // ---- M3: enrichment ----
 
-/** Ready front photos inserted directly, numbered in order within the batch. */
-async function mkPhotos(n: number, o: { batch?: string; scanned?: number; status?: string | null } = {}) {
+/** Ready front photos inserted directly, numbered in order within the batch. `ready` is when they arrived (ready_at). */
+async function mkPhotos(n: number, o: { batch?: string; ready?: number; status?: string | null } = {}) {
   const batch = o.batch ?? "unsorted";
   const ids: string[] = [];
   for (let i = 0; i < n; i++) {
@@ -1073,7 +1073,7 @@ async function mkPhotos(n: number, o: { batch?: string; scanned?: number; status
     await E.DB.prepare(
       `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, batch_id, seq, scanned_at, enrich_status)
        VALUES (?1, ?1, 'ready', 'png', 1, 1, 1, 0, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?3), ?4, ?5)`,
-    ).bind(id, Date.now(), batch, o.scanned ?? 0, o.status === undefined ? "queued" : o.status).run();
+    ).bind(id, o.ready ?? 0, batch, 0, o.status === undefined ? "queued" : o.status).run();
     ids.push(id);
   }
   return ids;
@@ -1108,12 +1108,12 @@ describe("M3 migration", () => {
 describe("M3 enrich jobs", () => {
   it("makes one job per 10 queued photos in seq order; a short chunk waits until the batch is quiet for 2 minutes", async () => {
     const b = await newBatch("");
-    const ids = await mkPhotos(12, { batch: b.id, scanned: Date.now() });
+    const ids = await mkPhotos(12, { batch: b.id, ready: Date.now() }); // scanned_at (file mtime) is long ago: ignored
     const j = (await claimKind("enrich"))!;
     expect(j.payload).toEqual({ photo_ids: ids.slice(0, 10), batch_id: b.id });
     expect(await statuses(ids)).toEqual([...Array(10).fill("running"), "queued", "queued"]);
     expect(await claimKind("enrich")).toBeNull();
-    await E.DB.prepare("UPDATE photos SET scanned_at = ? WHERE batch_id = ?").bind(Date.now() - 3 * 60_000, b.id).run();
+    await E.DB.prepare("UPDATE photos SET ready_at = ? WHERE batch_id = ?").bind(Date.now() - 3 * 60_000, b.id).run();
     expect((await claimKind("enrich"))!.payload).toEqual({ photo_ids: ids.slice(10), batch_id: b.id });
     expect(await statuses(ids.slice(10))).toEqual(["running", "running"]);
   });
@@ -1392,5 +1392,74 @@ describe("M3 batch context is a starting guess", () => {
     expect([da.shown.date_earliest.value, da.shown.date_latest.value, da.shown.date_earliest.source]).toEqual(["1997-01-01", "1997-01-31", "claude"]);
     expect(da.shown.place).toMatchObject({ value: { name: "Grandma's house", city: "Monroe" }, source: "claude" });
     expect([db.shown.date_earliest.value, db.shown.date_earliest.source, db.shown.place.source]).toEqual(["1990-01-01", "batch_context", "batch_context"]);
+  });
+});
+
+describe("M3 review fixes", () => {
+  const userDate = (id: string, field: string, value: string) =>
+    E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, ?, ?, 'user', 'proposed', 0, 0)")
+      .bind(id, field, JSON.stringify(value)).run();
+  const pendingFields = async (id: string) => (await detail(id)).pending.map((p: any) => [p.field, p.value]);
+
+  it("dates show as one range: a lone end from a better source leaves the other end open, never reversed", async () => {
+    const [a] = await mkPhotos(1);
+    await enrichOnce([a], () => ({ date_earliest: F("1985-01-01"), date_latest: F("1988-12-31") }));
+    await userDate(a, "date_latest", "1979-12-31");
+    const d = await detail(a);
+    expect([d.shown.date_earliest, d.shown.date_latest.value, d.year_lo, d.year_hi]).toEqual([undefined, "1979-12-31", 1979, 1979]);
+    const items = ((await (await call("/api/photos", { headers: await asUser() })).json()) as any).photos;
+    expect(items.find((p: any) => p.id === a).date_label).toBe("1979");
+  });
+
+  it("a batch range with an open end is refined by an AI range inside it, not held", async () => {
+    const [a] = await mkPhotos(1);
+    await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, 'date_earliest', '\"1990-01-01\"', 'batch_context', 'proposed', 0, 0)").bind(a).run();
+    await enrichOnce([a], () => ({ date_earliest: F("1992-01-01"), date_latest: F("1995-12-31") }));
+    const d = await detail(a);
+    expect([d.shown.date_earliest.value, d.shown.date_latest.value, d.shown.date_earliest.source, d.pending]).toEqual(["1992-01-01", "1995-12-31", "claude", []]);
+  });
+
+  it("a failed apply leaves the job claimed and its photos running; posting again applies", async () => {
+    const [a] = await mkPhotos(1);
+    const j = (await claimKind("enrich"))!;
+    const res = { model: "sonnet", photos: [{ id: a, fields: { caption: F("Kids") } }] };
+    await E.DB.prepare("CREATE TRIGGER boom BEFORE INSERT ON assertions BEGIN SELECT RAISE(ABORT, 'boom'); END").run();
+    expect((await result(j.id, j.claim_token, res)).status).toBe(500);
+    const job = await E.DB.prepare("SELECT status, claim_token FROM jobs WHERE id = ?").bind(j.id).first() as any;
+    expect([job.status, job.claim_token, ...(await statuses([a]))]).toEqual(["running", j.claim_token, "running"]);
+    await E.DB.prepare("DROP TRIGGER boom").run();
+    expect((await result(j.id, j.claim_token, res)).status).toBe(200);
+    expect([...(await statuses([a])), (await detail(a)).shown.caption.value]).toEqual(["done", "Kids"]);
+  });
+
+  it("a place that drops a part of the shown place waits for confirmation", async () => {
+    const [a] = await mkPhotos(1);
+    await enrichOnce([a], () => ({ place: F({ name: "Lake house", city: "Dalton", state: "Arizona", country: null }) }));
+    const vaguer = { name: null, city: "Dalton", state: "Arizona", country: null };
+    await enrichOnce([a], () => ({ place: F(vaguer) }));
+    expect([(await detail(a)).shown.place.value.name, await pendingFields(a)]).toEqual(["Lake house", [["place", vaguer]]]);
+  });
+
+  it("new information during a run keeps the photo stale after its result; a flag from before the run clears", async () => {
+    const [a, b] = await mkPhotos(2);
+    await E.DB.prepare("UPDATE photos SET enrich_stale = 1").run();
+    const j = (await claimKind("enrich"))!;
+    await call(`/api/photos/${a}`, json(await asUser(), { note: "Christmas" }, "PATCH"));
+    await result(j.id, j.claim_token, { model: "sonnet", photos: [{ id: a, fields: {} }, { id: b, fields: {} }] });
+    const { results } = await E.DB.prepare("SELECT enrich_status, enrich_stale FROM photos WHERE id IN (?, ?) ORDER BY seq").bind(a, b).all() as any;
+    expect(results.map((r: any) => [r.enrich_status, r.enrich_stale])).toEqual([["done", 1], ["done", 0]]);
+  });
+
+  it("a value kept over once is not asked about again; dates as a pair", async () => {
+    const [a] = await mkPhotos(1);
+    await enrichOnce([a], () => ({ category: F("candid people"), date_earliest: F("1990-01-01"), date_latest: F("1990-12-31") }));
+    const second = () => ({ category: F("posed group"), date_earliest: F("1970-01-01"), date_latest: F("1979-12-31") });
+    await enrichOnce([a], second);
+    const ids = (await detail(a)).pending.map((p: any) => p.assertion_id);
+    await call("/api/changes", json(await asUser(), { assertion_ids: ids, action: "keep" }));
+    await enrichOnce([a], second);
+    expect(await pendingFields(a)).toEqual([]);
+    await enrichOnce([a], () => ({ category: F("portrait"), date_earliest: F("1970-01-01"), date_latest: F("1975-12-31") }));
+    expect(await pendingFields(a)).toEqual([["category", "portrait"], ["date_earliest", "1970-01-01"], ["date_latest", "1975-12-31"]]);
   });
 });
