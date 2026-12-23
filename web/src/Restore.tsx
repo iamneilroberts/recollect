@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type Adjust, adjustPixels, moved, SLIDERS, type Slider } from "./adjust";
 import { api, usePoll } from "./api";
 import { Blur } from "./Sensitive";
 
 // Restoration (#7) and reset / re-enhance (#34): a repaired copy made on the home computer from the original scan.
 // Shown as a before/after; the gallery copy changes only when the person keeps it, and Undo puts the plain copy back.
+// Adjust: sliders previewed live in the browser (adjust.ts), saved by the same homelab job on the full-size copy.
 
 type Restoration = {
-  id: string; status: "working" | "ready" | "failed" | "kept"; request: { fixes: string[]; base: "enhanced" | "plain" };
+  id: string; status: "working" | "ready" | "failed" | "kept"; request: { fixes: string[]; base: "enhanced" | "plain"; adjust?: Adjust };
   settings: { skipped?: Record<string, string>; upscale?: { factor: number } } | null; width: number | null; height: number | null;
   created_by: string; created_at: number; error: string | null;
 };
@@ -18,13 +20,18 @@ const LABELS: Record<string, string> = {
   colorize: "Add colors (an AI guess, not the real colors)",
   upscale: "Make it bigger, for printing",
 };
+const SLIDER_LABELS: Record<Slider, string> = {
+  brightness: "Brightness", contrast: "Contrast", warmth: "Warmth", saturation: "Color strength", shadows: "Shadows", highlights: "Highlights",
+};
 const done = (r: Restoration) =>
-  [r.request.base === "plain" ? "plain scan" : "automatic fixes", ...r.request.fixes.filter((f) => !r.settings?.skipped?.[f]).map((f) => LABELS[f].split(/[:(,]/)[0].trim().toLowerCase())].join(", ");
+  [r.request.base === "plain" ? "plain scan" : "automatic fixes", ...r.request.fixes.filter((f) => !r.settings?.skipped?.[f]).map((f) => LABELS[f].split(/[:(,]/)[0].trim().toLowerCase()),
+    ...(Object.keys(r.request.adjust ?? {}).length ? ["your adjustments"] : [])].join(", ");
 
-export function RestoreCard({ id, rotation, sensitive, onChanged }: { id: string; rotation: number; sensitive?: boolean; onChanged: () => void }) {
+export function RestoreCard({ id, rotation, copiesV, sensitive, onChanged }: { id: string; rotation: number; copiesV: number; sensitive?: boolean; onChanged: () => void }) {
   const [st, setSt] = useState<State | null>(null);
   const [fixes, setFixes] = useState<string[]>([]);
   const [plain, setPlain] = useState(false);
+  const [adj, setAdj] = useState<Adjust>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
@@ -33,6 +40,13 @@ export function RestoreCard({ id, rotation, sensitive, onChanged }: { id: string
   }, [id]);
   useEffect(() => { load(); }, [load]);
   usePoll(load, 5000, st?.candidate?.status === "working");
+  // start from what the kept copy was made with, so saving again only changes what the person moves
+  const keptId = st ? (st.kept?.id ?? "") : null;
+  useEffect(() => {
+    if (keptId === null) return;
+    const k = st?.kept?.request;
+    setFixes(k?.fixes ?? []); setPlain(k?.base === "plain"); setAdj(k?.adjust ?? {});
+  }, [keptId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function act(method: string, url: string, body?: unknown, after?: string) {
     setBusy(true);
@@ -65,9 +79,37 @@ export function RestoreCard({ id, rotation, sensitive, onChanged }: { id: string
   if (!st) return msg ? <p className="error">{msg}</p> : null;
   const c = st.candidate;
   const offered = Object.keys(LABELS).filter((f) => f !== "colorize" || st.bw === true);
+  const open = c?.status !== "working" && c?.status !== "ready";
+  const make = () => act("POST", `/api/photos/${id}/restore`, { fixes: fixes.filter((f) => offered.includes(f)), base: plain ? "plain" : "enhanced", adjust: moved(adj) });
+  const anyMoved = Object.keys(moved(adj)).length > 0;
   return (
     <div className="restore">
+      {open && (
+        <div className="adjust">
+          <h4>Adjust</h4>
+          {/* the preview starts from the plain web copy, like the saved copy starts from the original */}
+          <AdjustPreview src={st.kept ? `/img/restore/${st.kept.id}/before` : `/img/web/${id}?v=${copiesV}`} rotation={rotation} values={adj} sensitive={sensitive} />
+          <p className="sub">Press and hold the picture to see it without your changes.{fixes.length || plain ? " The restore fixes ticked below are added when the copy is made." : ""}</p>
+          {SLIDERS.map((k) => (
+            <div key={k} className="slider">
+              <div className="slabel">
+                <span>{SLIDER_LABELS[k]}</span>
+                <span className="sval">{adj[k] ? (adj[k]! > 0 ? `+${adj[k]}` : adj[k]) : "0"}</span>
+                <button className="chip" aria-label={`Reset ${SLIDER_LABELS[k]}`} disabled={!adj[k]} onClick={() => setAdj({ ...adj, [k]: 0 })}>Reset</button>
+              </div>
+              <input type="range" min={-100} max={100} step={1} value={adj[k] ?? 0} aria-label={SLIDER_LABELS[k]}
+                onChange={(e) => setAdj({ ...adj, [k]: Number(e.target.value) })} />
+            </div>
+          ))}
+          <div className="row">
+            <button className="big primary" disabled={busy || !anyMoved} onClick={make}>Save</button>
+            <button className="big" disabled={!anyMoved} onClick={() => setAdj({})}>Reset all</button>
+          </div>
+          <p className="sub">Save makes a new copy from the original scan, shown below as a before/after to keep or not.</p>
+        </div>
+      )}
       <h4>Restore</h4>
+      {open && <p className="sub">Once the new copy is ready, a before/after slider appears here so you can compare.</p>}
       {st.kept && (
         <>
           <p className="sub">Showing a restored copy ({done(st.kept)}). The original scan is unchanged.</p>
@@ -77,7 +119,12 @@ export function RestoreCard({ id, rotation, sensitive, onChanged }: { id: string
           </div>
         </>
       )}
-      {c?.status === "working" && <p className="sub">Working on it on the home computer. This takes a minute or two…</p>}
+      {c?.status === "working" && (
+        <div className="working" role="status">
+          <progress aria-label="Working" />
+          <p className="sub">Working on it… usually under a minute.</p>
+        </div>
+      )}
       {c?.status === "failed" && <p className="error">That didn't work: {c.error}</p>}
       {c?.status === "ready" && c.width && c.height && (
         <div className="card">
@@ -90,7 +137,7 @@ export function RestoreCard({ id, rotation, sensitive, onChanged }: { id: string
           </div>
         </div>
       )}
-      {c?.status !== "working" && c?.status !== "ready" && (
+      {open && (
         <>
           <p className="sub">Makes a repaired copy from the original scan. The original never changes, and nothing changes in the gallery until you keep it.</p>
           {offered.map((f) => (
@@ -103,12 +150,69 @@ export function RestoreCard({ id, rotation, sensitive, onChanged }: { id: string
             <input type="checkbox" checked={plain} onChange={(e) => setPlain(e.target.checked)} />
             Start from the plain scan, without the automatic color and light fixes
           </label>
-          <button className="big" disabled={busy} onClick={() => act("POST", `/api/photos/${id}/restore`, { fixes, base: plain ? "plain" : "enhanced" })}>
-            {fixes.length ? "Make a restored copy" : plain ? "Make a plain copy" : "Redo the automatic fixes"}
+          <button className="big" disabled={busy} onClick={make}>
+            {fixes.length || anyMoved ? "Make a restored copy" : plain ? "Make a plain copy" : "Redo the automatic fixes"}
           </button>
         </>
       )}
       {msg && <p className="note">{msg}</p>}
+    </div>
+  );
+}
+
+/** The web copy with the sliders applied, redrawn while dragging; press and hold shows it unchanged. */
+function AdjustPreview({ src, rotation, values, sensitive }: { src: string; rotation: number; values: Adjust; sensitive?: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [base, setBase] = useState<ImageData | null>(null);
+  const [before, setBefore] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const out = useRef<ImageData | null>(null);
+
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => {
+      const cv = ref.current;
+      if (!cv) return;
+      // at most 1000 px on the long side: sharp on a phone, still quick to redraw while dragging
+      const k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+      const side = rotation % 180 !== 0;
+      cv.width = side ? h : w; cv.height = side ? w : h;
+      const ctx = cv.getContext("2d", { willReadFrequently: true })!;
+      ctx.translate(cv.width / 2, cv.height / 2);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const d = ctx.getImageData(0, 0, cv.width, cv.height);
+      out.current = new ImageData(cv.width, cv.height);
+      setBase(d);
+    };
+    img.onerror = () => setFailed(true);
+    img.src = src;
+    return () => { img.onload = null; img.onerror = null; };
+  }, [src, rotation]);
+
+  useEffect(() => {
+    if (!base || !ref.current || !out.current) return;
+    const frame = requestAnimationFrame(() => {
+      const ctx = ref.current?.getContext("2d");
+      if (!ctx || !out.current) return;
+      if (before || !Object.keys(moved(values)).length) return ctx.putImageData(base, 0, 0);
+      adjustPixels(base.data, out.current.data, values);
+      ctx.putImageData(out.current, 0, 0);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [base, values, before]);
+
+  if (failed) return <p className="sub">The preview could not be loaded; the sliders still work when you save.</p>;
+  const hold = (on: boolean) => (e: React.PointerEvent) => { e.preventDefault(); setBefore(on); };
+  return (
+    <div className="adjview">
+      <Blur on={sensitive}>
+        <canvas ref={ref} onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerLeave={hold(false)} onPointerCancel={hold(false)}
+          onContextMenu={(e) => e.preventDefault()} aria-label="Preview of your adjustments" />
+        {before && <span className="cmplabel">Before</span>}
+      </Blur>
     </div>
   );
 }

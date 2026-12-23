@@ -11,6 +11,9 @@ import { newId } from "./ulid";
 const ID_RE = /^[0-9A-Z]{26}$/;
 export const FIXES = ["dust", "fade", "colorize", "upscale"];
 const BASES = ["enhanced", "plain"];
+// the Adjust sliders, each a whole number from -100 to 100 (0 = untouched); the math is web/src/adjust.ts and
+// recollectd/adjust.py, applied on the homelab to the full-size copy made from the original
+export const SLIDERS = ["brightness", "contrast", "warmth", "saturation", "shadows", "highlights"];
 const PARTS: Record<string, [string, string]> = { full: ["full.jpg", "image/jpeg"], web: ["web.webp", "image/webp"], thumb: ["thumb.webp", "image/webp"] };
 const MAX_SETTINGS = 4096;
 const KEEP_STALE_MS = 60_000;
@@ -72,9 +75,13 @@ restoreApi.get("/photos/:id/restore", async (c) => {
 
 restoreApi.post("/photos/:id/restore", async (c) => {
   const b: any = await c.req.json().catch(() => null);
-  const fixes = b?.fixes, base = b?.base ?? "enhanced";
+  const fixes = b?.fixes, base = b?.base ?? "enhanced", adj = b?.adjust ?? {};
   if (!Array.isArray(fixes) || !fixes.every((f) => FIXES.includes(f)) || new Set(fixes).size !== fixes.length || !BASES.includes(base))
     return c.json({ error: `fixes must be some of ${FIXES.join(", ")}; base enhanced or plain` }, 400);
+  if (typeof adj !== "object" || adj === null || Array.isArray(adj)
+    || !Object.entries(adj).every(([k, v]) => SLIDERS.includes(k) && Number.isInteger(v) && Math.abs(v as number) <= 100))
+    return c.json({ error: `adjust must hold some of ${SLIDERS.join(", ")}, each a whole number from -100 to 100` }, 400);
+  const adjust = Object.fromEntries(SLIDERS.filter((k) => adj[k]).map((k) => [k, adj[k]]));
   const db = c.env.DB;
   const p = ID_RE.test(c.req.param("id")) ? await photoRow(db, c.req.param("id")) : null;
   if (!p) return c.json({ error: "not found" }, 404);
@@ -83,7 +90,7 @@ restoreApi.post("/photos/:id/restore", async (c) => {
   const { results: old } = await db.prepare("SELECT id FROM restorations WHERE photo_id = ? AND status IN ('working','ready','failed')")
     .bind(p.id).all<{ id: string }>();
   const now = Date.now(), rid = newId(now), jid = newId(now);
-  const request = { fixes: FIXES.filter((f) => fixes.includes(f)), base };
+  const request = { fixes: FIXES.filter((f) => fixes.includes(f)), base, ...(Object.keys(adjust).length ? { adjust } : {}) };
   await db.batch([
     db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ? WHERE photo_id = ? AND status IN ('working','ready','failed')").bind(now, p.id),
     db.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'restore', 'queued', ?, ?, ?)")
