@@ -59,7 +59,7 @@ export function Gallery() {
       {error && <p className="error">{error}</p>}
       <div className="gsearch">
         {s.bar(
-          <SelectTools sel={sel} allIds={list.map((p) => p.id)} onMoved={setNote} />,
+          <SelectTools sel={sel} photos={list} onMoved={setNote} />,
           s.searching ? (s.total > list.length ? `${list.length} of ${s.total}` : `${s.total} found`) : undefined,
         )}
       </div>
@@ -72,6 +72,7 @@ export function Gallery() {
             onClick={() => { if (sel.on) return sel.toggle(p.id); setPhotoList(list.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
             aria-label={sel.on ? "Select photo" : "Open photo"}
             aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
+            {...sel.hold(p.id)}
           >
             <TileBody p={p}>{!!p.unidentified_count && <span className="chip">{p.unidentified_count} to name</span>}</TileBody>
           </button>

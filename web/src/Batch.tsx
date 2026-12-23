@@ -259,7 +259,7 @@ export function Batch({ id }: { id: string }) {
           )}
           <SelectTools
             sel={sel}
-            allIds={shown.map((p) => p.id)}
+            photos={shown}
             exclude={batch.id}
             onMoved={(n) => {
               setNote(n);
@@ -290,7 +290,7 @@ export function Batch({ id }: { id: string }) {
                   </TileBody>
                 </button>
               ) : (
-                <a key={p.id} className="cell cap" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(shown.map((x) => x.id))}>
+                <a key={p.id} className="cell cap" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(shown.map((x) => x.id))} {...sel.hold(p.id)}>
                   <TileBody p={p}>
                     {hasBack.has(p.id) && <span className="badge">+ back</span>}
                     {!!p.unidentified_count && <span className="chip">{p.unidentified_count} to name</span>}
