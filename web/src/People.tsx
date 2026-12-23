@@ -123,13 +123,16 @@ export function Person({ id }: { id: string }) {
       <h2>{d.person?.display_name ?? d.display_name}</h2>
       {error && <p className="error">{error}</p>}
 
-      <section className="card">
-        {mine === d.id || mine === id ? (
-          <p>This is you. <button className="big" onClick={() => setMe(false)}>This isn't me</button></p>
-        ) : (
-          <button className="big" onClick={() => setMe(true)} disabled={mine === undefined}>This is me</button>
-        )}
-      </section>
+      {/* linking an account to a person is admin-only: it decides who can approve sharing for them */}
+      {(admin || mine === d.id || mine === id) && (
+        <section className="card">
+          {mine === d.id || mine === id ? (
+            <p>This is you.{admin && <> <button className="big" onClick={() => setMe(false)}>This isn't me</button></>}</p>
+          ) : (
+            <button className="big" onClick={() => setMe(true)} disabled={mine === undefined}>This is me</button>
+          )}
+        </section>
+      )}
 
       <section>
         <h3>Timeline</h3>
