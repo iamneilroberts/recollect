@@ -154,11 +154,11 @@ esac
 """
 
 
-def run_loop(tmp_path, plan, settings=None):
+def run_loop(tmp_path, plan, settings=None, after_scan="exit 0"):
     bin_, fake = tmp_path / "bin", tmp_path / "fake"
     bin_.mkdir(); fake.mkdir()
     (bin_ / "scanimage").write_text(FAKE_SCANIMAGE)
-    (bin_ / "sleep").write_text("#!/bin/sh\nexit 0\n")  # no waiting in tests
+    (bin_ / "sleep").write_text(f"#!/bin/sh\n{after_scan}\n")  # no waiting in tests (the loop sleeps after a scan)
     for f in bin_.iterdir():
         f.chmod(0o755)
     (fake / "plan").write_text("\n".join(plan) + "\n")
@@ -195,7 +195,13 @@ def test_next_scan_is_a_back_for_one_scan_only(tmp_path):
     good = png(tmp_path, "good.png", 900)
     inbox, _, _ = run_loop(tmp_path, ["nodocs", good, good])
     names = sorted(p.name for p in inbox.glob("scan-*.png"))
-    assert len(names) == 2 and names[0].endswith("-back.png") != names[1].endswith("-back.png")
+    assert len(names) == 2 and names[0].endswith("-back.png") != names[1].endswith("-back.png")  # no front yet
+    # flagged after a print: the back names that print's scan
+    (tmp_path / "b").mkdir()
+    flag = tmp_path / "b" / "next-is-back"
+    inbox, _, _ = run_loop(tmp_path / "b", [good, good], after_scan=f'[ -e "$FAKE_DIR/once" ] || {{ touch "$FAKE_DIR/once" "{flag}"; }}')
+    front, back = sorted([p.name for p in inbox.glob("scan-*.png")], key=len)
+    assert back == f"scan-{back[5:20]}-back-of-{front[5:20]}.png" and not flag.exists()
     assert c.status()["next_back"] is False  # the loop took the flag off with that one scan
 
 

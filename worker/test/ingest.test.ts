@@ -123,7 +123,7 @@ describe("redoing the copies after a batch's kind changes", () => {
     await call(`/api/batches/${b}/recopy`, json(await asUser(), {})); // a second tap queues nothing more
     const queued = (await E.DB.prepare("SELECT payload FROM jobs WHERE kind = 'recopy'").all()).results.map((j: any) => JSON.parse(j.payload));
     expect(queued.map((q: any) => q.recopy_of).sort()).toEqual([p1, p2].sort());
-    expect(queued[0]).toMatchObject({ batch_id: b, ext: "jpg", media: "negative", scanner: true });
+    expect(queued[0]).toMatchObject({ batch_id: b, ext: "jpg", media: "negative" });
     // a kept restoration's copies cannot be replaced from the homelab
     const h = await asAgent();
     expect((await call(`/agent/photos/${kept}/web`, { method: "PUT", body: "x", headers: { ...h, "Content-Type": "image/webp", "Content-Length": "1" } })).status).toBe(409);
@@ -134,6 +134,28 @@ describe("redoing the copies after a batch's kind changes", () => {
     }
     expect(await get(`/api/batches/${b}/recopy`)).toEqual({ to_redo: 0, kept: 1, working: 0 });
     expect(await E.DB.prepare("SELECT media, rotation, print_w_in FROM photos WHERE id = ?").bind(p1).first()).toEqual({ media: "negative", rotation: 90, print_w_in: 1.4 });
+  });
+});
+
+describe("redoing the copies: the Z300 colour fix follows where the file came from, not the old copies", () => {
+  it("scan loop and key uploads keep it; flatbed, imports and phone captures do not", async () => {
+    const b = await newBatch({ media: "negative" }); // stage 0 stored scanner: false for these negatives
+    const neg = { media: "negative", enhance: { scanner: false, negative: "color" } };
+    const loop = await makePhoto(b, { ...neg, source_name: "scan-20261223-101500.png" });
+    const flat = await makePhoto(b, { ...neg, source_name: "flatbed-20261223-101600-1.png" });
+    const key = await makePhoto(b, { ...neg, source_name: "IMG_0001.jpg" });
+    const phone = await makePhoto(b, { ...neg, source_name: "capture.jpg" });
+    const up = (uid: string, pid: string, source: string | null, quad: string | null) => E.DB.prepare(
+      `INSERT INTO uploads (id, batch_id, name, ext, bytes, status, via, created_by, created_at, updated_at, photo_id, source, quad)
+       VALUES (?, ?, 'f.jpg', 'jpg', 1, 'ingested', 'key', 'member@example.com', 0, 0, ?, ?, ?)`).bind(uid, b, pid, source, quad).run();
+    await up("01UPLOAD0000000000000000K1", key, null, null);
+    await up("01UPLOAD0000000000000000P1", phone, "phone", "[0.1,0.1,0.9,0.1,0.9,0.9,0.1,0.9]");
+    await call(`/api/batches/${b}`, json(await asUser(), { media: "print" }, "PATCH"));
+    await call(`/api/batches/${b}/recopy`, json(await asUser(), {}));
+    const by = Object.fromEntries((await E.DB.prepare("SELECT payload FROM jobs WHERE kind = 'recopy'").all()).results
+      .map((j: any) => JSON.parse(j.payload)).map((p: any) => [p.recopy_of, p]));
+    expect([by[loop].scanner, by[flat].scanner, by[key].scanner, by[phone].scanner]).toEqual([true, false, true, false]);
+    expect(by[phone].quad).toEqual([0.1, 0.1, 0.9, 0.1, 0.9, 0.9, 0.1, 0.9]);
   });
 });
 
@@ -157,12 +179,22 @@ describe("pairing backs (#4)", () => {
     expect((await row(front)).enrich_status).toBe("queued");
   });
 
-  it("a scan the scanner was told is a back pairs with the scan before it, however it looks; undo still works", async () => {
+  it("a told back pairs with the loop's front scan, past a phone upload; a missing front or one with a back asks instead", async () => {
     const b = await newBatch();
-    const front = await makePhoto(b, { back_score: 0.02 });
-    const back = await makePhoto(b, { back_score: 0.1, print_w_in: 3.5, print_h_in: 5 }, { back: true });
+    const F1 = "scan-20261223-101500.png";
+    const front = await makePhoto(b, { back_score: 0.02, source_name: F1 });
+    const phone = await makePhoto(b, { source_name: "capture.jpg" });
+    await E.DB.prepare(`INSERT INTO uploads (id, batch_id, name, ext, bytes, status, via, created_by, created_at, updated_at, photo_id, source)
+      VALUES ('01UPLOAD0000000000000000P2', ?, 'capture.jpg', 'jpg', 1, 'ingested', 'browser', 'member@example.com', 0, 0, ?, 'phone')`).bind(b, phone).run();
+    const back = await makePhoto(b, { back_score: 0.1, print_w_in: 3.5, print_h_in: 5, source_name: "scan-20261223-101510-back-of-20261223-101500.png" }, { back: true, front: F1 });
     expect(await E.DB.prepare("SELECT back_of, back_auto, back_score, enrich_status FROM photos WHERE id = ?").bind(back).first())
       .toEqual({ back_of: front, back_auto: 1, back_score: 1, enrich_status: null });
+    // the front already has its back: asked, not read as a photo
+    const again = await makePhoto(b, { source_name: "scan-20261223-101520-back-of-20261223-101500.png" }, { back: true, front: F1 });
+    expect(await row(again)).toMatchObject({ back_of: null, back_suggest: front, enrich_status: null });
+    // its front's file never became a photo (rejected): not paired with an older scan, asked instead
+    const lone = await makePhoto(b, { source_name: "scan-20261223-101540-back-of-20261223-101530.png" }, { back: true, front: "scan-20261223-101530.png" });
+    expect(await row(lone)).toMatchObject({ back_of: null, back_suggest: front, enrich_status: null });
     await call(`/api/photos/${back}`, json(await asUser(), { back_of: null }, "PATCH"));
     expect(await row(back)).toMatchObject({ back_of: null, back_auto: 0, enrich_status: "queued" });
   });

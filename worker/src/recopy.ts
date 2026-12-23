@@ -24,6 +24,9 @@ async function progress(db: D1Database, batchId: string) {
   return { to_redo: r?.to_redo ?? 0, kept: r?.kept ?? 0, working: r?.working ?? 0 };
 }
 
+/** Photos queued per request; the page offers the rest again. */
+export const RECOPY_MAX = 500;
+
 export const recopyApi = new Hono<HEnv>();
 
 /** How many photos were made as another kind: to redo, left alone (a kept restoration), being redone now. */
@@ -36,17 +39,24 @@ recopyApi.post("/batches/:id/recopy", async (c) => {
   const db = c.env.DB, id = c.req.param("id");
   if (!(await db.prepare("SELECT 1 FROM batches WHERE id = ?").bind(id).first())) return c.json({ error: "not found" }, 404);
   const { results } = await db.prepare(
-    `SELECT p.id, p.ext, p.enhance, b.media, (SELECT u.quad FROM uploads u WHERE u.photo_id = p.id AND u.source = 'phone' LIMIT 1) AS quad
-     ${OTHER_KIND} AND p.restoration_id IS NULL AND NOT EXISTS (${WORKING})`,
-  ).bind(id).all<{ id: string; ext: string; enhance: string | null; media: string; quad: string | null }>();
+    `SELECT p.id, p.ext, p.source_name, b.media,
+            (SELECT COALESCE(u.source, '') FROM uploads u WHERE u.photo_id = p.id LIMIT 1) AS up_source,
+            (SELECT u.quad FROM uploads u WHERE u.photo_id = p.id AND u.source = 'phone' LIMIT 1) AS quad
+     ${OTHER_KIND} AND p.restoration_id IS NULL AND NOT EXISTS (${WORKING}) ORDER BY p.seq LIMIT ${RECOPY_MAX}`,
+  ).bind(id).all<{ id: string; ext: string; source_name: string; media: string; up_source: string | null; quad: string | null }>();
   const now = Date.now();
   const stmts = results.map((p) => {
-    const enh = p.enhance ? JSON.parse(p.enhance) : null;
-    // made the way it was first made: the Z300 colour fix only for the scan loop's scans, a phone capture's corners
-    const quad = p.quad ? JSON.parse(p.quad) : enh?.quad ?? null;
-    const payload = { recopy_of: p.id, batch_id: id, ext: p.ext, media: p.media, scanner: enh?.scanner !== false && !quad, ...(quad ? { quad } : {}) };
-    return db.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'recopy', 'queued', ?, ?, ?)")
-      .bind(newId(now), JSON.stringify(payload), now, now);
+    // where the file came from, as ingest decided it (remote.py, daemon.py): an upload keeps the Z300 colour fix unless
+    // it is a phone capture (a key upload from the Windows Z300 station keeps it); a homelab file only if it is the
+    // scan loop's scan-*. Stage 0 then applies it only where the new kind uses it.
+    const scanner = p.up_source !== null ? p.up_source !== "phone" : p.source_name.startsWith("scan-");
+    const payload = { recopy_of: p.id, batch_id: id, ext: p.ext, media: p.media, scanner, ...(p.quad ? { quad: JSON.parse(p.quad) } : {}) };
+    // a second tap (or two at once) never queues a photo twice
+    return db.prepare(
+      `INSERT INTO jobs (id, kind, status, payload, created_at, updated_at)
+       SELECT ?1, 'recopy', 'queued', ?2, ?3, ?3
+       WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE kind = 'recopy' AND status IN ('queued','running') AND json_extract(payload, '$.recopy_of') = ?4)`,
+    ).bind(newId(now), JSON.stringify(payload), now, p.id);
   });
   if (stmts.length) await db.batch(stmts);
   return c.json(await progress(db, id));

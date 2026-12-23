@@ -1,4 +1,5 @@
 import logging
+import re
 import shutil
 import sys
 import time
@@ -16,6 +17,7 @@ from recollectd.stage0 import prepare
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
+BACK_RE = re.compile(r"^scan-\d{8}-\d{6}-back(?:-of-(\d{8}-\d{6}))?\.png$")
 EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif"}
 SWEEP_S = 2.0
 BACKOFF_CAP_S = 300.0
@@ -58,9 +60,10 @@ class Daemon:
 
     def handle(self, p: Path) -> None:
         t0 = self.clock()
-        # a back the scanner was told about (scan-<time>-back.png) pairs with the scan before it, so it waits for it
-        back = p.name.startswith("scan-") and p.stem.endswith("-back")
-        if back and any(q.name.startswith("scan-") and q < p for q in self.candidates()):
+        # a back the scanner was told about (scan-<time>-back[-of-<front time>].png) pairs with its front, so it waits
+        # until every earlier scan has gone up
+        told = BACK_RE.match(p.name)
+        if told and any(q.name.startswith("scan-") and q < p for q in self.candidates()):
             return
         try:
             # the batch scanning at the file's time says what it holds (prints, negatives, slides...)
@@ -78,7 +81,8 @@ class Daemon:
             self.reject(p, e)
             return
         try:
-            pid = self.up.upload(prep, p.name, p.stat().st_mtime, back=back)
+            pid = self.up.upload(prep, p.name, p.stat().st_mtime, back=bool(told),
+                                 front=f"scan-{told[1]}.png" if told and told[1] else None)
         except (httpx.HTTPError, UploadError, KeyError, ValueError) as e:
             self.backoff(p, e)
             return

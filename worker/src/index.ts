@@ -39,7 +39,7 @@ import { familyApi } from "./family";
 import { petsApi } from "./pets";
 import { recopyApi } from "./recopy";
 import { queueViewCopy, restoreAgent, restoreApi, restoreImg } from "./restore";
-import { badCameraFields, cameraDateStatements, ingestAgent, pairStatements } from "./ingest";
+import { badCameraFields, cameraDateStatements, ingestAgent, FRONT_RE, pairStatements } from "./ingest";
 import { scannerAgent, scannerApi } from "./scanner";
 
 type Vars = { email: string; role: string };
@@ -339,8 +339,9 @@ app.post("/agent/photos/:id/complete", async (c) => {
   const row = await loadRow(c);
   if (!row) return c.json({ error: "not found" }, 404);
   if (row.status === "ready") return c.json({ id: row.id, status: "ready", sha256: row.sha256 });
-  // {back: true}: the scanner was told this scan is the back of the one before it (#4)
-  const told = ((await c.req.json().catch(() => null)) as any)?.back === true;
+  // {back: true, front}: the scanner was told this scan is the back of the one before it, the file `front` (#4)
+  const cb: any = await c.req.json().catch(() => null);
+  const told = cb?.back === true ? { front: typeof cb.front === "string" && FRONT_RE.test(cb.front) ? cb.front : null } : undefined;
   const [orig, web, thumb] = await Promise.all([
     c.env.BUCKET.head(`originals/${row.id}.${row.ext}`),
     c.env.BUCKET.head(`web/${row.id}.webp`),

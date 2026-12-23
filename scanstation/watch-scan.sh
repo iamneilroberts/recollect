@@ -7,7 +7,8 @@
 # Settings (#2): RECOLLECT_SCAN_SETTINGS (default ~/.config/recollect/scan-settings), read again before every scan.
 #   Only "resolution=300" or "resolution=600" is used; anything else is ignored. The app sets it through recollectd.
 # Back (#4): while a file named next-is-back sits beside the settings file, the next scan is saved as
-#   scan-<time>-back.png (the back of the scan before it) and the file is removed: one scan only.
+#   scan-<time>-back-of-<front time>.png (the back of this loop's last print scan; plain -back when it has none since
+#   it started) and the file is removed: one scan only.
 # Status (#1): written to <inbox>/.scan-status (state, last scan, count, error) for recollectd to report to the app.
 #   States: waiting (no print in), misfeed, jam, no_scanner, error.
 # A scan shorter than RECOLLECT_MIN_PRINT_IN inches (default 1) is a misfeed: it goes to <inbox>/misfeeds/.
@@ -22,6 +23,7 @@ loops=${RECOLLECT_SCAN_LOOPS:-0}  # tests only: stop after this many tries (0 = 
 export SANE_CONFIG_DIR=$root/conf LD_LIBRARY_PATH=$root/lib
 echo "watching for prints -> $dir  (Ctrl-C to stop)"
 n=0; fails=0; tries=0; last_scan=; err_msg=; err_at=
+front=  # time stamp of the last print scanned (not a back): the front a back belongs to
 
 status() {  # state; the last problem (kept until the next good scan) goes with it
   printf 'state=%s\nupdated=%s\nlast_scan=%s\nscans=%s\nerror=%s\nerror_at=%s\n' "$1" "$(date +%s)" "$last_scan" "$n" "$err_msg" "$err_at" \
@@ -58,7 +60,7 @@ status waiting
 while [[ $loops -eq 0 || $tries -lt $loops ]]; do
   tries=$((tries + 1))
   res=$(resolution)
-  back=; [[ -e $backflag ]] && back=-back  # read when the scan starts, so a flag set mid-scan waits for the next one
+  back=; [[ -e $backflag ]] && back=-back${front:+-of-$front}  # read when the scan starts: a flag set mid-scan waits
   t0=$(date +%s.%N); tmp="$dir/.scan-$$.png.part"
   if timeout 300 scanimage -d ephoto:ephoto:z300 --resolution "$res" --enhance=no --format=png -o "$tmp" 2> "$dir/.last.err"; then
     rows=$(png_height "$tmp")
@@ -68,8 +70,8 @@ while [[ $loops -eq 0 || $tries -lt $loops ]]; do
       mkdir -p "$dir/misfeeds"; mv "$tmp" "$dir/misfeeds/misfeed-$(date +%Y%m%d-%H%M%S).png"
       failed misfeed "That print did not go through properly. Feed it again."
     else
-      f="$dir/scan-$(date +%Y%m%d-%H%M%S)$back.png"; mv "$tmp" "$f"; n=$((n + 1)); fails=0; last_scan=$(date +%s); err_msg=; err_at=
-      [[ -n $back ]] && rm -f "$backflag"
+      stamp=$(date +%Y%m%d-%H%M%S); f="$dir/scan-$stamp$back.png"; mv "$tmp" "$f"; n=$((n + 1)); fails=0; last_scan=$(date +%s); err_msg=; err_at=
+      if [[ -n $back ]]; then rm -f "$backflag"; front=; else front=$stamp; fi
       status waiting
       printf '%d. saved %s (%s bytes, %s dpi, %.1f s)\n' "$n" "$(basename "$f")" "$(stat -c %s "$f")" "$res" "$(echo "$(date +%s.%N) - $t0" | bc)"
       sleep 2
