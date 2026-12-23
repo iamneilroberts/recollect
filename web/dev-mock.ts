@@ -694,6 +694,22 @@ export function mockApi(): Plugin {
     }
   };
 
+  // ---- scanner control (#2): the mock "homelab" applies a command 2 s after it was sent; a flatbed scan adds 2 photos
+  const station = { loop: "running", state: "waiting", resolution: 300, last_scan_at: Date.now() - 90_000 as number | null, scans: 4, error: null as string | null, error_at: null as number | null,
+    flatbed: { configured: true, film: true }, reported_at: Date.now(), online: true };
+  const scanCmds: { id: string; command: string; args: any; by: string; state: string; error: string | null; created_at: number }[] = [];
+  const advanceScanner = () => {
+    station.reported_at = Date.now();
+    for (const c of scanCmds) {
+      if (c.state !== "queued" || Date.now() - c.created_at < 2000) continue;
+      c.state = "done";
+      if (c.command === "start") { station.loop = "running"; station.state = "waiting"; }
+      if (c.command === "stop") { station.loop = "stopped"; station.state = "unknown"; }
+      if (c.command === "settings") station.resolution = c.args.resolution;
+      if (c.command === "flatbed" && active) { addPhoto(active, 800, 1100); addPhoto(active, 1100, 800); }
+    }
+  };
+
   // the homelab "reads" a photo's note after 2 s; people are capitalised words
   const setNote = (p: P, note: string | null) => {
     p.note = (note ?? "").trim() || null;
@@ -747,6 +763,15 @@ export function mockApi(): Plugin {
         }
         const path = url.pathname, m = req.method;
         let r: RegExpMatchArray | null;
+        advanceScanner();
+        if (path === "/api/scanner" && m === "GET") return send({ station, commands: scanCmds.slice(-5).reverse() });
+        if (path === "/api/scanner/commands" && m === "POST") {
+          if (!["start", "stop", "settings", "flatbed"].includes(body.command)) return send({ error: "unknown command" }, 400);
+          const { command, ...args } = body;
+          for (const c of scanCmds) if (c.state === "queued" && (c.command === command || (["start", "stop"].includes(c.command) && ["start", "stop"].includes(command)))) { c.state = "failed"; c.error = "replaced by a newer command"; }
+          scanCmds.push({ id: `sc${scanCmds.length + 1}`, command, args, by: ME, state: "queued", error: null, created_at: Date.now() });
+          return send({ id: `sc${scanCmds.length}`, state: "queued" });
+        }
         // ---- remote upload routes ----
         advanceUploads();
         if ((r = path.match(/^\/api\/batches\/(\w+)\/uploads$/))) {

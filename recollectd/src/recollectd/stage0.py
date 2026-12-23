@@ -5,6 +5,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
@@ -21,6 +22,7 @@ EXT = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg", ".tif": "tif", ".tiff": "ti
 CONTENT_TYPE = {"png": "image/png", "jpg": "image/jpeg", "tif": "image/tiff", "heic": "image/heic"}
 MARGIN_IN = 0.05
 DEFAULT_DPI = 300
+QUAD_MARGIN = 0.02  # a phone capture's corners are pushed out this share of the print's size, so no border is lost
 
 
 @dataclass
@@ -85,6 +87,22 @@ def crop_to_print(im: Image.Image, dpi: int | None) -> Image.Image:
     return im.crop((max(0, x0 - mg), max(0, y0 - mg), min(w, x1 + mg), min(h, y1 + mg)))
 
 
+def flatten(im: Image.Image, quad: list[float]) -> Image.Image:
+    """A phone photo of a print (#22) made flat: the corners (top-left, top-right, bottom-right, bottom-left, as shares
+    of the upright photo) mapped to a rectangle, with a small margin. Used for the copies only; the original stays."""
+    w, h = im.size
+    q = np.array(quad, dtype=np.float32).reshape(4, 2) * [w, h]
+    c = q.mean(axis=0)
+    q = c + (q - c) * (1 + 2 * QUAD_MARGIN)
+    side = lambda a, b: float(np.hypot(*(q[a] - q[b])))
+    ow, oh = round(max(side(0, 1), side(3, 2))), round(max(side(0, 3), side(1, 2)))
+    if ow < 16 or oh < 16:
+        return im
+    m = cv2.getPerspectiveTransform(q.astype(np.float32), np.float32([[0, 0], [ow, 0], [ow, oh], [0, oh]]))
+    a = np.asarray(im.convert("RGB"))
+    return Image.fromarray(cv2.warpPerspective(a, m, (ow, oh), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE))
+
+
 def make_derivatives(im: Image.Image, web: Path, thumb: Path) -> None:
     rgb = im.convert("RGB")
     for path, side in ((web, 2048), (thumb, 400)):
@@ -102,9 +120,11 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def prepare(src: Path, work_root: Path, media: str = "print") -> Prepared:
+def prepare(src: Path, work_root: Path, media: str = "print", scanner: bool = True,
+            quad: list[float] | None = None) -> Prepared:
     """Raises on undecodable input (caller moves it to rejected/), and media.ToolMissing when a needed program is
-    not installed (caller keeps the file and tries again)."""
+    not installed (caller keeps the file and tries again). scanner=False: not from the Z300 (a phone or a flatbed), so
+    no Z300 colour fix, and a camera's turn flag is applied. quad: a phone capture's print corners (#22)."""
     size = src.stat().st_size
     sha = sha256_file(src)
     ext = EXT[src.suffix.lower()]
@@ -118,12 +138,16 @@ def prepare(src: Path, work_root: Path, media: str = "print") -> Prepared:
         if not digital:  # a scan's dates are the scanner's; a position is kept anyway, so it never leaves the vault
             facts = {k: v for k, v in facts.items() if k.startswith("gps_")} or None
         # a camera's turn flag: the copies are made upright (libheif already turned a HEIC)
-        if digital and ext != "heic":
+        if (digital or not scanner) and ext != "heic":
             im = ImageOps.exif_transpose(im)
         im = to_8bit(im)  # 16-bit scans are scaled, not clipped (every media kind)
         dpi = None if digital else _dpi(im)
         w, h = im.size
-        if media in ("print", "document"):
+        if quad:
+            cropped = flatten(im, quad)
+            if media == "slide":
+                cropped = crop_slide(cropped)
+        elif media in ("print", "document"):
             cropped = crop_to_print(im, dpi)
         elif media == "slide":
             cropped = crop_slide(im)
@@ -138,11 +162,13 @@ def prepare(src: Path, work_root: Path, media: str = "print") -> Prepared:
         copy_src = cropped
         if not digital:  # a digital photo is shown as the camera made it
             try:
-                copy_src, params = enhance(cropped, scanner=media in ("print", "document"))
+                copy_src, params = enhance(cropped, scanner=scanner and media in ("print", "document"))
             except Exception as e:  # enhancement must never block an upload
                 log.warning("%s: enhancement failed (%s); plain copies", src.name, e)
         if neg:
             params = {**(params or {}), **neg}
+        if quad:
+            params = {**(params or {}), "quad": quad}
         make_derivatives(copy_src, d / "web.webp", d / "thumb.webp")
         score = back_score(cropped) if media == "print" else None
     if decoded != src:

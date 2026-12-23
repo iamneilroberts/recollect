@@ -188,3 +188,15 @@ def test_16_bit_grey_scans_are_scaled_not_clipped_and_crop_the_same_in_ingest_an
         px = np.asarray(web.convert("L")).astype(int)
     assert px[200, 300] - px[200, 30] > 100  # the print's grey ramp survives (clipped, it was all 255)
     assert abs(px[200, web.width // 2] - np.asarray(restored.convert("L")).astype(int)[200, web.width // 2]) <= 3
+
+
+def test_a_phone_capture_is_restored_from_its_corners():
+    """#22: restoration cuts the print out like its gallery copies (corners, no Z300 colour fix)."""
+    import numpy as np
+    from recollectd.restore import restore
+    im = Image.new("RGB", (1000, 800), (60, 50, 40))
+    im.paste((200, 200, 200), (200, 200, 800, 600))
+    out, settings = restore(im, None, [], "plain", capture={"source": "phone", "quad": [0.2, 0.25, 0.8, 0.25, 0.8, 0.75, 0.2, 0.75]})
+    a = np.asarray(out)
+    assert abs(out.size[0] / out.size[1] - 1.5) < 0.05 and a[a.shape[0] // 2, a.shape[1] // 2].mean() > 150
+    assert a.mean() > 150  # the table is cut away

@@ -1,0 +1,10 @@
+--- a/sane/ephoto.c
++++ b/sane/ephoto.c
+@@ -500,6 +500,7 @@
+   int n = 0;
+   for (int k = e + 2 * win; k < e + 4 * win && k < lines && n < 64; k++) w[n++] = ROW(k);
+   for (int k = e; n == 0 && k < e + win && k < lines; k++) w[n++] = ROW(k);
++  if (n == 0) return start;  /* cannot happen (e < lines), but tells the compiler w[] is set */
+   for (int i = 1; i < n; i++)
+     for (int j = i; j > 0 && w[j - 1] > w[j]; j--) { double t = w[j]; w[j] = w[j - 1]; w[j - 1] = t; }
+   double mid = bg + 0.5 * (w[n / 2] - bg);

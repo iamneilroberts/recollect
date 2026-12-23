@@ -110,3 +110,13 @@ def test_scan_is_processed_as_the_scanning_batch_media(cfg, fake):
     run(cfg)
     body = json.loads(next(r[3] for r in fake.requests if r[1] == "/agent/photos"))
     assert body["media"] == "negative" and body["enhance"]["negative"] == "color" and body["back_score"] is None
+
+
+def test_only_the_z300_loops_scans_get_its_colour_fix(cfg, fake):
+    import json
+    make_scan(cfg, "scan-20261223-101500.png")
+    make_scan(cfg, "flatbed-20261223-101600-1.png")
+    run(cfg)
+    sent = {b["source_name"]: b["enhance"] for b in (json.loads(r[3]) for r in fake.requests if r[1] == "/agent/photos")}
+    assert sent["scan-20261223-101500.png"].get("scanner") is not False
+    assert sent["flatbed-20261223-101600-1.png"]["scanner"] is False

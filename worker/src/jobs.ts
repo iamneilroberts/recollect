@@ -13,10 +13,11 @@ import { backfillStatements, nightOf } from "./backfill";
 import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals, validateProposals } from "./remember";
 import { checkRestoreResult, markRestoreFailed, restoreApplied, restoreStatements } from "./restore";
 import { checkIngestResult, dropStaging, ingestedStatement, markUploadFailed } from "./uploads";
+import { saveStatus, scannerResult } from "./scanner";
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy"];
+export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "scanner"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
@@ -52,10 +53,10 @@ jobs.post("/next", async (c) => {
 
   // running jobs whose heartbeat went quiet go back to the queue (failed after MAX_ATTEMPTS)
   const { results: stale } = await db.prepare(
-    "SELECT id, payload, attempts FROM jobs WHERE status = 'running' AND heartbeat_at < ?",
+    "SELECT id, kind, payload, attempts FROM jobs WHERE status = 'running' AND heartbeat_at < ?",
   ).bind(now - STALE_MS).all<JobRow>();
   for (const s of stale) {
-    const dead = s.attempts >= MAX_ATTEMPTS;
+    const dead = s.attempts >= MAX_ATTEMPTS || s.kind === "scanner"; // a scanner command is never run twice (a second flatbed scan)
     const r = await db.prepare(
       `UPDATE jobs SET status = ?, claim_token = NULL, error = 'heartbeat lost', updated_at = ?
        WHERE id = ? AND status = 'running' AND heartbeat_at < ?`,
@@ -181,6 +182,16 @@ jobs.post("/:id/result", async (c) => {
     if (!done.meta.changes) return conflict(c);
     await applyGroupResult(db, v.value);
     return c.json({ ok: true, applied: true });
+  }
+
+  if (job.kind === "scanner") {
+    const v = scannerResult(b.result);
+    if (!v) {
+      const r = await finish("failed", null, "invalid scanner result").run();
+      return r.meta.changes ? c.json({ error: "invalid scanner result" }, 400) : conflict(c);
+    }
+    const [done] = await db.batch([finish("done", { message: v.message }, null), ...(v.status ? [saveStatus(db, v.status)] : [])]);
+    return done.meta.changes ? c.json({ ok: true, applied: true }) : conflict(c);
   }
 
   const pl = JSON.parse(job.payload);

@@ -37,6 +37,7 @@ import { familyApi } from "./family";
 import { petsApi } from "./pets";
 import { queueViewCopy, restoreAgent, restoreApi, restoreImg } from "./restore";
 import { badCameraFields, cameraDateStatements, ingestAgent, pairStatements } from "./ingest";
+import { scannerAgent, scannerApi } from "./scanner";
 
 type Vars = { email: string; role: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -124,6 +125,8 @@ app.route("/api", restoreApi);
 app.route("/img", restoreImg);
 app.route("/agent", restoreAgent);
 app.route("/agent", ingestAgent);
+app.route("/api", scannerApi);
+app.route("/agent", scannerAgent);
 
 // ---- browser routes ----
 

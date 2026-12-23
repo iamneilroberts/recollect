@@ -8,6 +8,7 @@ import { UploadBox } from "./Upload";
 import { Blur } from "./Sensitive";
 import { appendText, MicButton } from "./Dictation";
 import { MediaSelect, SuggestedBacks } from "./Ingest";
+import { ScannerPanel, scannerCommand, useScanner } from "./Scanner";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -28,6 +29,7 @@ export function Batch({ id }: { id: string }) {
   const sel = useSelection();
   const [note, setNote] = useState("");
   const [editAbout, setEditAbout] = useState(false);
+  const scanner = useScanner();
 
   const fail = (what: string) => (e: Error) => setError(`${what} (${e.message})`);
 
@@ -114,6 +116,10 @@ export function Batch({ id }: { id: string }) {
   async function toggle(on: boolean) {
     try {
       await api("POST", `/api/batches/${id}/${on ? "start" : "stop"}`);
+      // with scanner control on the homelab (#2), the scan loop follows: on to scan into this batch, off after
+      const st = scanner.view?.station;
+      if (st?.online && (st.loop === "running") !== on) await scannerCommand({ command: on ? "start" : "stop" }).catch(() => {});
+      scanner.reload();
       await load(false);
       await loadPhotos();
     } catch (e) {
@@ -184,10 +190,14 @@ export function Batch({ id }: { id: string }) {
               </button>
             </>
           )}
+          <ScannerPanel view={scanner.view} reload={scanner.reload} />
         </section>
       )}
 
       {!isUnsorted && <UploadBox batchId={batch.id} onAdded={loadPhotos} />}
+      {!isUnsorted && (
+        <p><a className="big btnlink" href={`#/batches/${batch.id}/capture`}>Take photos of prints with this phone's camera</a></p>
+      )}
 
       {(batch.active || photos.length > 0) && (
         <section>

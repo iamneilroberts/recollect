@@ -91,10 +91,13 @@ restoreApi.post("/photos/:id/restore", async (c) => {
     .bind(p.id).all<{ id: string }>();
   const now = Date.now(), rid = newId(now), jid = newId(now);
   const request = { fixes: FIXES.filter((f) => fixes.includes(f)), base, ...(Object.keys(adjust).length ? { adjust } : {}) };
+  // a phone capture (#22) is straightened from its corners like its gallery copies, so face boxes still fit
+  const cap = await db.prepare("SELECT quad FROM uploads WHERE photo_id = ? AND source = 'phone' LIMIT 1").bind(p.id).first<{ quad: string | null }>();
+  const capture = cap ? { capture: { source: "phone", quad: cap.quad ? JSON.parse(cap.quad) : null } } : {};
   await db.batch([
     db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ? WHERE photo_id = ? AND status IN ('working','ready','failed')").bind(now, p.id),
     db.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'restore', 'queued', ?, ?, ?)")
-      .bind(jid, JSON.stringify({ restoration_id: rid, photo_id: p.id, ext: p.ext, ...request }), now, now),
+      .bind(jid, JSON.stringify({ restoration_id: rid, photo_id: p.id, ext: p.ext, ...request, ...capture }), now, now),
     db.prepare("INSERT INTO restorations (id, photo_id, request, status, job_id, created_by, created_at, updated_at) VALUES (?, ?, ?, 'working', ?, ?, ?, ?)")
       .bind(rid, p.id, JSON.stringify(request), jid, c.get("email"), now, now),
     audit(db, c.get("email"), "restore_request", "photo", p.id, request),
