@@ -22,7 +22,7 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 ## Wave 4: hardware and long tail
 - [x] M family extras (#11, #13, #16, #25) — deployed d63a837, migration 0021, Worker a89f7d35
 - [x] L restoration (#7) — deployed ccdf3e7, migration 0020, Worker 86e8657b, recollectd restarted
-- [ ] K ingest (#6, #32, #4, #5) — building (ingest-more, 0019)
+- [x] K ingest (#6, #32, #4, #5) — deployed 4a19633, migration 0019, Worker fbc97816, recollectd restarted; no GPS in any download
 - [ ] N hardware (#1, #2, #3, #22) — needs Neil at scanner
 - [x] #21 multi-tenant — closed as not planned (Neil: "Keep single family")
 
