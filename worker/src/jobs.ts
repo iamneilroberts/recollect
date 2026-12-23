@@ -3,6 +3,7 @@ import { batchContextStatements, type HEnv } from "./batches";
 import { applyEnrichResult, checkEnrichResult, materializeStatements, validateEnrichResult } from "./enrich";
 import { applyFacesResult, applyMatchResult, checkFacesResult, checkMatchResult, validateFacesResult, validateMatchResult } from "./faceresults";
 import { queueMatch } from "./faces";
+import { applyGroupResult, validateGroupResult } from "./facegroups";
 import { applyNote, markNoteFailed } from "./notes";
 import { sha256Hex, validatePriors } from "./priors";
 import { Linker } from "./records";
@@ -10,7 +11,7 @@ import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals,
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note"];
+const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
@@ -137,6 +138,18 @@ jobs.post("/:id/result", async (c) => {
     const done = await finish("done", { updates: v.value.length }, null).run();
     if (!done.meta.changes) return conflict(c);
     await applyMatchResult(db, v.value);
+    return c.json({ ok: true, applied: true });
+  }
+
+  if (job.kind === "group") {
+    const v = validateGroupResult(b.result);
+    if (!v.ok) {
+      const r = await finish("failed", null, `invalid group result: ${v.error}`).run();
+      return r.meta.changes ? c.json({ error: v.error }, 400) : conflict(c);
+    }
+    const done = await finish("done", { groups: v.value.length }, null).run();
+    if (!done.meta.changes) return conflict(c);
+    await applyGroupResult(db, v.value);
     return c.json({ ok: true, applied: true });
   }
 

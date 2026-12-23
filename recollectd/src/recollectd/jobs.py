@@ -1,4 +1,4 @@
-"""Job runner: polls the Worker for jobs (parse_priors, parse_note, enrich, faces, match), runs them, posts the result."""
+"""Job runner: polls the Worker for jobs (parse_priors, parse_note, enrich, faces, match, group), runs them, posts the result."""
 import logging
 import threading
 import time
@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from recollectd import faces as facelib
+from recollectd import groups as grouplib
 from recollectd import match as matchlib
 from recollectd.config import Config
 from recollectd.enrich import enrich
@@ -18,8 +19,8 @@ from recollectd.remember import parse_note
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note"]
-LOCAL_KINDS = ["faces", "match"]  # no Claude needed: still claimed while the usage pause is on
+KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group"]
+LOCAL_KINDS = ["faces", "match", "group"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
 
@@ -89,6 +90,8 @@ class JobRunner:
                 result = self.faces_job(p["photo_id"])
             elif kind == "match":
                 result = self.match_job(p)
+            elif kind == "group":
+                result = self.group_job()
             elif kind == "enrich":
                 result = self.enricher(p)
             elif kind == "parse_note":
@@ -148,6 +151,12 @@ class JobRunner:
         focus = (payload or {}).get("focus") or []
         labels = self.up.get_json("/agent/faces/labels" + ("?focus=" + ",".join(focus) if focus else ""))
         return {"updates": self._suggest(labels["open"], labels)}
+
+    def group_job(self) -> dict:
+        """Groups the unknown faces that look alike (issue #9). Posts face ids only."""
+        faces = self.up.get_json("/agent/faces/unknown")["faces"]
+        emb = self.store.get_many(f["face_id"] for f in faces)
+        return {"groups": grouplib.group_faces(faces, emb, self.cfg.group_t)}
 
     def _suggest(self, opens: list[dict], labels: dict) -> list[dict]:
         ids = {c["face_id"] for c in labels["confirmed"]} | {o["face_id"] for o in opens}

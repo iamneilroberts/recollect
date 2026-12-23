@@ -8,6 +8,7 @@ import { People, Person } from "./People";
 import { EventPage, Events, PlacePage, Places } from "./Records";
 import { AutoTags } from "./AutoTags";
 import { Review } from "./Review";
+import { UnknownFaces } from "./Unknown";
 import { Changes } from "./Changes";
 import { PhotoView } from "./PhotoView";
 import { Album, Albums } from "./Albums";
@@ -73,6 +74,8 @@ export function App() {
         <Changes />
       ) : path.startsWith("#/review/requests") ? (
         <Requests />
+      ) : path.startsWith("#/review/unknown") ? (
+        <UnknownFaces />
       ) : path.startsWith("#/review/auto") ? (
         <AutoTags />
       ) : sec === "review" ? (

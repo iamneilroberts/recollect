@@ -20,6 +20,7 @@ class Fake:
         self.photo_meta = {}  # photo id -> /agent/photos/:id body
         self.web = b""        # bytes of /agent/photos/:id/web
         self.labels = {"people": [], "confirmed": [], "rejected": [], "open": []}
+        self.unknown = {"faces": []}  # body of /agent/faces/unknown
         self.enrich_context = None  # body of /agent/enrich/context
         self.note_context = None  # body of /agent/notes/:id/context
 
@@ -51,6 +52,8 @@ def fake():
                 out = st.note_context
             elif self.command == "GET" and self.path.split("?")[0] == "/agent/faces/labels":
                 out = st.labels
+            elif self.command == "GET" and self.path == "/agent/faces/unknown":
+                out = st.unknown
             elif self.path == "/agent/photos":
                 st.sha = json.loads(body)["sha256"]
                 out = {"id": "01TEST", "status": "ready" if st.existing_ready else "uploading"}

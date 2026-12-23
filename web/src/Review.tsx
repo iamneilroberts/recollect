@@ -14,6 +14,7 @@ export function Review() {
   const [stale, setStale] = useState(0);
   const [note, setNote] = useState("");
   const [requests, setRequests] = useState(0);
+  const [groups, setGroups] = useState(0);
 
   useEffect(() => {
     api<{ photos: ReviewPhoto[]; totals: { auto?: number; requests?: number } }>("GET", "/api/review")
@@ -27,6 +28,7 @@ export function Review() {
     api<{ changes: Change[]; stale: number }>("GET", "/api/changes")
       .then((r) => { setChanges(groupChanges(r.changes).length); setStale(r.stale); })
       .catch(() => {});
+    api<{ groups: number }>("GET", "/api/face-groups/count").then((r) => setGroups(r.groups)).catch(() => {});
   }, []);
 
   const left = photos?.reduce((n, p) => n + (p.unidentified_count ?? 0), 0) ?? 0;
@@ -35,6 +37,7 @@ export function Review() {
       <h2>Review</h2>
       <p className="hint">Photos with faces that still need a name. The ones with the most come first.</p>
       {requests > 0 && <a className="card autolink" href="#/review/requests">Sharing requests ({requests}) →</a>}
+      <a className="card autolink" href="#/review/unknown">{groups ? `Unknown faces: ${groups} group${groups === 1 ? "" : "s"} to name →` : "Unknown faces →"}</a>
       <a className="card autolink" href="#/review/auto">{auto ? `${auto} auto-tag${auto === 1 ? "" : "s"} to check →` : "Auto-tags →"}</a>
       <a className="card autolink" href="#/review/changes">{changes ? `Changes to check (${changes}) →` : "Changes to check →"}</a>
       {stale > 0 && (

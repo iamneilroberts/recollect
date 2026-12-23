@@ -16,6 +16,7 @@ export function People() {
       <RecordTabs cur="people" />
       <h2>People</h2>
       <p className="hint">People appear here once you name a face in a photo.</p>
+      <a className="card autolink" href="#/review/unknown">Name unknown faces in groups →</a>
       {error && <p className="error">{error}</p>}
       {rows && rows.length === 0 && <p className="empty">No one yet. Open a photo and tap a face to add someone.</p>}
       <ul className="list people">
