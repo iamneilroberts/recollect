@@ -2453,3 +2453,30 @@ describe("#26 bulk apply to selected photos", () => {
     expect((await apiJson(`/api/photos/${b}/egress`)).state).toBe("blocked");
   });
 });
+
+describe("#40 home: what's new this week", () => {
+  it("counts this week's photos, people named and new places, skips old and discarded ones, and greets the linked person", async () => {
+    const now = Date.now(), old = now - 30 * 24 * 3600 * 1000;
+    const photo = (id: string, ready: number, discarded = 0) =>
+      E.DB.prepare("INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, discarded, enriched_at) VALUES (?, ?, 'ready', 'png', 1, 1, 1, ?, ?, ?, ?)")
+        .bind(id, id, ready, ready, discarded, ready).run();
+    const [a, b, gone, older] = [newId(), newId(), newId(), newId()];
+    await photo(a, now); await photo(b, now); await photo(gone, now, 1); await photo(older, old);
+    await E.DB.prepare("INSERT INTO people (id, display_name, created_by, created_at, updated_at) VALUES ('rita', 'Rita', 'x', 0, 0), ('neil', 'Neil', 'x', 0, 0)").run();
+    await E.DB.prepare("UPDATE users SET person_id = 'neil' WHERE email = 'neil@example.com'").run();
+    const face = (photoId: string, at: number) => E.DB.prepare(
+      `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, confirmed_by, confirmed_at, created_at, updated_at)
+       VALUES (?, ?, 0.1, 0.1, 0.2, 0.2, 0.9, 'confirmed', 'rita', 'neil@example.com', ?, 0, 0)`).bind(newId(), photoId, at).run();
+    await face(a, now); await face(b, now); await face(gone, now); await face(older, old);
+    await E.DB.prepare("INSERT INTO places (id, name, city, status, created_by, created_at, updated_at) VALUES ('pl1', 'Grandma''s house', 'Thornton', 'confirmed', 'x', ?, ?), ('pl0', 'Old', NULL, 'confirmed', 'x', ?, ?)").bind(now, now, old, old).run();
+
+    const r = await (await call("/api/home", { headers: await asUser() })).json() as any;
+    expect(r.name).toBe("Neil");
+    expect(r.added).toBe(2);
+    expect(r.recent.map((p: any) => p.id).sort()).toEqual([a, b].sort());
+    expect(r.enriched).toBe(2);
+    expect(r.named).toEqual([{ id: "rita", name: "Rita", photos: 2 }]);
+    expect(r.places.map((p: any) => p.id)).toEqual(["pl1"]);
+    expect((await call("/api/home")).status).toBe(401);
+  });
+});

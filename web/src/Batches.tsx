@@ -6,7 +6,7 @@ type Row = { id: string; title: string; physical_source: string | null; priors_s
 export function Batches() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(location.hash.includes("new=1")); // Home's "Start scanning" opens the form
   const [title, setTitle] = useState("");
   const [context, setContext] = useState("");
   const [source, setSource] = useState("");
