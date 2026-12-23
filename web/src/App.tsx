@@ -14,16 +14,18 @@ import { PhotoView } from "./PhotoView";
 import { Album, Albums } from "./Albums";
 import { Requests } from "./Sharing";
 import { Tidy } from "./Tidy";
+import { Home } from "./Home";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
+  home: "M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5",
   gallery: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   albums: "M5 3h12a2 2 0 0 1 2 2v16l-8-4-8 4V5a2 2 0 0 1 2-2z",
   batches: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
   people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7.5M22 21v-1a6 6 0 0 0-4-5.6",
   review: "M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9",
 };
-const TABS: [string, string, string][] = [["gallery", "#/", "Gallery"], ["albums", "#/albums", "Albums"], ["batches", "#/batches", "Batches"], ["people", "#/people", "People"], ["review", "#/review", "Review"]];
+const TABS: [string, string, string][] = [["home", "#/", "Home"], ["gallery", "#/photos", "Photos"], ["albums", "#/albums", "Albums"], ["batches", "#/batches", "Batches"], ["people", "#/people", "People"], ["review", "#/review", "Review"]];
 
 export function App() {
   const hash = useHash();
@@ -36,7 +38,7 @@ export function App() {
   const ev = path.match(/^#\/events\/([^/]+)$/);
   const al = path.match(/^#\/album\/([^/]+)$/);
   const aladd = path.match(/^#\/album\/([^/]+)\/add$/);
-  const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : "gallery";
+  const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : path.startsWith("#/photo") ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   // faces still to name, for the badge on Review (refreshed when you change tabs)
@@ -48,7 +50,7 @@ export function App() {
   return (
     <>
       <header>
-        <h1>Recollect</h1>
+        <h1><a className="wordmark" href="#/">Recollect</a></h1>
         <nav className="tabbar">
           {TABS.map(([k, href, label]) => (
             <a key={k} href={href} className={cur(k)} aria-current={sec === k ? "page" : undefined}>
@@ -97,8 +99,10 @@ export function App() {
         <AutoTags />
       ) : sec === "review" ? (
         <Review />
-      ) : (
+      ) : sec === "gallery" ? (
         <Gallery />
+      ) : (
+        <Home />
       )}
     </>
   );

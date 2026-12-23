@@ -134,7 +134,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     }
   }
 
-  const back = () => (history.length > 1 ? history.back() : (location.hash = review ? "#/review" : "#/"));
+  const back = () => (history.length > 1 ? history.back() : (location.hash = review ? "#/review" : "#/photos"));
 
   const live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);

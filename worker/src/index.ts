@@ -20,6 +20,7 @@ import { publicShares } from "./sharepage";
 import { withListFields } from "./shown";
 import { newId } from "./ulid";
 import { keyUploads, madeByUpload, uploadsAgent, uploadsApi } from "./uploads";
+import { homeApi } from "./home";
 
 type Vars = { email: string; role: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -82,6 +83,7 @@ app.route("/s", publicShares);
 app.route("/api", uploadsApi);
 app.route("/agent", uploadsAgent);
 app.route("/u", keyUploads);
+app.route("/api", homeApi);
 
 // ---- browser routes ----
 

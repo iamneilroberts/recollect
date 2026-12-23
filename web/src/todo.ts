@@ -1,0 +1,28 @@
+import { api, type Change, type ReviewPhoto } from "./api";
+import { groupChanges } from "./Details";
+
+/** One "waiting for you" row. Same shape as GET /api/attention's cards, plus a short line under the title. */
+export type Card = { kind: string; title: string; count: number; href: string; sub?: string };
+
+/** The Review to-do list, built from the existing count endpoints. Also Home's fallback until /api/attention answers. */
+export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[] }> {
+  const [rv, ch, fg, hy] = await Promise.all([
+    api<{ photos: ReviewPhoto[]; totals: { auto?: number; requests?: number } }>("GET", "/api/review"),
+    api<{ changes: Change[]; stale: number }>("GET", "/api/changes").catch(() => ({ changes: [], stale: 0 })),
+    api<{ groups: number; to_name: number }>("GET", "/api/face-groups/count").catch(() => ({ groups: 0, to_name: 0 })),
+    api<{ total: number }>("GET", "/api/hygiene/count").catch(() => ({ total: 0 })),
+  ]);
+  const toName = rv.photos.reduce((n, p) => n + (p.unidentified_count ?? 0), 0);
+  const first = rv.photos[0];
+  const cards: Card[] = [
+    { kind: "faces", title: "Name faces", count: toName,
+      href: fg.groups ? "#/review/unknown" : first ? `#/photo/${first.id}?review=1` : "#/review",
+      sub: fg.groups ? `${fg.groups} group${fg.groups === 1 ? "" : "s"} of faces that look alike` : "Who is in these photos?" },
+    { kind: "requests", title: "Approve sharing", count: rv.totals?.requests ?? 0, href: "#/review/requests", sub: "Someone asked to share a photo" },
+    { kind: "changes", title: "Check AI guesses", count: groupChanges(ch.changes).length, href: "#/review/changes", sub: "Recollect thinks it found a better answer" },
+    { kind: "recheck", title: "Photos with new info", count: ch.stale, href: "#/review", sub: "Look again with what we know now" },
+    { kind: "auto", title: "Auto-tags", count: rv.totals?.auto ?? 0, href: "#/review/auto", sub: "Faces Recollect tagged on its own" },
+    { kind: "duplicates", title: "Possible duplicates", count: hy.total, href: "#/tidy", sub: "Places or people that may be the same" },
+  ];
+  return { cards, photos: rv.photos };
+}

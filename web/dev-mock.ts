@@ -790,6 +790,27 @@ export function mockApi(): Plugin {
           overrides.set(`${q.photo_id}|${q.person_id}`, body.decision === "approve" ? "allow" : "deny");
           return send({ ok: true });
         }
+        // #40 Home: what's new (everything in the mock counts as "this week") and a fake GET /api/attention (lane I's contract)
+        if (path === "/api/home" && m === "GET") {
+          const live = photos.filter((p) => !p.discarded && !p.back_of).sort((a, b) => b.ready_at - a.ready_at);
+          const named = people.map((pe) => ({ id: pe.id, name: pe.display_name, photos: new Set(faces.filter((f) => f.person_id === pe.id && f.status === "confirmed").map((f) => f.photo_id)).size })).filter((x) => x.photos).sort((a, b) => b.photos - a.photos).slice(0, 3);
+          return send({
+            name: people.find((x) => x.id === myPerson)?.display_name ?? null, added: live.length, recent: live.slice(0, 8).map(img),
+            enriched: live.filter((p) => p.enriched_at).length, named,
+            places: places.slice(-2).map(({ id, name, city, state }) => ({ id, name, city, state })), events: events.slice(-1).map(({ id, name }) => ({ id, name })),
+            notes: notes.filter((x) => x.status === "applied").slice(-2).map((x) => ({ id: x.id, text: x.text, target_type: x.target_type, target_id: x.target_id, photos: x.photos.size })),
+          });
+        }
+        if (path === "/api/attention" && m === "GET") {
+          const live = photos.filter((p) => !p.discarded && !p.back_of);
+          const cards = [
+            { kind: "faces", title: "Faces to name", count: live.reduce((t, p) => t + counts(p).unidentified_count, 0), href: "#/review", sub: "Who is in these photos?" },
+            { kind: "changes", title: "Guesses to check", count: live.reduce((t, p) => t + pendingOf(p).length, 0), href: "#/review/changes", sub: "Recollect thinks it found a better answer" },
+            { kind: "requests", title: "Asked to share", count: openRequests().length, href: "#/review/requests", sub: "Someone asked to share a photo" },
+            { kind: "duplicates", title: "Might be the same", count: (({ places: a, people: b }) => a.length + b.length)(hygiene()), href: "#/tidy", sub: "Places or people that may be the same" },
+          ];
+          return send({ cards });
+        }
         if (path === "/api/me") return send({ email: "neil@example.com", role: "admin" });
         if (path === "/api/users/me" && m === "GET") return send({ email: "neil@example.com", role: "admin", person_id: myPerson });
         if (path === "/api/users/me" && m === "PATCH") { myPerson = body.person_id ?? null; return send({ person_id: myPerson }); }
