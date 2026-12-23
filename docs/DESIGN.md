@@ -148,6 +148,8 @@ A person picks fixes on one photo (More, Restore); the Worker queues a `restore`
 | `batches` | title, context text, parsed priors, physical source, status, created by |
 | `uploads` | remote uploads (slice MR): batch, uploader, file name, size, file time, status (received, ingested, failed), its `ingest_upload` job, the photo it became. The file waits at `incoming/{id}.{ext}`. |
 | `upload_keys` | folder-uploader keys (issue 24): hashed key, maker, the one batch it uploads into, label, last used, revoked |
+| `station_keys` | scan station keys (Windows app, `windows-station/`): hashed key (`rs_` prefix), member, label, last used, revoked. Not tied to a batch. Dead once its member leaves `users`, and stays dead if they are added back later (the member must predate the key). |
+| `scan_targets` | the one batch each member scans into with a station key (set by "Scan into this batch"). None, or a batch that is gone: `/u/upload` answers 409 "Pick a batch to scan into on recollect.family". |
 | `photos` | batch, sequence, hashes, R2 keys, pixel and print size, dpi, back-of link, status, counts, and the current best values for fast gallery queries |
 | `faces` | photo, box, detection score, person, status, match score, age estimate, confirmed by |
 | `assertions` | one row per claimed fact (section 4.2) |

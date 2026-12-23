@@ -83,6 +83,8 @@ Cloudflare Access protects everything except `/s/*` (share links) and `/u/*` (th
 
 **In the browser.** Open a batch (or make one and write what you know about it), then drag scans or a whole folder onto **Add scans from this computer**. JPEG, PNG and TIFF up to 95 MB each. Each file shows its upload progress, then "waiting for the homelab", then "added". The Worker keeps each file in R2 under `incoming/` and queues an `ingest_upload` job. `recollectd` pulls it when it is running and runs the same pipeline as a local scan, so uploads made while the homelab is off are added when it is back.
 
+**Scan station app (Windows).** The easiest way for family members: `windows-station/` holds a tray app and its installer, `RecollectScanSetup.exe` (built by GitHub Actions when a `win-v*` tag is pushed; see `windows-station/README.md`). A member makes a **scan station key** in Settings, and each scan goes into whichever batch they turned on **Scan into this batch** for (one per member, changeable from any device). With no batch chosen, the app is told "Pick a batch to scan into on recollect.family" and holds the scans. Station keys follow the same rules as upload keys below (hashed, upload-only, 500 a day, revocable, dead when the member is removed), and `/u/check` returns only the chosen batch's title.
+
 **Folder uploader (Windows).** For live scanning: a PowerShell script watches the folder the scanner app saves into and sends each new scan to one batch.
 
 1. On the batch page, choose **Scanning on a Windows PC?**, name the computer, and press **Make a key**. Copy the key (it is shown once).

@@ -1,0 +1,57 @@
+# Builds the Windows scan station installer (windows-station/). Every change to it is built and the installer kept as
+# a run artifact; pushing a tag like win-v1.0.0 also makes a GitHub release with RecollectScanSetup.exe attached.
+name: Windows scan station
+
+on:
+  push:
+    branches: [main]
+    paths: ["windows-station/**", ".github/workflows/windows-station.yml"]
+    tags: ["win-v*"]
+  pull_request:
+    paths: ["windows-station/**", ".github/workflows/windows-station.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Version from the tag (win-v1.2.3 -> 1.2.3)
+        run: |
+          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME -replace '^win-v', '' } else { "0.0.0" }
+          "VERSION=$v" >> $env:GITHUB_ENV
+
+      - name: Build the app
+        run: dotnet build windows-station/src/RecollectScan.csproj -c Release -o windows-station/out "-p:Version=$env:VERSION"
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        working-directory: windows-station/installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" RecollectScan.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RecollectScanSetup
+          path: windows-station/installer/Output/RecollectScanSetup.exe
+
+      - name: Make the GitHub release
+        if: startsWith(github.ref, 'refs/tags/win-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" windows-station/installer/Output/RecollectScanSetup.exe --title "Recollect Scan $env:VERSION" --notes "Windows scan station installer. How to use it: windows-station/README.md"
