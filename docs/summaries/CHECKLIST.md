@@ -36,3 +36,4 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [x] P Windows station installer — deployed (0024); release built after going public
 - [x] Q shared-album visitor comments — deployed (0025)
 - [ ] Go public: history clean rehearsal → merge N/P/Q → clean → MIT LICENSE → force-push → public → tag win-v1.0.0
+- [x] R small gaps (pet dismiss, stale count, redo copies, told backs, tsc) — deployed b2f1a8f, migration 0026, Worker 02797550; scan loop restarted
