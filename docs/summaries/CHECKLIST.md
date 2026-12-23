@@ -36,5 +36,6 @@ _Updated: 2026-12-22 — main; M3 and M4 deployed, M5 building_
 ## M5 status 2026-12-22
 - [x] Server + homelab built, reviewed, fixed (36507c0, d5ad376)
 - [x] Web built (56c51d2), merged to main, final review fixes (bd34694)
-- [ ] Deploy (needs Neil): backup D1 → dry-run 0010 on it → apply 0010 → deploy Worker → restart recollectd → check counts
-- [ ] Neil to decide: limit place/event merge, edit and note apply to admins? (SPEC §2 lists 'manage people and places' under archivist)
+- [x] Deployed 2026-12-22: backup recollect-2026-12-22-pre-m5.sql, 0010 applied (9 places, 17 events, 78 linked), Worker f7f674a3, recollectd restarted
+- [ ] Neil: M5 acceptance check (Thornton house address, neighbor kid, changed-photos report); merge near-duplicate places/events
+- [x] Decided by Neil 2026-12-22: place/event edit, merge and note apply stay open to every signed-in family member
