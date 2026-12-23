@@ -12,11 +12,12 @@ from PIL import Image
 from recollectd import faces as facelib
 from recollectd import match as matchlib
 from recollectd.config import Config
+from recollectd.enrich import enrich
 from recollectd.priors import UsageLimit, parse_priors
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-KINDS = ["parse_priors", "faces", "match"]
+KINDS = ["parse_priors", "enrich", "faces", "match"]
 LOCAL_KINDS = ["faces", "match"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
@@ -24,10 +25,11 @@ DEFAULT_USAGE_PAUSE_S = 900.0
 class JobRunner:
     def __init__(self, cfg: Config, up: Uploader | None = None, poll_s: float = 10.0,
                  heartbeat_s: float = 60.0, handler=parse_priors, clock=time.time,
-                 analyzer=None, store=None):
+                 analyzer=None, store=None, enricher=None):
         self.cfg, self.poll_s, self.heartbeat_s = cfg, poll_s, heartbeat_s
         self.up = up or Uploader(cfg)
         self.handler = handler
+        self.enricher = enricher or (lambda payload: enrich(payload, self.up, cfg.data))
         self.clock = clock
         self.paused_until = 0.0
         self.analyzer = analyzer or (lambda im: facelib.analyze(im, cfg.data))
@@ -85,6 +87,8 @@ class JobRunner:
                 result = self.faces_job(p["photo_id"])
             elif kind == "match":
                 result = self.match_job()
+            elif kind == "enrich":
+                result = self.enricher(p)
             else:
                 result = self.handler(p.get("context", ""), p.get("creator", ""))
             outcome = ("result", {"claim_token": tok, "result": result})
