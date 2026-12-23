@@ -6,6 +6,7 @@
 // touched: the enrich apply rules skip them.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { notFlagged, notHidden } from "./visibility";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const PER_NIGHT = 100;
@@ -34,8 +35,8 @@ export function nightOf(spec: string | undefined, now: number): string | null {
   return new Date(h >= w.start ? now : now - DAY).toISOString().slice(0, 10);
 }
 
-// hook: lane G's hidden/sensitive filter on photos p belongs in ELIGIBLE
-const ELIGIBLE = `p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND p.enrich_status = 'done' AND p.enriched_at < ?2
+// a hidden or sensitive photo (#17, #20) is never re-checked: the AI does not read it
+const ELIGIBLE = `p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND p.enrich_status = 'done' AND p.enriched_at < ?2 AND ${notFlagged("p")}
   AND NOT EXISTS (SELECT 1 FROM backfill_photos bp WHERE bp.run_id = ?1 AND bp.photo_id = p.id)`;
 
 /** Queue the next re-checks of tonight's run (run before materializeStatements, in the same D1 batch). */
@@ -94,7 +95,7 @@ export const fixOut = (f: any) => ({
 backfillApi.get("/backfill/fixes", async (c) => {
   const run = c.req.query("run"), photo = c.req.query("photo");
   if (!run === !photo) return c.json({ error: "give run or photo" }, 400);
-  const where = run ? "f.run_id = ?" : "f.photo_id = ? AND f.reverted_at IS NULL";
+  const where = (run ? "f.run_id = ?" : "f.photo_id = ? AND f.reverted_at IS NULL") + ` AND ${notHidden("p")}`;
   const { results } = await c.env.DB.prepare(
     `SELECT f.*, p.copies_v, p.rotation FROM auto_fixes f JOIN photos p ON p.id = f.photo_id
      WHERE ${where} ORDER BY p.batch_id, p.seq, f.photo_id, f.field LIMIT 2000`,

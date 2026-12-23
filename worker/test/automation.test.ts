@@ -329,3 +329,35 @@ describe("memories (#31)", () => {
     expect(await (await post("/api/memories/refresh", {})).json()).toEqual({ queued: false });
   });
 });
+
+describe("hidden and sensitive photos (#17, #20) stay out of automation", () => {
+  const flag = (id: string, col: "hidden_at" | "sensitive_at") =>
+    E.DB.prepare(`UPDATE photos SET ${col} = 1${col === "hidden_at" ? ", hidden_by = 'kat@example.com'" : ""} WHERE id = ?`).bind(id).run();
+
+  it("not queued overnight, not sent for memories, not put in a memory", async () => {
+    const [ok, hid, sen, ok2, ok3, ok4] = await Promise.all(Array.from({ length: 6 }, () => mkPhoto()));
+    await flag(hid, "hidden_at");
+    await flag(sen, "sensitive_at");
+    expect((await claim(["enrich"], NIGHT))!.payload.photo_ids.sort()).toEqual([ok, ok2, ok3, ok4].sort());
+    await E.DB.prepare("UPDATE photos SET enrich_status = 'done'").run();
+    expect((await get("/agent/memories/context", true)).photos.map((p: any) => p.id).sort()).toEqual([ok, ok2, ok3, ok4].sort());
+    await E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'memories', 'queued', '{}', 0, 0)").bind(newId()).run();
+    const r = await result((await claim(["memories"]))!, { themes: [{ title: "All of them", intro: "", photo_ids: [ok, hid, sen, ok2, ok3, ok4] }] });
+    expect(await r.json()).toEqual({ ok: true, applied: 1 });
+    const m = (await get("/api/memories")).memories[0];
+    expect(m.photo_count).toBe(4);
+  });
+
+  it("not fingerprinted, paired or suggested", async () => {
+    const a = await mkPhoto(await mkBatch("One")), b = await mkPhoto(await mkBatch("Two"));
+    await fact(a, "place", { name: "Thornton house", city: null, state: null, country: null }, { source: "user", locked: 1 });
+    await E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'scenes', 'queued', '{}', 0, 0)").bind(newId()).run();
+    const [x, y] = [a, b].sort();
+    await result((await claim(["scenes"]))!, { pairs: [{ a: x, b: y, score: 0.7 }] });
+    expect((await get("/api/scenes/count")).count).toBe(1);
+    await flag(b, "hidden_at");
+    expect((await get("/api/scenes/count")).count).toBe(0);
+    expect((await post("/api/scenes/accept", { photo_id: b, from_id: a, field: "place" })).status).toBe(400);
+    expect((await get("/agent/scenes/photos", true)).photos.map((p: any) => p.id)).toEqual([a]);
+  });
+});

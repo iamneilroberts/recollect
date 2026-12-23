@@ -5,10 +5,13 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { shownValues } from "./shown";
+import { notFlagged } from "./visibility";
 import { newId } from "./ulid";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const FRONT = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL";
+// a memory never uses a hidden or sensitive photo (#17, #20): not sent to Claude, not put in an album
+const USABLE = `${FRONT} AND ${notFlagged("p")}`;
 export const MEMORIES_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 const MIN_PHOTOS = 30;
 const MAX_CONTEXT = 1500;
@@ -32,9 +35,8 @@ export const memoriesAgent = new Hono<HEnv>();
 
 memoriesAgent.get("/memories/context", async (c) => {
   const db = c.env.DB;
-  // hook: lane G's hidden/sensitive filter on photos p belongs in this query
   const { results: rows } = await db.prepare(
-    `SELECT p.id, p.batch_id FROM photos p WHERE ${FRONT} AND p.enrich_status = 'done' ORDER BY p.batch_id, p.seq LIMIT ${MAX_CONTEXT}`,
+    `SELECT p.id, p.batch_id FROM photos p WHERE ${USABLE} AND p.enrich_status = 'done' ORDER BY p.batch_id, p.seq LIMIT ${MAX_CONTEXT}`,
   ).all<{ id: string; batch_id: string }>();
   const ids = rows.map((r) => r.id);
   const [shown, faces, people, existing, dismissed] = await Promise.all([
@@ -87,7 +89,7 @@ export function validateMemoriesResult(r: unknown): { ok: true; value: Theme[] }
 export async function applyMemoriesResult(db: D1Database, themes: Theme[]) {
   const [taken, shown] = await Promise.all([
     db.prepare("SELECT title FROM albums WHERE kind = 'memory' UNION ALL SELECT title FROM memory_dismissed").all<{ title: string }>(),
-    db.prepare(`SELECT p.id FROM photos p WHERE ${FRONT} AND p.id IN (SELECT value FROM json_each(?))`)
+    db.prepare(`SELECT p.id FROM photos p WHERE ${USABLE} AND p.id IN (SELECT value FROM json_each(?))`)
       .bind(JSON.stringify(themes.flatMap((t) => t.photo_ids))).all<{ id: string }>(),
   ]);
   const used = new Set(taken.results.map((r) => key(r.title)));

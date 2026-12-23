@@ -6,9 +6,12 @@ import type { HEnv } from "./batches";
 import { dropPending } from "./enrich";
 import { getEvent, getPlace, Linker, whereOf } from "./records";
 import { type Shown, shownValues } from "./shown";
+import { notFlagged } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const FRONT = "status = 'ready' AND discarded = 0 AND back_of IS NULL";
+// hidden and sensitive photos (#17, #20) take no part: not fingerprinted, paired or suggested
+const usable = (t: string) => `${t}.status = 'ready' AND ${t}.discarded = 0 AND ${t}.back_of IS NULL AND ${notFlagged(t)}`;
 const MAX_PAIRS = 2000;
 const MAX_SUGGESTIONS = 200;
 export const SCENES_COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -43,15 +46,14 @@ export const applyScenesResult = (db: D1Database, pairs: Pair[]) => db.batch([
     `INSERT OR IGNORE INTO scene_pairs (a, b, score)
      SELECT json_extract(j.value, '$.a'), json_extract(j.value, '$.b'), json_extract(j.value, '$.score') FROM json_each(?) j
      JOIN photos pa ON pa.id = json_extract(j.value, '$.a') JOIN photos pb ON pb.id = json_extract(j.value, '$.b')
-     WHERE pa.batch_id IS NOT pb.batch_id
-       AND pa.status = 'ready' AND pa.discarded = 0 AND pa.back_of IS NULL AND pb.status = 'ready' AND pb.discarded = 0 AND pb.back_of IS NULL`,
+     WHERE pa.batch_id IS NOT pb.batch_id AND ${usable("pa")} AND ${usable("pb")}`,
   ).bind(JSON.stringify(pairs)),
 ]);
 
 export const sceneAgent = new Hono<HEnv>();
 
 sceneAgent.get("/scenes/photos", async (c) => {
-  const { results } = await c.env.DB.prepare(`SELECT id, batch_id, rotation, copies_v FROM photos WHERE ${FRONT} ORDER BY id LIMIT 20000`).all();
+  const { results } = await c.env.DB.prepare(`SELECT p.id, p.batch_id, p.rotation, p.copies_v FROM photos p WHERE ${usable("p")} ORDER BY p.id LIMIT 20000`).all();
   return c.json({ photos: results });
 });
 
@@ -75,7 +77,7 @@ async function suggestions(db: D1Database): Promise<Suggestion[]> {
   const { results: pairs } = await db.prepare(
     `SELECT sp.a, sp.b, sp.score, pa.copies_v AS av, pa.rotation AS ar, pb.copies_v AS bv, pb.rotation AS br
      FROM scene_pairs sp JOIN photos pa ON pa.id = sp.a JOIN photos pb ON pb.id = sp.b
-     WHERE pa.status = 'ready' AND pa.discarded = 0 AND pa.back_of IS NULL AND pb.status = 'ready' AND pb.discarded = 0 AND pb.back_of IS NULL
+     WHERE ${usable("pa")} AND ${usable("pb")}
      ORDER BY sp.score DESC, sp.a, sp.b LIMIT ${MAX_PAIRS}`,
   ).all<any>();
   if (!pairs.length) return [];
@@ -112,7 +114,9 @@ async function body(c: any): Promise<{ photo_id: string; from_id: string; field:
   const b: any = await c.req.json().catch(() => null);
   if (!b || Object.keys(b).length !== 3 || !ID_RE.test(b.photo_id) || !ID_RE.test(b.from_id) || !FIELDS.includes(b.field)) return null;
   const [a, z] = [b.photo_id, b.from_id].sort();
-  const pair = await c.env.DB.prepare("SELECT 1 AS x FROM scene_pairs WHERE a = ? AND b = ?").bind(a, z).first();
+  const pair = await c.env.DB.prepare(
+    `SELECT 1 AS x FROM scene_pairs sp JOIN photos pa ON pa.id = sp.a JOIN photos pb ON pb.id = sp.b WHERE sp.a = ? AND sp.b = ? AND ${usable("pa")} AND ${usable("pb")}`,
+  ).bind(a, z).first();
   return pair ? b : null;
 }
 
