@@ -70,12 +70,21 @@ commentsApi.delete("/photos/:id/comments/:cid", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Add a line to the photo's note; its reader then proposes facts to confirm. Null when the note would be too long. */
+/**
+ * Add a line to the photo's note; its reader then proposes facts to confirm. Compare-and-set on the note (as the help
+ * routes' answers do), so two additions at once both land. Null when the note would be too long, or stays busy.
+ */
 async function appendToNote(db: D1Database, photo: { id: string; note: string | null }, line: string, email: string) {
-  const note = photo.note ? `${photo.note}\n${line}` : line;
-  if (note.length > MAX_NOTE) return null;
-  await db.batch(await noteStatements(db, photo.id, note, email));
-  return db.prepare("SELECT note, note_status FROM photos WHERE id = ?").bind(photo.id).first<{ note: string; note_status: string | null }>();
+  let prev = photo.note;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const note = prev ? `${prev}\n${line}` : line;
+    if (note.length > MAX_NOTE) return null;
+    const [w] = await db.batch(await noteStatements(db, photo.id, note, email, prev));
+    if (w.meta.changes === 1)
+      return db.prepare("SELECT note, note_status FROM photos WHERE id = ?").bind(photo.id).first<{ note: string; note_status: string | null }>();
+    prev = (await db.prepare("SELECT note FROM photos WHERE id = ?").bind(photo.id).first<{ note: string | null }>())?.note ?? null;
+  }
+  return null;
 }
 
 commentsApi.post("/photos/:id/comments/:cid/note", async (c) => {
@@ -85,7 +94,7 @@ commentsApi.post("/photos/:id/comments/:cid/note", async (c) => {
   if (!photo || !cm) return c.json({ error: "not found" }, 404);
   if (cm.noted_at !== null) return c.json({ error: "this comment is already in the note" }, 409);
   const out = await appendToNote(db, photo, `${cm.author_name ?? cm.author} said: ${cm.text.replace(/\s+/g, " ")}`, c.get("email"));
-  if (!out) return c.json({ error: "the photo's note is full; shorten it first" }, 409);
+  if (!out) return c.json({ error: "the photo's note is full or busy; shorten it or try again" }, 409);
   await db.prepare("UPDATE comments SET noted_at = ? WHERE id = ?").bind(Date.now(), cid).run();
   return c.json(out);
 });
@@ -113,7 +122,7 @@ commentsApi.post("/photos/:id/note/append", async (c) => {
   const text = typeof b?.text === "string" ? b.text.replace(/\s+/g, " ").trim() : "";
   if (!text || text.length > MAX_COMMENT) return c.json({ error: "invalid body" }, 400);
   const out = await appendToNote(db, photo, text, c.get("email"));
-  return out ? c.json(out) : c.json({ error: "the photo's note is full; shorten it first" }, 409);
+  return out ? c.json(out) : c.json({ error: "the photo's note is full or busy; shorten it or try again" }, 409);
 });
 
 /**

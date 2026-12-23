@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
+import { appendText, MicButton } from "./Dictation";
 
 type Q = {
   id: string; text: string; status: "open" | "answered"; asked_by: string; asked_by_name: string | null; ask_to: string | null; ask_to_name: string | null;
@@ -61,6 +62,7 @@ export function AskFamily({ id, onAnswered }: { id: string; onAnswered: () => vo
           ) : answering === q.id ? (
             <>
               <textarea rows={2} maxLength={500} autoFocus value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Your answer" aria-label="Your answer" />
+              <MicButton onText={(t) => setAnswer((x) => appendText(x, t))} />
               <div className="row">
                 <button className="big primary" disabled={busy || !answer.trim()} onClick={() => reply(q)}>{busy ? "Saving…" : "Save answer"}</button>
                 <button className="big" disabled={busy} onClick={() => { setAnswering(null); setAnswer(""); }}>Cancel</button>
@@ -74,6 +76,7 @@ export function AskFamily({ id, onAnswered }: { id: string; onAnswered: () => vo
       {open ? (
         <>
           <textarea rows={2} maxLength={300} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Who is this next to Grandpa?" aria-label="Your question" />
+          <MicButton onText={(t) => setText((x) => appendText(x, t))} />
           <label>
             Ask
             <select className="pick" value={to} onChange={(e) => setTo(e.target.value)}>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, imgUrl, plural, type Crop, type ImgInfo, type Pending, type PersonRow } from "./api";
 import { ChangeItem, groupChanges, isoDay, Picks } from "./Details";
 import { FaceCrop } from "./Faces";
+import { appendText, MicButton } from "./Dictation";
 
 // #33 the help feed: one photo and one quick question per card, swipe up for the next. Each answer uses the same
 // route as the rest of the app, so what a person enters here is confirmed and locked like anywhere else.
@@ -287,6 +288,7 @@ function QuestionBody({ c, onDone }: { c: Extract<Card, { kind: "question" }>; o
       <p className="fq">{q.text}</p>
       <p className="sub">{q.from ? (q.to_me ? `${q.from} asked you` : `${q.from} asked the family`) : "A question the AI had about this photo"}</p>
       <textarea rows={2} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} placeholder="What you know, or your best guess" aria-label="Your answer" />
+      <MicButton onText={(t) => setText(appendText(text, t))} />
       <button className="big primary" disabled={busy || !text.trim()} onClick={save}>{busy ? "Saving…" : "Save answer"}</button>
       {err && <p className="error">{err}</p>}
     </>

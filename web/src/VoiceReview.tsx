@@ -10,13 +10,34 @@ export type VoiceItem = { photo: ImgInfo & { sensitive?: boolean }; prompt: stri
 export const promptFor = (p: { caption: string | null; question: string | null }) =>
   `${p.caption ? `Recollect thinks: ${p.caption.replace(/\.$/, "")}. ` : ""}${p.question ?? "Tell me about this photo: who is in it, where and when?"}`;
 
+type FeedQ = { photo: ImgInfo; question: { id: string | null; text: string; from: string | null; to_me: boolean } };
+
+/** An answer to a question goes through the help feed's route (#10, #33), which adds "Q: … A: …" to the photo's note. */
+const answer = (photoId: string, q: { id?: string | null; text: string }, text: string) =>
+  api("POST", `/api/photos/${photoId}/answer`, { ...(q.id ? { question_id: q.id } : { question: q.text }), answer: text });
+
+/**
+ * The family's questions waiting on you (from the help feed) first, unless one batch was picked, then photos that
+ * most need words. Nothing is written to a field: every answer goes into the photo's note.
+ */
 export async function loadVoiceItems(batch?: string): Promise<VoiceItem[]> {
-  const r = await api<{ photos: VPhoto[] }>("GET", `/api/voice-review${batch ? `?batch=${encodeURIComponent(batch)}` : ""}`);
-  return r.photos.map((p) => ({
+  const [r, feed] = await Promise.all([
+    api<{ photos: VPhoto[] }>("GET", `/api/voice-review${batch ? `?batch=${encodeURIComponent(batch)}` : ""}`),
+    batch ? Promise.resolve({ cards: [] as FeedQ[] }) : api<{ cards: FeedQ[] }>("GET", "/api/feed?kind=questions").catch(() => ({ cards: [] as FeedQ[] })),
+  ]);
+  const asked: VoiceItem[] = feed.cards.filter((c) => c.question?.id).map((c) => ({
+    photo: c.photo,
+    prompt: `${c.question.from ?? "Someone"} asks: ${c.question.text}`,
+    submit: async (a) => { await answer(c.photo.id, c.question, a); },
+  }));
+  return [...asked, ...r.photos.map((p) => ({
     photo: p,
     prompt: promptFor(p),
-    submit: async (answer) => { await api("POST", `/api/photos/${p.id}/note/append`, { text: p.question ? `Q: ${p.question} A: ${answer}` : answer }); },
-  }));
+    submit: async (a: string) => {
+      if (p.question) await answer(p.id, { text: p.question }, a);
+      else await api("POST", `/api/photos/${p.id}/note/append`, { text: a });
+    },
+  }))];
 }
 
 /** Goes through photos one at a time: shows and reads the prompt, takes a spoken or typed answer, saves it to the photo's note. */

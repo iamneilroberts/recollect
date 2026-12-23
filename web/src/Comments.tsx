@@ -54,6 +54,7 @@ export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () =>
           );
         })}
       </div>
+      <p className="sub">For chatting about the photo. To get a fact answered, use Ask the family below.</p>
       {d.comments.length === 0 && <p className="quiet">No comments yet.</p>}
       {d.comments.map((c) => (
         <div className="comment" key={c.id}>

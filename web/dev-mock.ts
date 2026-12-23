@@ -99,11 +99,6 @@ export function mockApi(): Plugin {
   const reactions: { photo: string; emoji: string; who: string; name: string }[] = [
     { photo: "p1", emoji: "❤️", who: "milo@example.com", name: "Milo" }, { photo: "p1", emoji: "❤️", who: "neil@example.com", name: "Neil" }, { photo: "p1", emoji: "😂", who: "milo@example.com", name: "Milo" },
   ];
-  /** Save a photo note and let the "homelab" read it after 2 s (same as the PATCH route). */
-  const setNote = (p: P, text: string) => {
-    p.note = text; p.note_status = "parsing"; p.facts = [];
-    setTimeout(() => { p.note_status = "parsed"; }, 2000);
-  };
   const faceGroup = new Map<string, string>([["f2", "ga"], ["f8", "ga"], ["f14", "ga"], ["f16", "ga"], ["f7", "gb"], ["f15", "gb"]]);
   // ---- M5 records (declared early: shown values read through them) ----
   type Rec = { id: string; name: string | null; aliases: string[]; notes: string | null; status: string; created_by: string; created_at: number; updated_at: number };
