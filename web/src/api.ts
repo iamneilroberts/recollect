@@ -165,7 +165,7 @@ export type Share = {
 /** A comment a visitor left on a share page, as members see it. */
 export type VisitorComment = {
   id: string; share_id: string; share_title: string | null; photo_id: string | null; name: string; text: string;
-  status: "stored" | "parsing" | "parsed" | "failed"; created_at: number; share_open: boolean; can_manage: boolean;
+  status: "stored" | "parsing" | "parsed" | "failed"; created_at: number; share_open: boolean; can_manage: boolean; can_parse: boolean;
   facts: { assertion_id: number; field: string; value: unknown; state: "waiting" | "confirmed" | "turned down" | "replaced" | "shown" }[];
   people: { name: string; relation: string | null; person_id: string | null; person_name: string | null }[];
 };

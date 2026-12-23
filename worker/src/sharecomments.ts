@@ -21,6 +21,12 @@ export const MAX_VISITOR_NAME = 60;
 export const MAX_LIVE_COMMENTS = 200;
 /** Below what the AI's own reading of a photo usually gets. */
 export const VISITOR_CONFIDENCE = 0.3;
+/** Claude reads at most this many visitors' comments a day per link, and in all; the rest wait for a member's "Read it". */
+export const PARSE_CAP_SHARE = 50;
+export const PARSE_CAP_ALL = 300;
+/** A removed comment's words are cleared this long after the removal (Undo works until then). */
+export const PURGE_AFTER = 30 * 86_400_000;
+const DAY = 86_400_000;
 const ID_RE = /^[0-9A-Z]{26}$/;
 
 // control characters and text-direction overrides out; a name is one line, a comment keeps its line breaks
@@ -32,19 +38,71 @@ export const cleanText = (v: unknown) =>
 export const liveComments = async (db: D1Database, shareId: string) =>
   (await db.prepare("SELECT COUNT(*) AS n FROM share_comments WHERE share_id = ? AND removed_at IS NULL").bind(shareId).first<{ n: number }>())!.n;
 
-/** Stores a visitor's comment; a comment on a photo the AI may read (not hidden or sensitive) is queued to be read. */
+const readable = async (db: D1Database, photoId: string | null) =>
+  !!photoId && !!(await db.prepare(`SELECT 1 AS x FROM photos WHERE id = ? AND ${notFlagged("photos")}`).bind(photoId).first());
+
+/** Statements that queue the parse of a comment (status 'parsing', queued_at now). */
+async function parseStatements(db: D1Database, c: { id: string; name: string; text: string }, now: number) {
+  const payload = { share_comment_id: c.id, context: c.text, context_hash: await sha256Hex(c.text), creator: `a visitor to a shared album who signed as "${c.name}"` };
+  return [
+    db.prepare("UPDATE share_comments SET status = 'parsing', queued_at = ? WHERE id = ?").bind(now, c.id),
+    db.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'parse_priors', 'queued', ?, ?, ?)")
+      .bind(newId(now), JSON.stringify(payload), now, now),
+  ];
+}
+
+/** Whether a visitor's comment may queue a Claude parse now: under the daily caps per link and in all. */
+async function underCaps(db: D1Database, shareId: string, now: number) {
+  const r = await db.prepare(
+    "SELECT COUNT(*) AS all_n, COALESCE(SUM(share_id = ?), 0) AS share_n FROM share_comments WHERE queued_at > ?",
+  ).bind(shareId, now - DAY).first<{ all_n: number; share_n: number }>();
+  return r!.share_n < PARSE_CAP_SHARE && r!.all_n < PARSE_CAP_ALL;
+}
+
+/**
+ * Stores a visitor's comment. One on a photo the AI may read (not hidden or sensitive) is queued to be read, while
+ * under the daily caps; over them it is stored, and a member can have it read later.
+ */
 export async function addVisitorComment(db: D1Database, shareId: string, photoId: string | null, name: string, text: string) {
   const id = newId(), now = Date.now();
-  const readable = !!photoId && !!(await db.prepare(`SELECT 1 AS x FROM photos WHERE id = ? AND ${notFlagged("photos")}`).bind(photoId).first());
-  const stmts = [db.prepare("INSERT INTO share_comments (id, share_id, photo_id, name, text, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, shareId, photoId, name, text, readable ? "parsing" : "stored", now)];
-  if (readable) {
-    const payload = { share_comment_id: id, context: text, context_hash: await sha256Hex(text), creator: `a visitor to a shared album who signed as "${name}"` };
-    stmts.push(db.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'parse_priors', 'queued', ?, ?, ?)")
-      .bind(newId(now), JSON.stringify(payload), now, now));
-  }
-  await db.batch(stmts);
+  const parse = (await readable(db, photoId)) && (await underCaps(db, shareId, now));
+  await db.batch([
+    db.prepare("INSERT INTO share_comments (id, share_id, photo_id, name, text, status, created_at) VALUES (?, ?, ?, ?, ?, 'stored', ?)")
+      .bind(id, shareId, photoId, name, text, now),
+    ...(parse ? await parseStatements(db, { id, name, text }, now) : []),
+  ]);
   return id;
+}
+
+/** A parse job of these comments that is still waiting or running is called off (its late result is refused). */
+const cancelParses = (db: D1Database, ids: string[]) =>
+  db.prepare(
+    `UPDATE jobs SET status = 'failed', claim_token = NULL, error = 'comment removed', updated_at = ?
+     WHERE kind = 'parse_priors' AND status IN ('queued','running') AND json_extract(payload, '$.share_comment_id') IN (SELECT value FROM json_each(?))`,
+  ).bind(Date.now(), JSON.stringify(ids));
+
+let lastPurge = 0; // per isolate: the purge runs at most once an hour
+
+/**
+ * Clears the words of comments removed over PURGE_AFTER ago: their name and text, what was read from them, their parse
+ * jobs' payload and result, and the quote in their facts' evidence. Run from the job poll, at most hourly per isolate.
+ */
+export async function purgeRemoved(db: D1Database, now: number, force = false) {
+  if (!force && now - lastPurge < 3_600_000) return 0;
+  lastPurge = now;
+  const { results } = await db.prepare("SELECT id FROM share_comments WHERE removed_at < ? AND purged_at IS NULL LIMIT 500")
+    .bind(now - PURGE_AFTER).all<{ id: string }>();
+  if (!results.length) return 0;
+  const ids = JSON.stringify(results.map((r) => r.id));
+  await db.batch([
+    db.prepare("UPDATE share_comments SET name = '', text = '', parsed = NULL, purged_at = ? WHERE id IN (SELECT value FROM json_each(?))").bind(now, ids),
+    db.prepare(
+      `UPDATE jobs SET payload = json_object('share_comment_id', json_extract(payload, '$.share_comment_id'), 'purged', 1), result = NULL
+       WHERE kind = 'parse_priors' AND json_extract(payload, '$.share_comment_id') IN (SELECT value FROM json_each(?))`,
+    ).bind(ids),
+    db.prepare("UPDATE assertions SET evidence = '[]' WHERE id IN (SELECT assertion_id FROM share_comment_facts WHERE comment_id IN (SELECT value FROM json_each(?)))").bind(ids),
+  ]);
+  return results.length;
 }
 
 export const markVisitorFailed = (db: D1Database, commentId: string) =>
@@ -62,7 +120,8 @@ export async function applyVisitorFacts(db: D1Database, commentId: string, hash:
      WHERE c.id = ? AND c.status = 'parsing' AND c.removed_at IS NULL AND ${notFlagged("p")}`,
   ).bind(commentId).first<{ id: string; share_id: string; photo_id: string; name: string; text: string }>();
   if (!cm || (await sha256Hex(cm.text)) !== hash) {
-    await db.prepare("UPDATE share_comments SET status = 'stored' WHERE id = ? AND status = 'parsing'").bind(commentId).run();
+    // a removed comment stays 'parsing', so Undo knows to queue the read again
+    await db.prepare("UPDATE share_comments SET status = 'stored' WHERE id = ? AND status = 'parsing' AND removed_at IS NULL").bind(commentId).run();
     return false;
   }
   // "me" is the visitor, not whoever made the link
@@ -162,6 +221,9 @@ async function out(db: D1Database, rows: Row[], email: string, role: string) {
   const match = (name: string) => people.find((p) => [p.display_name, p.full_name, ...(p.nicknames ? (JSON.parse(p.nicknames) as string[]) : [])]
     .some((n) => n && norm(n) === norm(name)));
   const now = Date.now();
+  const { results: rd } = await db.prepare(`SELECT c.id FROM share_comments c JOIN photos p ON p.id = c.photo_id WHERE c.id IN (SELECT value FROM json_each(?)) AND ${notFlagged("p")}`)
+    .bind(JSON.stringify(rows.map((r) => r.id))).all<{ id: string }>();
+  const readableIds = new Set(rd.map((x) => x.id));
   return rows.map((r, i) => ({
     id: r.id, share_id: r.share_id, share_title: t.get(r.share_id) ?? null, photo_id: r.photo_id, name: r.name, text: r.text,
     status: r.status, created_at: r.created_at,
@@ -172,6 +234,7 @@ async function out(db: D1Database, rows: Row[], email: string, role: string) {
       return { name: p.name, relation: p.relation, person_id: m?.id ?? null, person_name: m?.display_name ?? null };
     }),
     can_manage: canManage(r, email, role),
+    can_parse: readableIds.has(r.id) && (r.status === "stored" || r.status === "failed"),
   }));
 }
 
@@ -184,9 +247,11 @@ export async function photoVisitorComments(db: D1Database, photoId: string, emai
 
 /**
  * Soft-removes comments and withdraws the facts read from them. A fact a member confirmed is kept unless
- * `dropConfirmed`. Returns the removal (for Undo) and counts. One D1 batch.
+ * `dropConfirmed`. A parse still waiting or running is called off. Returns the removal (for Undo) and counts. One D1
+ * batch, in which the removal first claims the comments still live and then withdraws only their facts not yet
+ * withdrawn, so of two removals at once each fact goes with exactly one.
  */
-async function removeComments(db: D1Database, ids: string[], email: string, dropConfirmed: boolean, target: [string, string]) {
+export async function removeComments(db: D1Database, ids: string[], email: string, dropConfirmed: boolean, target: [string, string]) {
   const removal = newId();
   const { results: facts } = await db.prepare(
     `SELECT a.id, a.subject_id, a.locked FROM share_comment_facts f JOIN assertions a ON a.id = f.assertion_id
@@ -197,19 +262,21 @@ async function removeComments(db: D1Database, ids: string[], email: string, drop
   const goIds = JSON.stringify(go.map((f) => f.id));
   const photos = JSON.stringify([...new Set(go.map((f) => f.subject_id))]);
   const t = Date.now();
-  await db.batch([
+  const [claimed, , withdrawn] = await db.batch([
+    db.prepare("UPDATE share_comments SET removed_at = ?, removed_by = ?, removal_id = ? WHERE id IN (SELECT value FROM json_each(?)) AND removed_at IS NULL")
+      .bind(t, email, removal, JSON.stringify(ids)),
     db.prepare(
       `UPDATE share_comment_facts SET withdrawn_by = ?1,
          withdrawn_from = (SELECT json_object('status', a.status, 'pending', a.pending, 'locked', a.locked) FROM assertions a WHERE a.id = share_comment_facts.assertion_id)
-       WHERE assertion_id IN (SELECT value FROM json_each(?2))`,
+       WHERE assertion_id IN (SELECT value FROM json_each(?2)) AND withdrawn_by IS NULL
+         AND comment_id IN (SELECT id FROM share_comments WHERE removal_id = ?1)`,
     ).bind(removal, goIds),
-    db.prepare("UPDATE assertions SET status = 'superseded', pending = 0 WHERE id IN (SELECT value FROM json_each(?))").bind(goIds),
-    db.prepare("UPDATE share_comments SET removed_at = ?, removed_by = ?, removal_id = ? WHERE id IN (SELECT value FROM json_each(?)) AND removed_at IS NULL")
-      .bind(t, email, removal, JSON.stringify(ids)),
+    db.prepare("UPDATE assertions SET status = 'superseded', pending = 0 WHERE id IN (SELECT assertion_id FROM share_comment_facts WHERE withdrawn_by = ?)").bind(removal),
+    cancelParses(db, ids),
     markStale(db, "id IN (SELECT value FROM json_each(?))", photos),
     audit(db, email, "visitor_comment_remove", target[0], target[1], { removal_id: removal, comments: ids.length, withdrawn: go.length, kept_confirmed: kept, dropped_confirmed: dropConfirmed ? facts.filter((f) => f.locked).length : 0 }),
   ]);
-  return { removal_id: removal, removed: ids.length, withdrawn: go.length, kept_confirmed: kept };
+  return { removal_id: removal, removed: claimed.meta.changes, withdrawn: withdrawn.meta.changes, kept_confirmed: kept };
 }
 
 export const shareCommentsApi = new Hono<HEnv>();
@@ -266,12 +333,34 @@ shareCommentsApi.post("/shares/:id/visitor-comments/remove", async (c) => {
   return c.json(await removeComments(db, results.map((r) => r.id), email, dropFlag(b), ["share", s.id]));
 });
 
+async function requeue(db: D1Database, rows: { id: string; photo_id: string | null; name: string; text: string }[]) {
+  const out: D1PreparedStatement[] = [];
+  for (const r of rows)
+    out.push(...((await readable(db, r.photo_id)) ? await parseStatements(db, r, Date.now())
+      : [db.prepare("UPDATE share_comments SET status = 'stored' WHERE id = ?").bind(r.id)]));
+  return out;
+}
+
+/** A comment that was not read (over the daily caps, or the read failed) is read now. Any member; no cap. */
+shareCommentsApi.post("/share-comments/:id/parse", async (c) => {
+  const db = c.env.DB, email = c.get("email");
+  const id = c.req.param("id");
+  const r = ID_RE.test(id) ? await db.prepare("SELECT id, photo_id, name, text, status FROM share_comments WHERE id = ? AND removed_at IS NULL").bind(id).first<any>() : null;
+  if (!r || (r.photo_id && (await unseenIds(db, [r.photo_id], email, c.get("role"))).size)) return c.json({ error: "not found" }, 404);
+  if (!["stored", "failed"].includes(r.status) || !(await readable(db, r.photo_id))) return c.json({ error: "this comment can't be read by the AI" }, 409);
+  await db.batch(await parseStatements(db, r, Date.now()));
+  return c.json({ ok: true });
+});
+
 /** {removal_id}: puts back the comments of one removal and the facts it withdrew (unless a person has decided the field since). */
 shareCommentsApi.post("/share-comments/undo", async (c) => {
   const db = c.env.DB, email = c.get("email");
   const b: any = await c.req.json().catch(() => null);
   const removal = typeof b?.removal_id === "string" && ID_RE.test(b.removal_id) ? b.removal_id : null;
-  const rows = removal ? (await db.prepare("SELECT id, removed_by FROM share_comments WHERE removal_id = ?").bind(removal).all<{ id: string; removed_by: string }>()).results : [];
+  const rows = removal
+    ? (await db.prepare("SELECT id, removed_by, photo_id, name, text, status FROM share_comments WHERE removal_id = ? AND purged_at IS NULL AND removed_at > ?")
+      .bind(removal, Date.now() - PURGE_AFTER).all<{ id: string; removed_by: string; photo_id: string | null; name: string; text: string; status: string }>()).results
+    : [];
   if (!rows.length) return c.json({ error: "not found" }, 404);
   if (rows[0].removed_by !== email && c.get("role") !== "admin") return c.json({ error: "only the person who removed them, or an admin, can undo this" }, 403);
   const { results: photos } = await db.prepare(
@@ -287,6 +376,8 @@ shareCommentsApi.post("/share-comments/undo", async (c) => {
     ).bind(removal),
     db.prepare("UPDATE share_comment_facts SET withdrawn_by = NULL, withdrawn_from = NULL WHERE withdrawn_by = ?").bind(removal),
     db.prepare("UPDATE share_comments SET removed_at = NULL, removed_by = NULL, removal_id = NULL WHERE removal_id = ?").bind(removal),
+    // a read the removal called off is queued again (no cap: it was let through once); one the AI may no longer read is stored
+    ...(await requeue(db, rows.filter((r) => r.status === "parsing"))),
     markStale(db, "id IN (SELECT value FROM json_each(?))", JSON.stringify(photos.map((p) => p.id))),
     audit(db, email, "visitor_comment_undo", "removal", removal, { comments: rows.length }),
   ]);

@@ -376,7 +376,7 @@ export function mockApi(): Plugin {
     const s = shares.find((x) => x.id === c.share_id)!;
     return {
       id: c.id, share_id: c.share_id, share_title: shareTitle(s), photo_id: c.photo_id, name: c.name, text: c.text, status: c.status, created_at: c.created_at,
-      share_open: s.allow_comments && !s.revoked_at && s.expires_at > Date.now(), can_manage: s.created_by === ME,
+      share_open: s.allow_comments && !s.revoked_at && s.expires_at > Date.now(), can_manage: s.created_by === ME, can_parse: false,
       facts: asr.filter((a) => a.vc === c.id).map((a) => ({ assertion_id: a.id, field: a.field, value: a.value, state: vstate(a) })), people: c.people,
     };
   };

@@ -7,7 +7,7 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import { newId } from "../src/ulid";
 import { POST_RATE_LIMIT } from "../src/sharepage";
-import { MAX_LIVE_COMMENTS, MAX_VISITOR_TEXT, VISITOR_CONFIDENCE } from "../src/sharecomments";
+import { MAX_LIVE_COMMENTS, MAX_VISITOR_TEXT, PARSE_CAP_ALL, PARSE_CAP_SHARE, PURGE_AFTER, purgeRemoved, removeComments, VISITOR_CONFIDENCE } from "../src/sharecomments";
 
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
@@ -73,10 +73,12 @@ const PRIORS = {
   evidence: { people: "my aunt Jane Example", place: "Millbrook fair", dates: "summer 1974", event: "the county fair" },
 };
 /** Claims the comment's parse job and posts these facts as its result. */
-async function parse(priors: unknown = PRIORS) {
-  const job = ((await (await call("/agent/jobs/next", { method: "POST", headers: { ...(await agent()), "Content-Type": "application/json" }, body: JSON.stringify({ kinds: ["parse_priors"] }) })).json()) as any).job;
+const claim = async () =>
+  ((await (await call("/agent/jobs/next", { method: "POST", headers: { ...(await agent()), "Content-Type": "application/json" }, body: JSON.stringify({ kinds: ["parse_priors"] }) })).json()) as any).job;
+async function parse(priors: unknown = PRIORS, job?: any) {
+  job ??= await claim();
   const r = await call(`/agent/jobs/${job.id}/result`, { method: "POST", headers: { ...(await agent()), "Content-Type": "application/json" }, body: JSON.stringify({ claim_token: job.claim_token, result: priors }) });
-  return { job, res: (await r.json()) as any };
+  return { job, status: r.status, res: (await r.json()) as any };
 }
 /** A shared photo with one parsed visitor comment. */
 async function parsed() {
@@ -258,5 +260,77 @@ describe("one-click removal", () => {
     await E.DB.prepare("UPDATE photos SET hidden_at = 1, hidden_by = ? WHERE id = ?").bind(ADMIN, p).run();
     expect((await send("POST", `/api/share-comments/${cm.id}/remove`, {}, OTHER)).status).toBe(404);
     expect((await getJ(`/api/shares/${(await comments())[0].share_id}/visitor-comments`, MAKER)).comments).toEqual([]);
+  });
+});
+
+describe("review fixes", () => {
+  const facts = async () => (await E.DB.prepare(
+    "SELECT a.status, f.withdrawn_by FROM assertions a JOIN share_comment_facts f ON f.assertion_id = a.id ORDER BY a.id",
+  ).all()).results as any[];
+
+  it("two removals at once: each fact goes with one of them, and Undo puts back only its own", async () => {
+    const { cm } = await parsed();
+    const [a, b] = await Promise.all([removeComments(E.DB, [cm.id], OTHER, false, ["share_comment", cm.id]), removeComments(E.DB, [cm.id], OTHER, false, ["share_comment", cm.id])]);
+    expect([a.removed + b.removed, a.withdrawn + b.withdrawn]).toEqual([1, 5]);
+    const won = a.removed ? a : b, lost = a.removed ? b : a;
+    expect((await facts()).every((f) => f.withdrawn_by === won.removal_id)).toBe(true);
+    expect((await send("POST", "/api/share-comments/undo", { removal_id: lost.removal_id }, OTHER)).status).toBe(404);
+    expect((await send("POST", "/api/share-comments/undo", { removal_id: won.removal_id }, OTHER)).status).toBe(200);
+    expect((await facts()).map((f) => f.status)).toEqual(Array(5).fill("proposed"));
+  });
+
+  it("a removal calls off the read under way; its late result is refused; Undo reads it again", async () => {
+    const p = await photo();
+    const s = await share([p]);
+    await form(`${s.path}/comment`, { photo_id: p, name: "Pat Visitor", text: "summer 1974" });
+    const job = await claim();
+    const [cm] = await comments();
+    const r = (await (await send("POST", `/api/share-comments/${cm.id}/remove`, {}, OTHER)).json()) as any;
+    expect((await E.DB.prepare("SELECT status FROM jobs WHERE id = ?").bind(job.id).first()).status).toBe("failed");
+    expect((await parse(PRIORS, job)).status).toBe(409);
+    expect((await comments())[0].status).toBe("parsing");
+    expect(await facts()).toEqual([]);
+    await send("POST", "/api/share-comments/undo", { removal_id: r.removal_id }, OTHER);
+    expect((await parse()).res.applied).toBe(true);
+    expect(await facts()).toHaveLength(5);
+  });
+
+  it("daily caps: past them a comment is stored, not read, until a member asks", async () => {
+    const p = await photo();
+    const s = await share([p]);
+    const fill = (n: number, share: string) => E.DB.batch(Array.from({ length: n }, () =>
+      E.DB.prepare("INSERT INTO share_comments (id, share_id, photo_id, name, text, status, created_at, queued_at) VALUES (?, ?, ?, 'x', 'x', 'parsed', 0, ?)").bind(newId(), share, p, Date.now())));
+    await fill(PARSE_CAP_SHARE, s.id);
+    await form(`${s.path}/comment`, { photo_id: p, name: "Pat", text: "summer 1974" });
+    const cm = (await E.DB.prepare("SELECT * FROM share_comments WHERE name = 'Pat'").first()) as any;
+    expect(cm.status).toBe("stored");
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs").first()).n).toBe(0);
+    const v = (await getJ(`/api/photos/${p}/comments`, OTHER)).visitor_comments.find((x: any) => x.id === cm.id);
+    expect(v.can_parse).toBe(true);
+    expect((await send("POST", `/api/share-comments/${cm.id}/parse`, {}, OTHER)).status).toBe(200);
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'parse_priors' AND status = 'queued'").first()).n).toBe(1);
+
+    // the cap over all links
+    await E.DB.exec("DELETE FROM share_comments; DELETE FROM jobs;");
+    await fill(PARSE_CAP_ALL, "another-share");
+    await form(`${s.path}/comment`, { photo_id: p, name: "Pat", text: "again" }, "7.7.7.7");
+    expect((await E.DB.prepare("SELECT status FROM share_comments WHERE name = 'Pat'").first()).status).toBe("stored");
+  });
+
+  it("30 days after a removal the visitor's words are cleared everywhere, and Undo is over", async () => {
+    const { cm } = await parsed();
+    const r = (await (await send("POST", `/api/share-comments/${cm.id}/remove`, {}, OTHER)).json()) as any;
+    const now = Date.now();
+    expect(await purgeRemoved(E.DB, now, true)).toBe(0); // too soon
+    await E.DB.prepare("UPDATE share_comments SET removed_at = ? WHERE id = ?").bind(now - PURGE_AFTER - 1, cm.id).run();
+    expect(await purgeRemoved(E.DB, now, true)).toBe(1);
+    const c = (await comments())[0];
+    expect([c.name, c.text, c.parsed, !!c.purged_at]).toEqual(["", "", null, true]);
+    const job = (await E.DB.prepare("SELECT payload, result FROM jobs").first()) as any;
+    expect(job.payload).not.toContain("Jane");
+    expect(job.result).toBeNull();
+    const ev = (await E.DB.prepare("SELECT a.evidence FROM assertions a JOIN share_comment_facts f ON f.assertion_id = a.id").all()).results as any[];
+    expect(ev.every((e) => e.evidence === "[]")).toBe(true);
+    expect((await send("POST", "/api/share-comments/undo", { removal_id: r.removal_id }, OTHER)).status).toBe(404);
   });
 });

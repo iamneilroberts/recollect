@@ -94,6 +94,10 @@ export function VisitorCommentList({ list, onChanged, inShare }: { list: Visitor
             <p className="sub">{ago(c.created_at)}{inShare ? (c.photo_id ? " · on one photo" : " · on the whole album") : c.share_title ? ` · on the link “${c.share_title}”` : ""}</p>
             <p>{c.text}</p>
             {c.status === "parsing" && <p className="sub">Reading it for names, places and dates…</p>}
+            {c.can_parse && (
+              <p className="sub">Not read for names, places and dates yet. <button className="linkish" disabled={busy}
+                onClick={() => run(() => api("POST", `/api/share-comments/${c.id}/parse`), "Could not start reading it")}>Read it now</button></p>
+            )}
             {c.facts.length > 0 && (
               <ul className="vfacts" aria-label="What Recollect read from it">
                 {factLines(c).map((l) => (

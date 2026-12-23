@@ -12,7 +12,7 @@ import { applyScenesResult, queueScenes, validateScenesResult } from "./scenes";
 import { backfillStatements, nightOf } from "./backfill";
 import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals, validateProposals } from "./remember";
 import { checkRestoreResult, markRestoreFailed, restoreApplied, restoreStatements } from "./restore";
-import { applyVisitorFacts, markVisitorFailed } from "./sharecomments";
+import { applyVisitorFacts, markVisitorFailed, purgeRemoved } from "./sharecomments";
 import { checkIngestResult, dropStaging, ingestedStatement, markUploadFailed } from "./uploads";
 import { saveStatus, scannerResult } from "./scanner";
 
@@ -65,6 +65,8 @@ jobs.post("/next", async (c) => {
     ).bind(dead ? "failed" : "queued", now, s.id, now - STALE_MS).run();
     if (dead && r.meta.changes) await markJobFailed(db, s.payload);
   }
+
+  await purgeRemoved(db, now); // removed visitors' comments past 30 days lose their words (at most hourly)
 
   if (kinds.includes("enrich")) {
     const night = nightOf(c.env.BACKFILL_HOURS_UTC, now); // overnight re-checks (#39), queued before the chunks are made
