@@ -5,14 +5,14 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 ## Wave 1 (parallel lanes)
 - [x] A faces: #9 — deployed 0a637fc, migration 0011, Worker 72b01812, recollectd restarted (46 faces in 16 groups live)
 - [x] B hygiene: #38 + #26 — deployed 51c1735, migration 0012, Worker 72b01812
-- [x] C upload: #23 + #24 — deployed 8af5e2a, migration 0013, Worker 9b7c6be0 (Neil: add Access bypass app for /u/* to enable the folder uploader)
+- [x] C upload: #23 + #24 — deployed 8af5e2a, migration 0013, Worker 9b7c6be0 (/u/* Access bypass created via API 2026-12-23 at Neil's request; /u/check → 401 without a key)
 - [x] D viewer: UI #1, UI #2, #34, #37 — deployed 0f80ca6, Worker a5f24f87, migration 0014 (follow-up: TIFF originals need a viewable rendition on the homelab)
 - [x] E mobile compact — deployed 8f1b21d, Worker f86d5123
 - [x] Wave 1 merged and deployed
 
 ## Wave 2: home and navigation
 - [x] H Branding + #40 Home + Review to-do — deployed 7ff2bbd, Worker ef9a8f9e
-- [ ] I #28, #33, #10 — fixing review findings (help-queues, 0017)
+- [x] I #28, #33, #10 — deployed a377307, migration 0017, Worker ddb80fb1
 
 ## Wave 3
 - [x] G Admin and privacy — deployed 157533e, migration 0016, Worker b565b2ab (Neil: email config, backup timer). Follow-up: /changes stale count includes hidden photos
