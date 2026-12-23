@@ -22,6 +22,7 @@ class Config:
     work: Path
     data: Path = Path("/media/storage/recollect")
     suggest_t: float = 0.40
+    group_t: float = 0.40  # unknown-face groups: least mean similarity to join two groups; defaults to SUGGEST_T
 
     @classmethod
     def from_env(cls, env=None) -> "Config":
@@ -38,4 +39,5 @@ class Config:
             work=Path(env["RECOLLECT_WORK"]).expanduser(),
             data=Path(env.get("RECOLLECT_DATA") or "/media/storage/recollect").expanduser(),
             suggest_t=float(env.get("SUGGEST_T") or 0.40),
+            group_t=float(env.get("GROUP_T") or env.get("SUGGEST_T") or 0.40),
         )

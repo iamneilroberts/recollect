@@ -58,6 +58,11 @@ export function mockApi(): Plugin {
   addFace("p5", 0.5, 0.78, 0.18, "confirmed", "ruby");
   addFace("p6", 0.35, 0.5, 0.2, "confirmed", "kat");
   addFace("p6", 0.7, 0.5, 0.2, "confirmed", "sal");
+  // unknown-face groups (issue #9): face id -> group id, as the homelab would post them
+  addFace("p2", 0.5, 0.18, 0.14); // f14
+  addFace("p5", 0.2, 0.55, 0.15); // f15
+  addFace("p6", 0.5, 0.85, 0.12); // f16
+  const faceGroup = new Map<string, string>([["f2", "ga"], ["f8", "ga"], ["f14", "ga"], ["f16", "ga"], ["f7", "gb"], ["f15", "gb"]]);
   // ---- M5 records (declared early: shown values read through them) ----
   type Rec = { id: string; name: string | null; aliases: string[]; notes: string | null; status: string; created_by: string; created_at: number; updated_at: number };
   type Pl = Rec & { address: string | null; city: string | null; state: string | null; country: string | null };
@@ -693,6 +698,35 @@ export function mockApi(): Plugin {
           const open = faces.filter((f) => f.status === "suggested" || f.status === "auto");
           const groups = people.map((pe) => ({ id: pe.id, display_name: pe.display_name, relation_to_me: pe.relation_to_me, faces: faces.filter((f) => f.status === "auto" && f.person_id === pe.id).map(tile) })).filter((g) => g.faces.length);
           return send({ threshold: autoLevel, min_samples: 3, min_margin: 0.05, scores: open.map((f) => f.match_score!).sort((a, b) => b - a), people: groups });
+        }
+        // ---- unknown-face groups (issue #9) ----
+        const liveGroups = () => {
+          const by = new Map<string, Fc[]>();
+          for (const f of faces) { const g = faceGroup.get(f.id); if (g && f.status === "unknown") by.set(g, [...(by.get(g) ?? []), f]); }
+          return [...by].filter(([, fs]) => fs.length >= 2).sort(([, a], [, b]) => b.length - a.length)
+            .map(([id, fs]) => ({ id, size: fs.length, faces: fs.map((f) => { const { year_lo: _a, year_hi: _b, match_score: _c, match_basis: _d, ...t } = tile(f); return t; }) }));
+        };
+        const groupTotals = () => {
+          const gs = liveGroups();
+          return { groups: gs.length, grouped_faces: gs.reduce((t, g) => t + g.size, 0), to_name: photos.filter((p) => !p.discarded && !p.back_of).reduce((t, p) => t + counts(p).unidentified_count, 0) };
+        };
+        if (path === "/api/face-groups/count") return send(groupTotals());
+        if (path === "/api/face-groups" && m === "GET") return send({ groups: liveGroups(), totals: groupTotals() });
+        if (path === "/api/face-groups/name" && m === "POST") {
+          let pid: string = body.person_id;
+          if (!pid) { const x: Pe = { id: `pe${people.length + 1}`, full_name: null, nicknames: [], death_year: null, notes: null, display_name: body.person.display_name.trim(), relation_to_me: body.person.relation_to_me ?? null, birth_year: body.person.birth_year ?? null }; people.push(x); pid = x.id; }
+          let named = 0;
+          for (const f of faces.filter((q) => body.face_ids.includes(q.id) && ["unknown", "suggested", "auto"].includes(q.status) && !q.manual && !q.rejected.has(pid))) {
+            Object.assign(f, { status: "confirmed", person_id: pid, match_basis: null });
+            faceGroup.delete(f.id);
+            named++;
+          }
+          for (const f of faces.filter((q) => (body.not_ids ?? []).includes(q.id))) {
+            f.rejected.add(pid);
+            faceGroup.delete(f.id);
+            if (f.person_id === pid && f.status !== "confirmed") Object.assign(f, { status: "unknown", person_id: null, match_score: null, match_basis: null });
+          }
+          return send({ person_id: pid, named, skipped: body.face_ids.length - named });
         }
         if (path === "/api/auto/level" && m === "PUT") {
           autoLevel = body.threshold;

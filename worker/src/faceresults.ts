@@ -1,4 +1,5 @@
 // Validation and application of `faces` and `match` job results (docs/summaries/m2-plan.md "Jobs").
+import { queueGroup } from "./facegroups";
 import { autoStatusStatements, recountOfFaces, recountPhotos } from "./faces";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -155,7 +156,7 @@ export async function applyFacesResult(db: D1Database, photoId: string, r: Faces
   const rot = r.rotation !== null
     ? db.prepare("UPDATE photos SET faces_at = ?, rotation = CASE WHEN rotation_source IS NULL THEN ? ELSE rotation END, rotation_source = COALESCE(rotation_source, 'auto') WHERE id = ?").bind(now, r.rotation, photoId)
     : db.prepare("UPDATE photos SET faces_at = ? WHERE id = ?").bind(now, photoId);
-  stmts.push(rot, recountPhotos(db, [photoId]), ...autoStatusStatements(db));
+  stmts.push(rot, recountPhotos(db, [photoId]), ...autoStatusStatements(db), queueGroup(db));
   await db.batch(stmts);
   return true;
 }
@@ -178,5 +179,5 @@ export async function applyMatchResult(db: D1Database, updates: Update[]): Promi
     ).bind(json, now));
     stmts.push(recountOfFaces(db, chunk.map((u) => u.face_id)));
   }
-  if (stmts.length) await db.batch([...stmts, ...autoStatusStatements(db)]);
+  if (stmts.length) await db.batch([...stmts, ...autoStatusStatements(db), queueGroup(db)]);
 }
