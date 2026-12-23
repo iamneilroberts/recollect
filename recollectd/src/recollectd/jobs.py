@@ -1,5 +1,6 @@
 """Job runner: polls the Worker for jobs (parse_priors, parse_note, enrich, faces, match, group,
-ingest_upload, scenes, memories, restore, view_copy), runs them, posts the result."""
+ingest_upload, scenes, memories, restore, view_copy), runs them, posts the result. A second runner takes only the
+scanner commands (SCANNER_KINDS, #2), so a long job never holds up "stop scanning"."""
 import logging
 import threading
 import time
@@ -21,10 +22,12 @@ from recollectd.priors import UsageLimit, parse_priors
 from recollectd.remote import Unreadable, ingest_upload
 from recollectd.remember import parse_note
 from recollectd.restore import Colorizer, restore_job, view_copy_job
+from recollectd.scanner import Refused
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
 KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy"]
+SCANNER_KINDS = ["scanner"]  # claimed by the scanner runner only (daemon.main)
 LOCAL_KINDS = ["faces", "match", "group", "ingest_upload", "scenes", "restore", "view_copy"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
@@ -32,10 +35,11 @@ DEFAULT_USAGE_PAUSE_S = 900.0
 class JobRunner:
     def __init__(self, cfg: Config, up: Uploader | None = None, poll_s: float = 10.0,
                  heartbeat_s: float = 60.0, handler=parse_priors, clock=time.time,
-                 analyzer=None, store=None, enricher=None, noter=None):
+                 analyzer=None, store=None, enricher=None, noter=None, kinds=None, scanner=None):
         self.cfg, self.poll_s, self.heartbeat_s = cfg, poll_s, heartbeat_s
         self.up = up or Uploader(cfg)
         self.handler = handler
+        self.kinds, self.scanner = kinds, scanner  # kinds: a fixed list to claim (the scanner runner)
         self.enricher = enricher or (lambda payload: enrich(payload, self.up, cfg.data))
         self.noter = noter or (lambda payload: parse_note(payload, self.up))
         self.clock = clock
@@ -66,7 +70,7 @@ class JobRunner:
 
     def poll_once(self) -> bool:
         """Claim and run at most one job. True if a job was run."""
-        kinds = LOCAL_KINDS if self.clock() < self.paused_until else KINDS
+        kinds = self.kinds or (LOCAL_KINDS if self.clock() < self.paused_until else KINDS)
         try:
             job = self._post("/agent/jobs/next", {"kinds": kinds}).get("job")
         except (httpx.HTTPError, UploadError) as e:
@@ -113,6 +117,10 @@ class JobRunner:
                 result = restore_job(self.up, p, self.cfg.work, self.colorizer)
             elif kind == "view_copy":
                 result = view_copy_job(self.up, p, self.cfg.work)
+            elif kind == "scanner":
+                if self.scanner is None:
+                    raise Refused("scanner control is off on the homelab")
+                result = self.scanner(p)
             else:
                 result = self.handler(p.get("context", ""), p.get("creator", ""))
             outcome = ("result", {"claim_token": tok, "result": result})
@@ -122,7 +130,7 @@ class JobRunner:
             self.paused_until = pause
             log.warning("claude usage limit; no claims until %s", time.strftime("%H:%M:%S", time.localtime(pause)))
             outcome = ("fail", {"claim_token": tok, "error": "usage limit", "retry": True})
-        except Unreadable as e:
+        except (Unreadable, Refused) as e:
             log.error("job %s: %s", jid, e)
             outcome = ("fail", {"claim_token": tok, "error": str(e), "retry": False})
         except Exception as e:

@@ -10,7 +10,8 @@ from PIL import Image
 from recollectd.config import Config
 from recollectd.importer import Importer
 from recollectd.media import ToolMissing
-from recollectd.jobs import JobRunner
+from recollectd.jobs import SCANNER_KINDS, JobRunner
+from recollectd.scanner import ScanConfig, ScanControl
 from recollectd.stage0 import prepare
 from recollectd.uploader import UploadError, Uploader
 
@@ -105,6 +106,11 @@ def main() -> None:
     logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = Config.from_env()
     JobRunner(cfg).start()
+    sc = ScanConfig.from_env(cfg.inbox)
+    if sc:  # scanner control from the app (#2): its own runner, polled more often
+        ctl = ScanControl(sc, Uploader(cfg))
+        ctl.start()
+        JobRunner(cfg, poll_s=5.0, kinds=SCANNER_KINDS, scanner=ctl).start()
     if cfg.import_dir and cfg.import_batch:  # a folder of existing scans or photos, kept importing (#32)
         Importer(cfg, cfg.import_batch).start(cfg.import_dir)
     Daemon(cfg).run()

@@ -210,10 +210,11 @@ describe("homelab ingest of an upload", () => {
 describe("job kinds", () => {
   it("the Worker accepts every kind the daemon asks for, paused or not", async () => {
     const list = (name: string) => JSON.parse(new RegExp(`^${name} = (\\[.*\\])`, "m").exec(daemonJobs)![1]) as string[];
-    const all = list("KINDS"), local = list("LOCAL_KINDS");
+    const all = list("KINDS"), local = list("LOCAL_KINDS"), scanner = list("SCANNER_KINDS");
     expect(all).toContain("ingest_upload");
     expect(all).toContain("group");
-    for (const kinds of [all, local]) expect((await call("/agent/jobs/next", json(await asAgent(), { kinds }))).status).toBe(200);
+    expect(scanner).toEqual(["scanner"]);
+    for (const kinds of [all, local, scanner]) expect((await call("/agent/jobs/next", json(await asAgent(), { kinds }))).status).toBe(200);
   });
 });
 
