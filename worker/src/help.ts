@@ -59,14 +59,15 @@ helpApi.get("/attention", async (c) => {
     myRequests(db, email, c.get("role")),
     duplicateCount(db),
   ]);
+  // titles and the line under them follow Home's and Review's to-do rows (web/src/todo.ts)
   const cards = [
-    { kind: "asked", title: "Questions for you", count: asked, href: "#/feed/questions" },
-    { kind: "requests", title: "Sharing requests waiting on you", count: requests.length, href: "#/review/requests" },
-    { kind: "faces", title: "Faces to name", count: n?.faces ?? 0, href: "#/feed/faces" },
-    { kind: "changes", title: "AI changes to check", count: n?.changes ?? 0, href: "#/feed/changes" },
-    { kind: "basics", title: "Photos missing a date or place", count: n?.basics ?? 0, href: "#/feed/basics" },
-    { kind: "questions", title: "Questions about photos", count: n?.questions ?? 0, href: "#/feed/questions" },
-    { kind: "duplicates", title: "Possible duplicates", count: dups.total, href: "#/tidy" },
+    { kind: "asked", title: "Answer family questions", count: asked, href: "#/feed/questions", sub: "Someone asked you about a photo" },
+    { kind: "requests", title: "Approve sharing", count: requests.length, href: "#/review/requests", sub: "Someone asked to share a photo" },
+    { kind: "faces", title: "Name faces", count: n?.faces ?? 0, href: "#/feed/faces", sub: "Who is in these photos?" },
+    { kind: "changes", title: "Check AI guesses", count: n?.changes ?? 0, href: "#/feed/changes", sub: "Recollect thinks it found a better answer" },
+    { kind: "basics", title: "Add dates and places", count: n?.basics ?? 0, href: "#/feed/basics", sub: "Photos with no date or place yet" },
+    { kind: "questions", title: "Answer photo questions", count: n?.questions ?? 0, href: "#/feed/questions", sub: "Things Recollect wondered about" },
+    { kind: "duplicates", title: "Possible duplicates", count: dups.total, href: "#/tidy", sub: "Places or people that may be the same" },
   ];
   return c.json({ cards: cards.filter((x) => x.count > 0) });
 });

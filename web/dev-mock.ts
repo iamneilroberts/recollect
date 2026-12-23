@@ -832,7 +832,7 @@ export function mockApi(): Plugin {
           overrides.set(`${q.photo_id}|${q.person_id}`, body.decision === "approve" ? "allow" : "deny");
           return send({ ok: true });
         }
-        // #40 Home: what's new (everything in the mock counts as "this week") and a fake GET /api/attention (lane I's contract)
+        // #40 Home: what's new (everything in the mock counts as "this week"); GET /api/attention is with the help queues below
         if (path === "/api/home" && m === "GET") {
           const live = fronts().sort((a, b) => b.ready_at - a.ready_at);
           const named = people.map((pe) => ({ id: pe.id, name: pe.display_name, photos: new Set(faces.filter((f) => f.person_id === pe.id && f.status === "confirmed").map((f) => f.photo_id)).size })).filter((x) => x.photos).sort((a, b) => b.photos - a.photos).slice(0, 3);
@@ -842,16 +842,6 @@ export function mockApi(): Plugin {
             places: places.slice(-2).map(({ id, name, city, state }) => ({ id, name, city, state })), events: events.slice(-1).map(({ id, name }) => ({ id, name })),
             notes: notes.filter((x) => x.status === "applied").slice(-2).map((x) => ({ id: x.id, text: x.text, target_type: x.target_type, target_id: x.target_id, photos: x.photos.size })),
           });
-        }
-        if (path === "/api/attention" && m === "GET") {
-          const live = fronts();
-          const cards = [
-            { kind: "faces", title: "Faces to name", count: live.reduce((t, p) => t + counts(p).unidentified_count, 0), href: "#/review", sub: "Who is in these photos?" },
-            { kind: "changes", title: "Guesses to check", count: live.reduce((t, p) => t + pendingOf(p).length, 0), href: "#/review/changes", sub: "Recollect thinks it found a better answer" },
-            { kind: "requests", title: "Asked to share", count: openRequests().length, href: "#/review/requests", sub: "Someone asked to share a photo" },
-            { kind: "duplicates", title: "Might be the same", count: (({ places: a, people: b }) => a.length + b.length)(hygiene()), href: "#/tidy", sub: "Places or people that may be the same" },
-          ];
-          return send({ cards });
         }
         if (path === "/api/me") return send({ email: ME, role: "admin" });
         if (path === "/api/hidden") return send({ photos: photos.filter((p) => hid.has(p.id) && !p.discarded).map((p) => ({ ...pub(p), hidden_by: hid.get(p.id)!.by, hidden_at: hid.get(p.id)!.at })) });
@@ -1014,13 +1004,13 @@ export function mockApi(): Plugin {
               duplicates: dup.places.length + dup.people.length,
             };
             const cards = [
-              { kind: "asked", title: "Questions for you", count: n.asked, href: "#/feed/questions" },
-              { kind: "requests", title: "Sharing requests waiting on you", count: n.requests, href: "#/review/requests" },
-              { kind: "faces", title: "Faces to name", count: n.faces, href: "#/feed/faces" },
-              { kind: "changes", title: "AI changes to check", count: n.changes, href: "#/feed/changes" },
-              { kind: "basics", title: "Photos missing a date or place", count: n.basics, href: "#/feed/basics" },
-              { kind: "questions", title: "Questions about photos", count: n.questions, href: "#/feed/questions" },
-              { kind: "duplicates", title: "Possible duplicates", count: n.duplicates, href: "#/tidy" },
+              { kind: "asked", title: "Answer family questions", count: n.asked, href: "#/feed/questions", sub: "Someone asked you about a photo" },
+              { kind: "requests", title: "Approve sharing", count: n.requests, href: "#/review/requests", sub: "Someone asked to share a photo" },
+              { kind: "faces", title: "Name faces", count: n.faces, href: "#/feed/faces", sub: "Who is in these photos?" },
+              { kind: "changes", title: "Check AI guesses", count: n.changes, href: "#/feed/changes", sub: "Recollect thinks it found a better answer" },
+              { kind: "basics", title: "Add dates and places", count: n.basics, href: "#/feed/basics", sub: "Photos with no date or place yet" },
+              { kind: "questions", title: "Answer photo questions", count: n.questions, href: "#/feed/questions", sub: "Things Recollect wondered about" },
+              { kind: "duplicates", title: "Possible duplicates", count: n.duplicates, href: "#/tidy", sub: "Places or people that may be the same" },
             ];
             return send({ cards: cards.filter((c) => c.count > 0) });
           }
