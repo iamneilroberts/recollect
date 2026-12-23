@@ -4,8 +4,9 @@ import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { validDate } from "./priors";
 import { confirmRefsOf, getEvent, getPlace, Linker, parseList, whereOf } from "./records";
-import { liveAssertions, resolve, type Shown, shownValues } from "./shown";
+import { liveAssertions, resolve, type Shown, shownValues, SOURCE_RANK } from "./shown";
 import { isSensitive, notFlagged, notHidden } from "./visibility";
+import { AUTO_T, openRuns, photoFixes } from "./backfill";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 export const CHUNK = 10;
@@ -129,12 +130,32 @@ function datePending(fields: Record<string, Entry>, shown: Record<string, Shown>
 }
 
 /**
+ * A night's re-check (#39) of one photo: per field "skip" (unchanged, AI text already there, or a value a person kept
+ * the shown one over), "auto" (a change at or above AUTO_T where nothing outranking Claude holds the field: applied
+ * now and recorded so it can be undone) or "ask" (held in Changes to check). The dates decide as a pair.
+ */
+function nightPlan(id: string, fields: Record<string, Entry>, shown: Record<string, Shown>, higher: Set<string>, kept: Set<string>) {
+  const out = new Map<string, "skip" | "auto" | "ask">();
+  const same = (f: string) => !!shown[f] && canon(shown[f].value) === canon(fields[f].value);
+  const decide = (fs: string[], keptIt: boolean) => {
+    const conf = Math.min(...fs.map((f) => fields[f].confidence));
+    const d = fs.every(same) || fs.some((f) => shown[f] && FREE_TEXT.has(f)) || keptIt ? "skip"
+      : conf >= AUTO_T && !fs.some((f) => higher.has(`${id}|${f}`)) ? "auto" : "ask";
+    for (const f of fs) out.set(f, d);
+  };
+  if (fields.date_earliest) decide(["date_earliest", "date_latest"], kept.has(`${id}|dates|${canon(fields.date_earliest.value)}|${canon(fields.date_latest.value)}`));
+  for (const f of Object.keys(fields)) if (!out.has(f)) decide([f], kept.has(`${id}|${f}|${canon(fields[f].value)}`));
+  return out;
+}
+
+/**
  * Apply rules: a locked field is skipped; a field with nothing shown, the same value, a refinement, or (free text)
  * an AI value nobody accepted gets the new value at once; anything else is held as pending. Pending is decided against
  * the value showing before this run. An older waiting Claude change for the field is always superseded; older
  * unlocked Claude values only when the new one applies at once, so a shown value stays while a change waits.
  * A value that would wait but that a person already kept the shown value over ("keep") is not asked about again
- * (dates as a pair). Photos of the job missing from the result are marked failed.
+ * (dates as a pair). Photos of the job missing from the result are marked failed. A photo a night queued for a
+ * re-check follows nightPlan instead, and its checked_at is set.
  * `finish` marks the job done in the same D1 batch, and every write requires the job still to be claimed by `token`,
  * so a failed apply leaves the job running (retried or failed by the job rules) and a lost claim applies nothing.
  * Returns null when the claim was lost.
@@ -158,6 +179,9 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
   for (const [k, d] of keptDates) if (d.date_earliest && d.date_latest) kept.add(`${k.split("|")[0]}|dates|${d.date_earliest}|${d.date_latest}`);
   const shownAll = resolve(live);
   const lockedSet = new Set(live.filter((a) => a.locked).map((a) => `${a.subject_id}|${a.field}`));
+  const runs = await openRuns(db, ids, Date.now());
+  const higher = new Set(live.filter((a) => (SOURCE_RANK[a.source] ?? 9) < SOURCE_RANK.claude).map((a) => `${a.subject_id}|${a.field}`));
+  const fixes: { run: string; p: string; f: string; o: string; v: string; ids: number[]; c: number; e: string }[] = [];
   const supersede: { p: string; f: string; pe: number }[] = [];
   const insert: { p: string; f: string; v: string; c: number; e: string; pe: number; r: string | null }[] = [];
   const claimed = (i: number, t: number) => `EXISTS (SELECT 1 FROM jobs WHERE id = ?${i} AND status = 'running' AND claim_token = ?${t})`;
@@ -170,11 +194,21 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
     const where = { batch: batchOf.get(p.id) ?? null, lo: (p.fields.date_earliest?.value ?? shown.date_earliest?.value) as string | null, hi: (p.fields.date_latest?.value ?? shown.date_latest?.value) as string | null };
     const dates = p.fields.date_earliest ? datePending(p.fields, shown) : null;
     const datesKept = dates === 1 && kept.has(`${p.id}|dates|${canon(p.fields.date_earliest.value)}|${canon(p.fields.date_latest.value)}`);
+    const run = runs.get(p.id);
+    const plan = run ? nightPlan(p.id, p.fields, shown, higher, kept) : null;
     for (const [f, e] of Object.entries(p.fields)) {
       if (lockedSet.has(`${p.id}|${f}`)) continue;
       const isDate = f === "date_earliest" || f === "date_latest" || (f === "date_precision" && dates !== null);
-      const pe = isDate ? dates! : pendingOf(f, e.value, shown[f]);
-      if (pe && (isDate ? datesKept : kept.has(`${p.id}|${f}|${canon(e.value)}`))) continue;
+      let pe = isDate ? dates! : pendingOf(f, e.value, shown[f]);
+      if (plan) {
+        const d = plan.get(f);
+        if (d === "skip") continue;
+        pe = d === "auto" ? 0 : 1;
+        if (!pe) fixes.push({
+          run: run!, p: p.id, f, o: JSON.stringify(shown[f]?.value ?? null), v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence),
+          ids: live.filter((a) => a.subject_id === p.id && a.field === f && a.source === "claude" && !a.locked).map((a) => a.id),
+        });
+      } else if (pe && (isDate ? datesKept : kept.has(`${p.id}|${f}|${canon(e.value)}`))) continue;
       supersede.push({ p: p.id, f, pe });
       insert.push({ p: p.id, f, v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence), pe, r: await link.ref(f, e.value, where) });
     }
@@ -211,6 +245,18 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
       `UPDATE photos SET enrich_status = CASE WHEN ${notFlagged("photos")} THEN 'failed' ELSE NULL END
        WHERE id IN (SELECT value FROM json_each(?1)) AND enrich_status = 'running' AND ${claimed(2, 3)}`,
     ).bind(JSON.stringify(missing), job.id, job.token),
+    // a night's fixes (#39), each tied to the assertion this run just wrote
+    db.prepare(
+      `INSERT INTO auto_fixes (run_id, photo_id, field, old_value, new_value, old_ids, new_id, confidence, evidence, created_at)
+       SELECT json_extract(j.value, '$.run'), json_extract(j.value, '$.p'), json_extract(j.value, '$.f'), json_extract(j.value, '$.o'),
+              json_extract(j.value, '$.v'), json_extract(j.value, '$.ids'),
+              (SELECT MAX(a.id) FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = json_extract(j.value, '$.p')
+                 AND a.field = json_extract(j.value, '$.f') AND a.source = 'claude' AND a.job_id = ?2 AND a.pending = 0),
+              json_extract(j.value, '$.c'), json_extract(j.value, '$.e'), ?4
+       FROM json_each(?1) j WHERE ${claimed(2, 3)}`,
+    ).bind(JSON.stringify(fixes), job.id, job.token, now),
+    db.prepare(`UPDATE backfill_photos SET checked_at = ?1 WHERE checked_at IS NULL AND run_id = json_extract(?2, '$.' || photo_id) AND ${claimed(3, 4)}`)
+      .bind(now, JSON.stringify(Object.fromEntries(runs)), job.id, job.token),
     finish,
   ]);
   if (!out[out.length - 1].meta.changes) return null;
@@ -329,11 +375,12 @@ enrichAgent.get("/enrich/context", async (c) => {
 
 /** Photo detail additions: the shown value per field, the changes waiting, and where enrichment stands. */
 export async function enrichDetail(db: D1Database, photoId: string) {
-  const [shownMap, pend, st] = await Promise.all([
+  const [shownMap, pend, st, auto_fixes] = await Promise.all([
     shownValues(db, [photoId]),
     db.prepare("SELECT id AS assertion_id, field, value, evidence FROM assertions WHERE subject_type = 'photo' AND subject_id = ? AND pending = 1 AND status = 'proposed' ORDER BY id")
       .bind(photoId).all<any>(),
     db.prepare("SELECT enrich_status, enriched_at, enrich_stale FROM photos WHERE id = ?").bind(photoId).first<any>(),
+    photoFixes(db, photoId),
   ]);
   const shown = shownMap.get(photoId) ?? {};
   return {
@@ -343,6 +390,7 @@ export async function enrichDetail(db: D1Database, photoId: string) {
       current: shown[a.field] ? { value: shown[a.field].value, source: shown[a.field].source } : null,
     })),
     enrich: { status: st?.enrich_status ?? null, enriched_at: st?.enriched_at ?? null, stale: !!st?.enrich_stale },
+    auto_fixes,
   };
 }
 

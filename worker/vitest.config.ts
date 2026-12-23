@@ -14,6 +14,7 @@ export default defineConfig(async () => {
             ACCESS_AUD: "test-aud",
             AGENT_CLIENT_ID: "agent-client.access",
             AGENT_KEY: "test-agent-key",
+            BACKFILL_HOURS_UTC: "", // off in tests; the backfill tests pass their own window
           },
         },
       }),

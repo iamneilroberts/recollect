@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, basisText, imgUrl, photoList, setPhotoList, usePoll, type Enrich, type Face, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
+import { api, basisText, imgUrl, photoList, setPhotoList, usePoll, type Enrich, type Face, type Fix, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
+import { FixedOvernight } from "./Overnight";
 import { DetailsCard } from "./Details";
 import { FaceCrop } from "./Faces";
 import { MoveBar } from "./Move";
@@ -25,7 +26,7 @@ function shown(f: Face, rot: number) {
 /** Face boxes stay hidden unless asked for; the choice holds while swiping between photos (until reload). */
 let facesOn = false;
 
-type M3 = { shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich };
+type M3 = { shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; fixes?: Fix[] };
 type Loaded = { photo: PhotoDetail; m3: M3 };
 // Photos already fetched (and the natural size of their web image), so a swipe shows the next photo at once
 // instead of a blank "Loading…" page; neighbours are fetched ahead.
@@ -33,8 +34,8 @@ const loaded = new Map<string, Loaded>();
 const natural = new Map<string, { w: number; h: number }>();
 async function fetchPhoto(id: string): Promise<Loaded> {
   // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich }>("GET", `/api/photos/${id}`);
-  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich } };
+  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich; auto_fixes?: Fix[] }>("GET", `/api/photos/${id}`);
+  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich, fixes: r.auto_fixes ?? [] } };
   loaded.set(id, v);
   return v;
 }
@@ -324,6 +325,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         </div>
       )}
       <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
+      {!!m3.fixes?.length && <FixedOvernight id={photo.id} fixes={m3.fixes} onDone={load} />}
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
       <PrivacyBadges privacy={photo.privacy} />
       <AskFamily id={photo.id} onAnswered={load} />

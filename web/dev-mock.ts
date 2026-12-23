@@ -236,8 +236,8 @@ export function mockApi(): Plugin {
       return { person_id: id, name: pe.display_name, pref: prefOf(pe), pref_is_default: pe.egress_pref == null, override: o, decision: o ?? prefOf(pe), can_edit: true };
     }),
   });
-  type Al = { id: string; title: string; photo_ids: string[]; created_at: number; updated_at: number };
-  const albums: Al[] = [];
+  type Al = { id: string; title: string; photo_ids: string[]; created_at: number; updated_at: number; kind?: string; intro?: string };
+  const albums: Al[] = [{ id: "mem1", title: "Christmas at Grandma's house", kind: "memory", intro: "The family wrote about Christmas at Grandma's house in the 1970s. These photos go with those stories.", photo_ids: ["p1", "p2", "p3"], created_at: Date.now() - 86400000, updated_at: Date.now() - 86400000 }];
   let alN = 0;
   // ---- privacy: hidden and sensitive photos; users; email notifications ----
   const hid = new Map<string, { by: string; at: number }>([["p6", { by: ME, at: Date.now() - 86400000 }]]);
@@ -251,6 +251,26 @@ export function mockApi(): Plugin {
     const h = hid.get(id), s = sens.get(id);
     return { hidden: !!h, hidden_by: h?.by ?? null, hidden_at: h?.at ?? null, can_hide: !h, can_unhide: !!h, sensitive: !!s, sensitive_by: s?.by ?? null, sensitive_at: s?.at ?? null, can_clear_sensitive: !!s };
   };
+  // #39 overnight check, #12 look-alike photos
+  type Fx = { id: string; run_id: string; photo_id: string; field: string; old_value: unknown; new_value: unknown; confidence: number | null; evidence: string[]; created_at: number; reverted_at: number | null };
+  const t0 = new Date("2026-12-23T01:00:00").getTime();
+  const fixes: Fx[] = [
+    { id: "x1", run_id: "2026-12-23", photo_id: "p1", field: "place", old_value: null, new_value: { name: "Grandma's house", city: "Thornton", state: "Arizona", country: null }, confidence: 0.82, evidence: ["Same house in the batch notes"], created_at: t0, reverted_at: null },
+    { id: "x2", run_id: "2026-12-23", photo_id: "p1", field: "date_earliest", old_value: "1970-01-01", new_value: "1974-01-01", confidence: 0.7, evidence: ["Tree and car match 1974"], created_at: t0, reverted_at: null },
+    { id: "x3", run_id: "2026-12-23", photo_id: "p1", field: "date_latest", old_value: "1979-12-31", new_value: "1974-12-31", confidence: 0.7, evidence: ["Tree and car match 1974"], created_at: t0, reverted_at: null },
+    { id: "x4", run_id: "2026-12-23", photo_id: "p2", field: "event", old_value: null, new_value: "Christmas", confidence: 0.9, evidence: ["Decorated tree in the photo"], created_at: t0, reverted_at: null },
+    { id: "x5", run_id: "2026-12-22", photo_id: "p3", field: "occasion", old_value: null, new_value: "Birthday", confidence: 0.6, evidence: [], created_at: t0 - 86400000, reverted_at: null },
+  ];
+  const runs = () => ["2026-12-23", "2026-12-22"].map((id) => {
+    const fs = fixes.filter((x) => x.run_id === id);
+    return { id, started_at: id === "2026-12-23" ? t0 : t0 - 86400000, checked: id === "2026-12-23" ? 40 : 25, fixes: fs.filter((x) => !x.reverted_at).length, reverted: fs.filter((x) => x.reverted_at).length, to_check: id === "2026-12-23" ? 2 : 0 };
+  });
+  const fixOut = (x: Fx) => ({ ...x, photo: { id: x.photo_id, copies_v: 1, rotation: photos.find((p) => p.id === x.photo_id)?.rotation ?? 0 } });
+  type Sc = { photo_id: string; from_id: string; field: string; value: unknown; label: string; current: string | null; score: number };
+  const scenes: Sc[] = [
+    { photo_id: "p4", from_id: "p1", field: "place", value: { name: "Grandma's house", city: "Thornton", state: "Arizona" }, label: "Grandma's house", current: null, score: 0.91 },
+    { photo_id: "p5", from_id: "p2", field: "event", value: "Christmas", label: "Christmas", current: "Holiday", score: 0.84 },
+  ];
   const fronts = () => photos.filter((p) => !p.discarded && !p.back_of && !hid.has(p.id));
   const albumPhotos = (id: string): P[] | null => {
     if (id.startsWith("batch:")) return batches.some((b) => b.id === id.slice(6)) ? fronts().filter((p) => p.batch_id === id.slice(6)).sort((a, b) => a.seq - b.seq) : null;
@@ -262,7 +282,7 @@ export function mockApi(): Plugin {
     if (id.startsWith("batch:")) { const b = batches.find((x) => x.id === id.slice(6))!; return { id, title: b.title, kind: "batch", batch_id: b.id }; }
     if (id.startsWith("gallery:")) return { id, title: galleries.find((x) => x.id === id.slice(8))!.title, kind: "gallery", batch_id: null };
     const a = albums.find((x) => x.id === id)!;
-    return { id, title: a.title, kind: "manual", batch_id: null };
+    return { id, title: a.title, kind: a.kind ?? "manual", batch_id: null, ...(a.kind === "memory" ? { intro: a.intro ?? null } : {}) };
   };
   const img = (p: P) => ({ id: p.id, copies_v: p.copies_v, rotation: p.rotation });
   type Sh = { id: string; target_type: string; target_id: string; allow_download: boolean; expires_at: number; revoked_at: number | null; created_by: string; created_at: number; view_count: number; last_viewed_at: number | null };
@@ -292,9 +312,17 @@ export function mockApi(): Plugin {
 
   const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p), caption: best(p, "caption")?.value ?? null, date_label: dateLabel(p), enrich_status: p.enrich_status ?? null, sensitive: sens.has(p.id) });
   /** dev only: word match on caption, date label, note and tagged names, like the Worker's search; null with no filters */
+  // #15: a decade like "70s" / "1970s" comes out of the words; filler words are dropped (roughly as the Worker does)
+  const mockUnderstood = (sp: URLSearchParams) => {
+    const all = (sp.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const dm = all.map((w) => w.match(/^(?:(19|20))?(\d)0s$/)).find(Boolean);
+    const STOP = ["at", "the", "in", "of", "a", "an", "and", "on", "with", "from"];
+    return { decade: dm ? (dm[1] ? Number(dm[1] + dm[2] + "0") : 1900 + Number(dm[2]) * 10) : null,
+             words: all.filter((w) => !/^(?:(19|20))?\d0s$/.test(w) && !STOP.includes(w)) };
+  };
   const mockSearch = (sp: URLSearchParams) => {
-    const words = (sp.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-    const person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : null;
+    const u = mockUnderstood(sp), words = u.words;
+    const person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : u.decade;
     if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null) return null;
     return fronts()
       .filter((p) => (sp.get("starred") !== "1" || stars.has(p.id)) && (decade === null || (p.year !== null && p.year >= decade && p.year <= decade + 9))
@@ -795,11 +823,31 @@ export function mockApi(): Plugin {
             return send(noteDetail(nt));
           }
         }
+        // ---- #39 overnight check, #12 look-alike photos, #31 memories ----
+        if (path === "/api/backfill" && m === "GET") { const rs = runs(); return send({ window: "1:00–6:00 am", last: rs[0], runs: rs }); }
+        if (path === "/api/backfill/fixes" && m === "GET") {
+          const run = url.searchParams.get("run"), ph = url.searchParams.get("photo");
+          return send({ fixes: fixes.filter((x) => !x.reverted_at && (run ? x.run_id === run : ph ? x.photo_id === ph : false)).map(fixOut) });
+        }
+        if (path === "/api/backfill/revert" && m === "POST") {
+          const hit = fixes.filter((x) => !x.reverted_at && (body.all || (body.run_id && x.run_id === body.run_id) || (Array.isArray(body.photo_ids) && body.photo_ids.includes(x.photo_id))));
+          for (const x of hit) x.reverted_at = Date.now();
+          return send({ reverted: hit.length });
+        }
+        if (path === "/api/scenes" && m === "GET") return send({ total: scenes.length, suggestions: scenes.map((s) => ({ photo: img(photos.find((p) => p.id === s.photo_id)!), from: img(photos.find((p) => p.id === s.from_id)!), field: s.field, value: s.value, label: s.label, current: s.current, score: s.score })) });
+        if (path === "/api/scenes/count" && m === "GET") return send({ count: scenes.length });
+        if ((path === "/api/scenes/accept" || path === "/api/scenes/dismiss") && m === "POST") {
+          const i = scenes.findIndex((s) => s.photo_id === body.photo_id && s.from_id === body.from_id && s.field === body.field);
+          if (i >= 0) scenes.splice(i, 1);
+          return send({ ok: true });
+        }
+        if (path === "/api/memories" && m === "GET") return send({ memories: albums.filter((a) => a.kind === "memory").map((a) => { const ps = albumPhotos(a.id)!; return { id: a.id, title: a.title, intro: a.intro ?? null, photo_count: ps.length, cover: ps[0] ? img(ps[0]) : null }; }) });
+        if (path === "/api/memories/refresh" && m === "POST") return send({ queued: true });
         // ---- M4 routes ----
         if (path === "/api/albums" && m === "GET") {
           const batchAlbums = batches.map((b) => ({ b, ps: albumPhotos(`batch:${b.id}`)! })).filter((x) => x.ps.length)
             .map(({ b, ps }) => ({ id: `batch:${b.id}`, title: b.title, kind: "batch", batch_id: b.id, photo_count: ps.length, cover: img(ps[0]), updated_at: b.created_at }));
-          const manual = albums.map((a) => { const ps = albumPhotos(a.id)!; return { id: a.id, title: a.title, kind: "manual", batch_id: null, photo_count: ps.length, cover: ps[0] ? img(ps[0]) : null, updated_at: a.updated_at }; });
+          const manual = albums.map((a) => { const ps = albumPhotos(a.id)!; return { id: a.id, title: a.title, kind: a.kind ?? "manual", intro: a.intro ?? null, batch_id: null, photo_count: ps.length, cover: ps[0] ? img(ps[0]) : null, updated_at: a.updated_at }; });
           return send({ albums: [...manual, ...batchAlbums].sort((a, b) => b.updated_at - a.updated_at) });
         }
         if (path === "/api/albums" && m === "POST") {
@@ -1129,7 +1177,7 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "GET") {
           const p = photos.find((x) => x.id === r![1]);
           if (!p) return send({ error: "not found" }, 404);
-          return send({ privacy: privacyOf(p.id), photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale } }); // same shape as the Worker
+          return send({ privacy: privacyOf(p.id), photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale }, auto_fixes: fixes.filter((x) => x.photo_id === p.id && !x.reverted_at).map(fixOut) }); // same shape as the Worker
         }
         if ((r = path.match(/^\/api\/photos\/(\w+)\/star$/)) && m === "PUT") {
           if (!photos.some((x) => x.id === r![1])) return send({ error: "not found" }, 404);
@@ -1245,7 +1293,7 @@ export function mockApi(): Plugin {
         }
         if (path === "/api/search") {
           const hits = mockSearch(url.searchParams);
-          return send({ photos: hits ?? [], total: hits?.length ?? 0 });
+          return send({ photos: hits ?? [], total: hits?.length ?? 0, understood: mockUnderstood(url.searchParams) });
         }
         if (path === "/api/photos") return send({ photos: fronts().map(pub).sort((a, b) => b.ready_at - a.ready_at), next: null });
         if (path === "/api/batches" && m === "GET")

@@ -4,15 +4,18 @@ import { applyEnrichResult, checkEnrichResult, materializeStatements, validateEn
 import { applyFacesResult, applyMatchResult, checkFacesResult, checkMatchResult, validateFacesResult, validateMatchResult } from "./faceresults";
 import { queueMatch } from "./faces";
 import { applyGroupResult, GROUP_COOLDOWN_MS, validateGroupResult } from "./facegroups";
+import { applyMemoriesResult, queueMemories, validateMemoriesResult } from "./memories";
 import { applyNote, markNoteFailed } from "./notes";
 import { sha256Hex, validatePriors } from "./priors";
 import { Linker } from "./records";
+import { applyScenesResult, queueScenes, validateScenesResult } from "./scenes";
+import { backfillStatements, nightOf } from "./backfill";
 import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals, validateProposals } from "./remember";
 import { checkIngestResult, dropStaging, ingestedStatement, markUploadFailed } from "./uploads";
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload"];
+export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
@@ -57,7 +60,12 @@ jobs.post("/next", async (c) => {
     if (dead && r.meta.changes) await markJobFailed(db, s.payload);
   }
 
-  if (kinds.includes("enrich")) await db.batch(materializeStatements(db, now));
+  if (kinds.includes("enrich")) {
+    const night = nightOf(c.env.BACKFILL_HOURS_UTC, now); // overnight re-checks (#39), queued before the chunks are made
+    await db.batch([...(night ? backfillStatements(db, night, now) : []), ...materializeStatements(db, now)]);
+  }
+  const periodic = [...(kinds.includes("scenes") ? [queueScenes(db, now)] : []), ...(kinds.includes("memories") ? [queueMemories(db, now)] : [])];
+  if (periodic.length) await db.batch(periodic);
 
   // one statement picks and claims the oldest queued job, so two pollers never get the same one
   const token = crypto.randomUUID();
@@ -144,6 +152,19 @@ jobs.post("/:id/result", async (c) => {
     const done = await finish("done", { updates: v.value.length }, null).run();
     if (!done.meta.changes) return conflict(c);
     await applyMatchResult(db, v.value);
+    return c.json({ ok: true, applied: true });
+  }
+
+  if (job.kind === "scenes" || job.kind === "memories") {
+    const v = job.kind === "scenes" ? validateScenesResult(b.result) : validateMemoriesResult(b.result);
+    if (!v.ok) {
+      const r = await finish("failed", null, `invalid ${job.kind} result: ${v.error}`).run();
+      return r.meta.changes ? c.json({ error: v.error }, 400) : conflict(c);
+    }
+    const done = await finish("done", { items: v.value.length }, null).run();
+    if (!done.meta.changes) return conflict(c);
+    if (job.kind === "scenes") await applyScenesResult(db, v.value as any);
+    else return c.json({ ok: true, applied: await applyMemoriesResult(db, v.value as any) });
     return c.json({ ok: true, applied: true });
   }
 

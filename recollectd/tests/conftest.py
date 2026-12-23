@@ -19,6 +19,8 @@ class Fake:
         self.jobs = []  # queued jobs handed out by /agent/jobs/next
         self.photo_meta = {}  # photo id -> /agent/photos/:id body
         self.web = b""        # bytes of /agent/photos/:id/web
+        self.webs = {}        # photo id -> its own web bytes (else self.web)
+        self.scene_photos = {"photos": []}  # body of /agent/scenes/photos
         self.labels = {"people": [], "confirmed": [], "rejected": [], "open": []}
         self.unknown = {"faces": []}  # body of /agent/faces/unknown
         self.enrich_context = None  # body of /agent/enrich/context
@@ -49,9 +51,10 @@ def fake():
             m = re.fullmatch(r"/agent/photos/([^/]+)(/web)?", self.path)
             if self.command == "GET" and m and m[2]:
                 self.send_response(200)
-                self.send_header("Content-Length", str(len(st.web)))
+                data = st.webs.get(m[1], st.web)
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(st.web)
+                self.wfile.write(data)
                 return
             if self.command == "GET" and u and not u[2] and u[1] in st.uploads:
                 out = st.uploads[u[1]][0]
@@ -63,6 +66,8 @@ def fake():
                 out = st.note_context
             elif self.command == "GET" and self.path.split("?")[0] == "/agent/faces/labels":
                 out = st.labels
+            elif self.command == "GET" and self.path == "/agent/scenes/photos":
+                out = st.scene_photos
             elif self.command == "GET" and self.path == "/agent/faces/unknown":
                 out = st.unknown
             elif self.path == "/agent/photos":
