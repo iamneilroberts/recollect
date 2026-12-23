@@ -65,20 +65,23 @@ export async function photoXmp(db: D1Database, id: string): Promise<string> {
  */
 export async function originalResponse(env: HEnv["Bindings"], id: string, ext: string, headers: Record<string, string>): Promise<Response | null> {
   const key = `originals/${id}.${ext}`;
-  // a JPEG copy loses its camera GPS (xmp.ts); any other file with a GPS position is not rewritten here, so the
-  // full-size web copy (which has no EXIF) leaves instead of the original's bytes
-  const gps = (await env.DB.prepare("SELECT gps_lat IS NOT NULL AS g FROM photos WHERE id = ?").bind(id).first<{ g: number }>())?.g;
+  // a JPEG copy loses its camera GPS (xmp.ts); any other file with a GPS position is not rewritten here, so a copy
+  // with no EXIF leaves instead of the original's bytes: the full-pixel view copy (#7) where there is one, else the web copy
+  const r = await env.DB.prepare("SELECT gps_lat IS NOT NULL AS g, view_copy FROM photos WHERE id = ?").bind(id).first<{ g: number; view_copy: number }>();
+  const gps = !!r?.g;
   const copy = !gps || ext === "jpg" ? await withXmp(env.BUCKET, key, ext, await photoXmp(env.DB, id)) : null;
   if (copy) return new Response(copy.body, { headers: { "Content-Type": EXT_TYPES[ext], "Content-Length": String(copy.size), ...headers } });
   if (gps) {
-    const web = await env.BUCKET.get(`web/${id}.webp`);
-    if (!web) return null;
+    const view = r?.view_copy ? await env.BUCKET.get(`view/${id}.jpg`) : null;
+    const safe = view ?? (await env.BUCKET.get(`web/${id}.webp`));
+    if (!safe) return null;
+    const [type, dot] = view ? ["image/jpeg", ".jpg"] : ["image/webp", ".webp"];
     const cd = headers["Content-Disposition"];
-    return new Response(web.body, {
+    return new Response(safe.body, {
       headers: {
-        ...headers, "Content-Type": "image/webp", "Content-Length": String(web.size),
-        ...(cd ? { "Content-Disposition": cd.replace(/\.[a-z]+"$/, '.webp"') } : {}),
-        "X-Recollect-Copy": "web copy: the original file holds the camera's position, which does not leave the vault",
+        ...headers, "Content-Type": type, "Content-Length": String(safe.size),
+        ...(cd ? { "Content-Disposition": cd.replace(/\.[a-z]+"$/, `${dot}"`) } : {}),
+        "X-Recollect-Copy": `${view ? "view" : "web"} copy: the original file holds the camera's position, which does not leave the vault`,
       },
     });
   }

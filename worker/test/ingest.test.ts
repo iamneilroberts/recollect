@@ -189,7 +189,7 @@ describe("downloads never carry the camera's GPS (lane K review)", () => {
       sha256: await sha(original), ext, bytes: original.length, width: 10, height: 10, source_name: `x.${ext}`, batch_id: b, ...extra,
     }))).json()) as any;
     const web = new TextEncoder().encode("the web copy");
-    for (const [kind, ct, body] of [["original", ext === "heic" ? "image/heic" : "image/jpeg", original], ["web", "image/webp", web], ["thumb", "image/webp", web]] as const)
+    for (const [kind, ct, body] of [["original", ({ heic: "image/heic", tif: "image/tiff" } as Record<string, string>)[ext] ?? "image/jpeg", original], ["web", "image/webp", web], ["thumb", "image/webp", web]] as const)
       await call(`/agent/photos/${id}/${kind}`, { method: "PUT", body, headers: { ...h, "Content-Type": ct, "Content-Length": String(body.length) } });
     await call(`/agent/photos/${id}/complete`, { method: "POST", headers: h });
     return id as string;
@@ -217,6 +217,14 @@ describe("downloads never carry the camera's GPS (lane K review)", () => {
     expect(await r.text()).toBe("the web copy");
     const plain = await stored("heic", new TextEncoder().encode("....ftypheic no position"), {});
     expect(await (await call(`/img/original/${plain}`, { headers: await asUser() })).text()).toBe("....ftypheic no position");
+  });
+
+  it("prefers the full-pixel view copy (#7) where one exists", async () => {
+    const id = await stored("tif", new TextEncoder().encode("II*\0 a tiff with a position"), { gps_lat: 1, gps_lon: 2 });
+    await E.BUCKET.put(`view/${id}.jpg`, "the view copy");
+    await E.DB.prepare("UPDATE photos SET view_copy = 1 WHERE id = ?").bind(id).run();
+    const r = await call(`/img/original/${id}`, { headers: await asUser() });
+    expect([r.headers.get("Content-Type"), await r.text()]).toEqual(["image/jpeg", "the view copy"]);
   });
 });
 
