@@ -164,7 +164,7 @@ Accept a pending change: that assertion → `pending = 0`, `status = 'accepted'`
 - `GET /api/photos/:id` also returns `shown: {field: {value, source, locked, assertion_id, confidence, evidence}}` and `pending: [{assertion_id, field, value, evidence, current}]` and `enrich: {status, enriched_at, stale}`.
 - `GET /api/photos` and `GET /api/batches/:id/photos` items gain `caption` (shown) and `date_label` ("1997", "1990–1999", or null) and `enrich_status`.
 - `PATCH /api/photos/:id/fields` body `{"field": f, "value": V}` (edit → locked user) or `{"field": f, "accept": assertion_id}` (lock a shown AI value). Same field rules and validation as Claude's, plus `caption` stays editable through the existing caption PATCH.
-- `POST /api/enrich` body `{"photo_ids": [...]} | {"batch_id": "..."}` → those photos `enrich_status = 'queued'` (max 500 ids). Returns `{queued: n}`.
+- `POST /api/enrich` body `{"photo_ids": [...]} | {"batch_id": "..."} | {"stale": true}` → those photos (ready, not discarded, fronts only; `stale` = every photo with `enrich_stale = 1`) get `enrich_status = 'queued'` (max 500 ids). Returns `{queued: n}`.
 - `GET /api/changes?batch_id=` → `{changes: [{assertion_id, photo_id, field, value, evidence, confidence, current: {value, source} | null, photo: {id, copies_v, rotation}}], stale: n}` (stale = photos with `enrich_stale = 1`).
 - `POST /api/changes` body `{"assertion_ids": [...], "action": "accept" | "keep"}` → `{changed: n}`.
 
