@@ -34,5 +34,5 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [ ] Write M1–M5 done summaries
 - [ ] Optional: make /S/... (capital S) return 404 instead of the app shell
 - [x] P Windows station installer — deployed (0024); release built after going public
-- [ ] Q shared-album visitor comments + AI parsing + one-click remove — building (share-comments, 0025)
+- [x] Q shared-album visitor comments — deployed (0025)
 - [ ] Go public: history clean rehearsal → merge N/P/Q → clean → MIT LICENSE → force-push → public → tag win-v1.0.0
