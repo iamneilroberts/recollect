@@ -3,6 +3,7 @@ import { api, imgUrl, recheck, setPhotoList, usePoll, type Batch as B, type Batc
 import { dateText, TileBody } from "./Details";
 import { SelectTools, useSelection } from "./Move";
 import { NoteBox } from "./Note";
+import { RememberBox } from "./Remember";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -278,6 +279,8 @@ export function Batch({ id }: { id: string }) {
           {shown.length === 0 && <p className="empty">No scans yet.</p>}
         </section>
       )}
+
+      {!isUnsorted && <RememberBox target_type="batch" target_id={batch.id} name="these photos" onApplied={() => { load(true); loadPhotos(); }} />}
 
       {!isUnsorted && folded && (
         <section className="card">

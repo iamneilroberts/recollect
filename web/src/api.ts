@@ -129,7 +129,7 @@ export type EnrichStatus = "queued" | "running" | "done" | "failed" | null;
 /** What a grid tile shows under the thumbnail. */
 export type ListMeta = { caption?: string | null; date_label?: string | null; enrich_status?: EnrichStatus };
 /** The value a photo shows for one field, and where it came from. */
-export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: string; confidence: number | null; evidence: string[] | null };
+export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: string; confidence: number | null; evidence: string[] | null; ref_id?: string | null };
 /** A re-run value held for confirmation. */
 export type Pending = { assertion_id: string; field: string; value: unknown; evidence: string[] | null; current: { value: unknown; source: string } | null };
 export type Change = Pending & { photo_id: string; confidence: number | null; photo: ImgInfo };
@@ -160,3 +160,26 @@ export type PhotoEgress = { state: Egress; people: EgressPerson[] };
 export type EgressRequest = { id: string; photo: ImgInfo; person: { id: string; name: string }; purpose: "share" | "download"; share_title: string | null; requested_by: string; created_at: number };
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 export const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+
+// ---- Places, events and notes on records (M5) ----
+/** A photo as lists give it: image, counts, caption and date label. */
+export type Item = ImgInfo & Counts & ListMeta;
+type RecordBase = { id: string; aliases: string[]; notes: string | null; status: "proposed" | "confirmed"; created_by: string; created_at: number; updated_at: number; photo_count: number };
+export type Place = RecordBase & { name: string | null; address: string | null; city: string | null; state: string | null; country: string | null };
+export type PlaceDetail = Place & { events: { id: string; name: string; date_earliest: string | null; date_latest: string | null }[]; photos: Item[] };
+export type Event = RecordBase & {
+  name: string; date_earliest: string | null; date_latest: string | null; place_id: string | null;
+  place: { id: string; name: string | null; city: string | null; state: string | null } | null;
+};
+export type EventDetail = Event & { photos: Item[] };
+/** One proposed change read from a note. `new:N` in a reference means proposal N of the same note. */
+export type Proposal = { kind: "update" | "new_person" | "new_place" | "new_event" | "link"; evidence?: string | string[] | null } & Record<string, unknown>;
+export type RecordType = "batch" | "person" | "place" | "event";
+export type Note = {
+  id: string; target_type: RecordType; target_id: string; text: string; status: "parsing" | "ready" | "failed" | "applied";
+  proposals: Proposal[] | null; accepted: number[] | null; created_by: string; created_at: number; applied_by: string | null; applied_at: number | null;
+};
+export type NoteDetail = Note & { changed: { photo: Item; how: "linked" | "suggested" | "rechecked" }[]; rechecking: number };
+/** "Grandma's house", or the town for a place without a name. */
+export const placeName = (p: { name: string | null; city: string | null }) => p.name || p.city || "A place";
+export const placeWhere = (p: { name: string | null; city: string | null; state: string | null }) => [p.name ? p.city : null, p.state].filter(Boolean).join(", ");

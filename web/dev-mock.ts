@@ -2,8 +2,8 @@
 import type { Plugin } from "vite";
 
 type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[]; enrich_status?: string | null; enriched_at?: number | null; stale?: boolean; enrichAt?: number };
-type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number };
-type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number };
+type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number; ref?: string | null };
+type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number; sugAt?: number };
 type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null; egress_pref?: string | null; steward_email?: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; priors: any; priors_status: string; created_at: number; parseAt?: number };
 
@@ -57,6 +57,35 @@ export function mockApi(): Plugin {
   addFace("p5", 0.5, 0.78, 0.18, "confirmed", "ruby");
   addFace("p6", 0.35, 0.5, 0.2, "confirmed", "kat");
   addFace("p6", 0.7, 0.5, 0.2, "confirmed", "sal");
+  // ---- M5 records (declared early: shown values read through them) ----
+  type Rec = { id: string; name: string | null; aliases: string[]; notes: string | null; status: string; created_by: string; created_at: number; updated_at: number };
+  type Pl = Rec & { address: string | null; city: string | null; state: string | null; country: string | null };
+  type Ev = Rec & { name: string; date_earliest: string | null; date_latest: string | null; place_id: string | null };
+  const places: Pl[] = [];
+  const events: Ev[] = [];
+  let recN = 0;
+  const norm = (x: unknown) => (typeof x === "string" ? x.trim().toLowerCase() : "");
+  const names = (r: Rec) => [r.name, ...r.aliases].map(norm).filter(Boolean);
+  /** The place record for a value (name or alias match, cities agree; a nameless value matches a nameless record of its town), else a new one. */
+  const linkPlace = (v: any, status: string): string | null => {
+    if (!v || (!norm(v.name) && !norm(v.city))) return null;
+    const n = norm(v.name), c = norm(v.city);
+    const hit = places.find((r) => (n ? names(r).includes(n) && (!c || !norm(r.city) || norm(r.city) === c) : !norm(r.name) && norm(r.city) === c));
+    if (hit) { if (status === "confirmed") hit.status = "confirmed"; return hit.id; }
+    const t = Date.now();
+    const r: Pl = { id: `pl${++recN}`, name: v.name ?? null, aliases: [], address: null, city: v.city ?? null, state: v.state ?? null, country: v.country ?? null, notes: null, status, created_by: status === "proposed" ? "claude" : "neil@example.com", created_at: t, updated_at: t };
+    places.push(r);
+    return r.id;
+  };
+  const linkEvent = (v: any, status: string, extra: Partial<Ev> = {}): string | null => {
+    if (!norm(v)) return null;
+    const hit = events.find((r) => names(r).includes(norm(v)));
+    if (hit) { if (status === "confirmed") hit.status = "confirmed"; return hit.id; }
+    const t = Date.now();
+    const r: Ev = { id: `ev${++recN}`, name: String(v).trim(), aliases: [], date_earliest: null, date_latest: null, place_id: null, notes: null, status, created_by: status === "proposed" ? "claude" : "neil@example.com", created_at: t, updated_at: t, ...extra };
+    events.push(r);
+    return r.id;
+  };
   // ---- M3 enrichment: assertions, shown values, pending changes ----
   const asr: As[] = [];
   let an = 0;
@@ -75,12 +104,18 @@ export function mockApi(): Plugin {
   ];
   const best = (p: P, field: string) =>
     live(p, field).sort((a, b) => Number(b.locked) - Number(a.locked) || RANK.indexOf(a.source) - RANK.indexOf(b.source) || (b.confidence ?? 0) - (a.confidence ?? 0) || b.at - a.at)[0];
+  // M5: a place or event value linked to a record (a.ref) shows the record's current value
+  const valueOf = (a: As) => {
+    if (a.ref && a.field === "place") { const r = places.find((x) => x.id === a.ref); if (r) return { name: r.name, city: r.city, state: r.state, country: r.country, address: r.address, place_id: r.id }; }
+    if (a.ref && a.field === "event") { const r = events.find((x) => x.id === a.ref); if (r) return r.name; }
+    return a.value;
+  };
   const shownOf = (p: P) => {
     const o: Record<string, any> = {};
-    for (const f of FIELDS) { const a = best(p, f); if (a) o[f] = { value: a.value, source: a.source, locked: a.locked, assertion_id: a.id, confidence: a.confidence, evidence: a.evidence }; }
+    for (const f of FIELDS) { const a = best(p, f); if (a) o[f] = { value: valueOf(a), source: a.source, locked: a.locked, assertion_id: a.id, confidence: a.confidence, evidence: a.evidence, ref_id: a.ref ?? null }; }
     return o;
   };
-  const cur = (p: P, field: string) => { const a = best(p, field); return a ? { value: a.value, source: a.source } : null; };
+  const cur = (p: P, field: string) => { const a = best(p, field); return a ? { value: valueOf(a), source: a.source } : null; };
   const pendingOf = (p: P) => asr.filter((a) => a.photo_id === p.id && a.pending).map((a) => ({ assertion_id: a.id, field: a.field, value: a.value, evidence: a.evidence, current: cur(p, a.field) }));
   const dateLabel = (p: P) => {
     const lo = best(p, "date_earliest")?.value?.slice(0, 4), hi = best(p, "date_latest")?.value?.slice(0, 4);
@@ -125,6 +160,7 @@ export function mockApi(): Plugin {
     put("p2", "event", "Sal's 2nd birthday", "user", { locked: true }); // a value you typed
     applyAI(p2, "occasion", "birthday", ["A cake with two candles"]);
     applyAI(p3, "place", { name: null, city: "Thornton", state: "Arizona", country: "US" }, ["Same porch as the batch's other photos"]);
+    applyAI(p4, "place", { name: "Grandma's house", city: "Thornton", state: "Arizona", country: "US" }, ["Same wallpaper as the batch's Christmas photos"]);
     // a re-run that disagrees: held as pending changes
     applyAI(p2, "date_earliest", "1994-06-01", ["Sal looks about 2 (born 1992)", "Birthday cake with 2 candles"]);
     applyAI(p2, "date_latest", "1994-06-30", ["Sal looks about 2 (born 1992)"]);
@@ -135,6 +171,17 @@ export function mockApi(): Plugin {
     put("p5", "date_latest", b1priors.date_latest, "batch_context");
     p5.enrich_status = null;
     queue(p6, 12000);
+    // M5 backfill: every place and event value links to a record
+    put("p5", "event", "Christmas 1974", "batch_context");
+    for (const a of asr) {
+      const status = a.source === "claude" ? "proposed" : "confirmed";
+      if (a.field === "place") a.ref = linkPlace(a.value, status);
+      if (a.field === "event") a.ref = linkEvent(a.value, status);
+    }
+    const gma = places.find((x) => x.name === "Grandma's house")!;
+    b1priors.place = { ...b1priors.place, place_id: gma.id } as any;
+    Object.assign(events.find((x) => x.name === "Christmas 1974")!, { date_earliest: "1974-12-25", date_latest: "1974-12-25", place_id: gma.id });
+    Object.assign(events.find((x) => x.name === "Sal's 2nd birthday")!, { date_earliest: "1994-06-01", date_latest: "1994-06-30" });
   }
   const counts = (p: P) => {
     const fs = faces.filter((f) => f.photo_id === p.id);
@@ -242,6 +289,17 @@ export function mockApi(): Plugin {
       addPhoto(active, n % 3 === 0 ? 1100 : 800, n % 3 === 0 ? 800 : 1100);
       queue(photos[photos.length - 1], 10000);
     }
+    for (const nt of notes)
+      if (nt.status === "parsing" && nt.parseAt && Date.now() > nt.parseAt) {
+        const props = fakeParse(nt);
+        nt.status = props ? "ready" : "failed";
+        nt.proposals = props;
+      }
+    for (const sg of sugs.filter((x) => x.at && Date.now() > x.at)) {
+      sg.at = 0;
+      const f = faces.find((q) => q.status === "unknown" && !sg.photo_ids.includes(q.photo_id)) ?? faces.find((q) => q.status === "unknown");
+      if (f) Object.assign(f, { status: "suggested", person_id: sg.person_id, match_score: 0.62, match_basis: null, sugAt: Date.now() });
+    }
     for (const p of photos)
       if (p.enrichAt && (p.enrich_status === "queued" || p.enrich_status === "running")) {
         if (Date.now() > p.enrichAt) runAI(p, p.enriched_at != null);
@@ -249,6 +307,168 @@ export function mockApi(): Plugin {
       }
   };
   let lastScan = Date.now();
+
+  // ---- M5: records out, notes, the fake parse_note, apply (the contract in the m5-server branch: records.ts, remember.ts) ----
+  const linkedTo = (field: string, id: string) => fronts().filter((p) => shownOf(p)[field]?.ref_id === id);
+  const items = (ps: P[]) => [...ps].sort((a, b) => b.ready_at - a.ready_at).map(pub);
+  const placeOut = (r: Pl) => ({ ...r, photo_count: linkedTo("place", r.id).length });
+  const eventOut = (r: Ev) => { const pl = places.find((x) => x.id === r.place_id); return { ...r, place: pl ? { id: pl.id, name: pl.name, city: pl.city, state: pl.state } : null, photo_count: linkedTo("event", r.id).length }; };
+  const placeDetail = (r: Pl) => ({ ...placeOut(r), events: events.filter((e) => e.place_id === r.id).map((e) => ({ id: e.id, name: e.name, date_earliest: e.date_earliest, date_latest: e.date_latest })), photos: items(linkedTo("place", r.id)) });
+  const eventDetail = (r: Ev) => ({ ...eventOut(r), photos: items(linkedTo("event", r.id)) });
+  const PLACE_KEYS = ["name", "aliases", "address", "city", "state", "country", "notes"];
+  const EVENT_KEYS = ["name", "aliases", "date_earliest", "date_latest", "place_id", "notes"];
+  const tidy = (k: string, v: any) => (k === "aliases" ? [...new Set((v ?? []).map((x: string) => x.trim()).filter(Boolean))] : typeof v === "string" ? v.trim() || null : v ?? null);
+  /** Apply edits to a record; null when a key is unknown or the result breaks a rule. On a rename the old name becomes another name. */
+  const editRecord = (r: any, b: any, keys: string[], type: string): string | null => {
+    if (!b || typeof b !== "object" || Object.keys(b).some((k) => !keys.includes(k))) return "invalid body";
+    const next = { ...r };
+    for (const k of Object.keys(b)) next[k] = tidy(k, b[k]);
+    if (type === "place" && !next.name && !next.city) return "a place needs a name or a city";
+    if (type === "event" && !next.name) return "an event needs a name";
+    if (type === "event" && next.date_earliest && next.date_latest && next.date_earliest > next.date_latest) return "date_earliest is after date_latest";
+    if (type === "event" && next.place_id && !places.some((x) => x.id === next.place_id)) return "unknown place";
+    if (r.name && next.name && norm(next.name) !== norm(r.name) && !next.aliases.some((a: string) => norm(a) === norm(r.name))) next.aliases = [...next.aliases, r.name];
+    Object.assign(r, next, { status: "confirmed", updated_at: Date.now() });
+    return null;
+  };
+  type Nt = { id: string; target_type: string; target_id: string; text: string; status: string; proposals: any[] | null; accepted: number[] | null; created_by: string; created_at: number; applied_by: string | null; applied_at: number | null; parseAt?: number; people: string[]; photos: Map<string, string> };
+  const notes: Nt[] = [];
+  const target = (type: string, id: string): any =>
+    type === "batch" ? (id === "unsorted" ? null : batches.find((x) => x.id === id)) : type === "person" ? people.find((x) => x.id === id) : type === "place" ? places.find((x) => x.id === id) : type === "event" ? events.find((x) => x.id === id) : null;
+  const labelOf = (type: string, t: any) => (t ? (type === "batch" ? t.title : type === "person" ? t.display_name : t.name ?? t.city) : null);
+  const NEWR = /^new:(\d+)$/;
+  const refsOf = (p: any): string[] =>
+    p.kind === "update" ? ((p.target_type === "event" && p.field === "place_id") || (p.target_type === "batch" && p.field === "place") ? [p.value] : [])
+      : p.kind === "new_event" ? [p.place_id] : p.kind === "link" ? [p.event_id, p.place_id] : [];
+  const noteOut = (n: Nt) => {
+    const plabel = (ref: any) => { const m = typeof ref === "string" ? NEWR.exec(ref) : null; return m ? n.proposals?.[Number(m[1])]?.name ?? null : labelOf("place", places.find((x) => x.id === ref)); };
+    const currentOf = (p: any, t: any) => (!t ? null : p.target_type === "batch" ? (p.field === "place" ? t.priors?.place?.place_id ?? null : t.priors?.[p.field] ?? null) : t[p.field] ?? null);
+    const proposals = n.proposals && n.proposals.map((p) => {
+      if (p.kind === "link") return { ...p, place_label: plabel(p.place_id) };
+      if (p.kind !== "update") return p;
+      const t = target(p.target_type, p.target_id);
+      const isRef = (p.target_type === "batch" && p.field === "place") || (p.target_type === "event" && p.field === "place_id");
+      return { ...p, target_label: labelOf(p.target_type, t), current: currentOf(p, t), ...(isRef ? { place_label: plabel(p.value), current_place_label: plabel(currentOf(p, t)) } : {}) };
+    });
+    const { parseAt, people: _p, photos: _ph, ...rest } = n;
+    return { ...rest, proposals };
+  };
+  const changedOf = (n: Nt) => {
+    if (n.status !== "applied") return { changed: [], rechecking: 0 };
+    const how = new Map<string, string>();
+    const add = (id: string, h: string) => { if (!how.has(id)) how.set(id, h); };
+    for (const [id, h] of n.photos) if (h === "linked") add(id, "linked");
+    for (const f of faces) if (f.person_id && n.people.includes(f.person_id) && (f.status === "suggested" || f.status === "auto") && (f.sugAt ?? 0) >= n.applied_at!) add(f.photo_id, "suggested");
+    let rechecking = 0;
+    for (const [id] of n.photos) {
+      const p = photos.find((x) => x.id === id)!;
+      if (p.enrich_status === "done" && (p.enriched_at ?? 0) >= n.applied_at!) add(id, "rechecked");
+      else if (p.enrich_status === "queued" || p.enrich_status === "running") rechecking++;
+    }
+    const ps = fronts().filter((p) => how.has(p.id));
+    return { changed: items(ps).map((p) => ({ photo: p, how: how.get(p.id) })), rechecking };
+  };
+  const noteDetail = (n: Nt) => ({ ...noteOut(n), ...changedOf(n) });
+
+  /** Stands in for the parse_note job: 2 to 4 plausible proposals from the words of the note. */
+  const fakeParse = (n: Nt): any[] | null => {
+    const t = n.text;
+    if (/\bfail\b/i.test(t)) return null;
+    const seqs = t.match(/\b(?:[A-Z][a-z]+ )+[A-Z][a-z]+\b/g) ?? [];
+    const who = seqs.map((x) => x.replace(/^(?:(?:The|At|In|On|My|Her|His|Uncle|Aunt|Grandma|Grandpa|Cousin|Christmas|Easter) )+/, ""))
+      .find((x) => x.includes(" ") && !/ (St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Lane|Ln)$/.test(x)) ?? "Bobby Smith";
+    const rel = /neighbou?r/i.test(t) ? "neighbor" : t.match(/\b(brother|sister|cousin|uncle|aunt|friend)\b/i)?.[1].toLowerCase() ?? null;
+    const born = t.match(/born (?:in )?(\d{4})/)?.[1];
+    const year = t.match(/\b(19|20)\d\d\b/)?.[0];
+    const addr = t.match(/\b\d+ [A-Z][a-z]+ (?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Lane|Ln)\b/)?.[0];
+    const occ = t.match(/\b(Christmas|Thanksgiving|Easter|birthday|wedding)\b/i)?.[1];
+    const quote = (re: RegExp) => t.split(/(?<=[.!?])\s+/).find((x) => re.test(x)) ?? t.slice(0, 120);
+    const np = { kind: "new_person", display_name: who.split(" ")[0], full_name: who, relation_to_me: rel, birth_year: born && n.target_type !== "person" ? Number(born) : null, death_year: null, nicknames: null, evidence: [quote(new RegExp(who.split(" ")[0]))] };
+    const id = n.target_id;
+    if (n.target_type === "place") {
+      const out: any[] = [{ kind: "update", target_type: "place", target_id: id, field: "address", value: addr ?? "123 Oak St", evidence: quote(/\d+ [A-Z]/) }, np];
+      if (occ) out.push({ kind: "new_event", name: `${occ[0].toUpperCase() + occ.slice(1)} ${year ?? ""}`.trim(), date_earliest: year ? `${year}-${occ === "Christmas" ? "12-25" : "01-01"}` : null, date_latest: year ? `${year}-${occ === "Christmas" ? "12-25" : "12-31"}` : null, place_id: null, notes: null, evidence: quote(new RegExp(occ)) },
+        { kind: "link", event_id: `new:${out.length}`, place_id: id, evidence: quote(new RegExp(occ)) });
+      return out;
+    }
+    if (n.target_type === "batch") {
+      const b = batches.find((x) => x.id === id)!;
+      const out: any[] = [np, { kind: "new_place", name: addr ? `the ${addr.replace(/^\d+ /, "")} house` : "the Oak St house", aliases: [], address: addr ?? null, city: b.priors?.place?.city ?? null, state: b.priors?.place?.state ?? null, country: null, notes: null, evidence: quote(/house|St\b/) },
+        { kind: "update", target_type: "batch", target_id: id, field: "place", value: "new:1", evidence: quote(/house|St\b/) }];
+      if (year) out.push({ kind: "update", target_type: "batch", target_id: id, field: "date_earliest", value: `${year}-01-01`, evidence: quote(/\d{4}/) });
+      return out;
+    }
+    if (n.target_type === "person") {
+      const pe = people.find((x) => x.id === id)!;
+      return [year ? { kind: "update", target_type: "person", target_id: id, field: "birth_year", value: Number(born ?? year), evidence: quote(/\d{4}/) }
+        : { kind: "update", target_type: "person", target_id: id, field: "full_name", value: `${pe.display_name} ${who.split(" ").pop()}`, evidence: t.slice(0, 120) }, { ...np, display_name: who.split(" ")[0] }];
+    }
+    const pl = places.find((x) => x.name && t.toLowerCase().includes(x.name.toLowerCase()));
+    return [
+      year ? { kind: "update", target_type: "event", target_id: id, field: "date_earliest", value: `${year}-01-01`, evidence: quote(/\d{4}/) } : { kind: "update", target_type: "event", target_id: id, field: "notes", value: t.slice(0, 300), evidence: null },
+      ...(year ? [{ kind: "update", target_type: "event", target_id: id, field: "date_latest", value: `${year}-12-31`, evidence: quote(/\d{4}/) }] : []),
+      ...(pl ? [{ kind: "update", target_type: "event", target_id: id, field: "place_id", value: pl.id, evidence: quote(new RegExp(pl.name!)) }] : []),
+      np,
+    ];
+  };
+  const sugs: { at: number; person_id: string; photo_ids: string[] }[] = [];
+  const applyNote = (n: Nt, accept: number[]): string | null => {
+    const props = n.proposals ?? [];
+    for (const i of accept) for (const ref of refsOf(props[i])) { const m = typeof ref === "string" ? NEWR.exec(ref) : null; if (m && !accept.includes(Number(m[1]))) return `proposal ${i} needs proposal ${m[1]}`; }
+    const newIds = new Map<number, string>();
+    const real = (v: any) => { const m = typeof v === "string" ? NEWR.exec(v) : null; return m ? newIds.get(Number(m[1])) ?? null : v; };
+    const t = Date.now();
+    const touched: Record<string, Set<string>> = { place: new Set(), event: new Set(), batch: new Set() };
+    const newPeople: string[] = [];
+    const before = new Map(fronts().map((p) => { const s = shownOf(p); return [p.id, JSON.stringify(["place", "event", "date_earliest", "date_latest"].map((f) => s[f]?.value ?? null))]; }));
+    for (const i of accept) {
+      const p = props[i];
+      if (p.kind === "new_person") { const x: Pe = { id: `pe${people.length + 1}`, display_name: p.display_name, full_name: p.full_name ?? null, nicknames: p.nicknames ?? [], relation_to_me: p.relation_to_me ?? null, birth_year: p.birth_year ?? null, death_year: null, notes: null }; people.push(x); newPeople.push(x.id); }
+      if (p.kind === "new_place") { const r: Pl = { id: `pl${++recN}`, name: p.name ?? null, aliases: p.aliases ?? [], address: p.address ?? null, city: p.city ?? null, state: p.state ?? null, country: p.country ?? null, notes: p.notes ?? null, status: "confirmed", created_by: ME, created_at: t, updated_at: t }; places.push(r); newIds.set(i, r.id); }
+      if (p.kind === "new_event") { const r: Ev = { id: `ev${++recN}`, name: p.name, aliases: [], date_earliest: p.date_earliest ?? null, date_latest: p.date_latest ?? null, place_id: null, notes: p.notes ?? null, status: "confirmed", created_by: ME, created_at: t, updated_at: t }; events.push(r); newIds.set(i, r.id); }
+    }
+    for (const i of accept) {
+      const p = props[i];
+      if (p.kind === "new_event" && p.place_id) events.find((x) => x.id === newIds.get(i))!.place_id = real(p.place_id);
+      if (p.kind === "link") { const e = events.find((x) => x.id === real(p.event_id)); if (e) { e.place_id = real(p.place_id); touched.event.add(e.id); } }
+      if (p.kind !== "update") continue;
+      const r = target(p.target_type, p.target_id);
+      if (!r) return "a proposal names a record that does not exist";
+      if (p.target_type === "person") { r[p.field] = p.value; if (!newPeople.includes(r.id)) newPeople.push(r.id); }
+      else if (p.target_type === "batch") {
+        r.priors = { ...(r.priors ?? { people: [], place: null, date_earliest: null, date_latest: null, event: null }) };
+        r.priors_status = "edited";
+        if (p.field === "place") { const pl = places.find((x) => x.id === real(p.value)); r.priors.place = pl ? { name: pl.name, city: pl.city, state: pl.state, country: pl.country, place_id: pl.id } : null; }
+        else r.priors[p.field] = p.value;
+        for (const ph of fronts().filter((x) => x.batch_id === r.id)) {
+          const field = p.field === "place" ? "place" : p.field;
+          const a = asr.find((x) => x.photo_id === ph.id && x.field === field && x.source === "batch_context");
+          const v = p.field === "place" ? r.priors.place : p.value;
+          if (a) { a.value = v; a.ref = p.field === "place" ? real(p.value) : null; } else put(ph.id, field, v, "batch_context", { ref: p.field === "place" ? real(p.value) : null });
+        }
+        touched.batch.add(r.id);
+      } else {
+        const err = editRecord(r, { [p.field]: p.field === "place_id" ? real(p.value) : p.value }, p.target_type === "place" ? PLACE_KEYS : EVENT_KEYS, p.target_type);
+        if (err) return err;
+        touched[p.target_type].add(r.id);
+      }
+    }
+    const candidates = fronts().filter((p) => (shownOf(p).place?.ref_id && touched.place.has(shownOf(p).place.ref_id)) || (shownOf(p).event?.ref_id && touched.event.has(shownOf(p).event.ref_id)) || touched.batch.has(p.batch_id));
+    const theirs = fronts().filter((p) => faces.some((f) => f.photo_id === p.id && f.status === "confirmed" && f.person_id && newPeople.includes(f.person_id)));
+    const affected = [...new Set([...candidates, ...theirs])];
+    n.photos = new Map();
+    for (const p of candidates) {
+      const s = shownOf(p);
+      if (before.get(p.id) !== JSON.stringify(["place", "event", "date_earliest", "date_latest"].map((f) => s[f]?.value ?? null))) n.photos.set(p.id, "linked");
+    }
+    affected.forEach((p, i) => { if (!n.photos.has(p.id)) n.photos.set(p.id, "recheck"); p.stale = true; queue(p, 6000 + i * 2000); });
+    // level 2 stand-in: a face in another photo gets a suggestion of the first new person after 4 s
+    if (newPeople.length) sugs.push({ at: t + 4000, person_id: newPeople[0], photo_ids: affected.map((p) => p.id) });
+    n.people = newPeople;
+    n.accepted = [...accept].sort((a, b) => a - b);
+    n.status = "applied"; n.applied_by = ME; n.applied_at = t;
+    return null;
+  };
 
   return {
     name: "recollect-dev-mock",
@@ -276,6 +496,74 @@ export function mockApi(): Plugin {
           if (!p) return send({ error: "not found" }, 404);
           res.setHeader("content-type", "image/svg+xml");
           return res.end(svg(p, r[1]));
+        }
+        // ---- M5 routes ----
+        if (path === "/api/places" && m === "GET")
+          return send({ places: [...places].sort((a, b) => Number(!a.name) - Number(!b.name) || (a.name ?? "").localeCompare(b.name ?? "") || (a.city ?? "").localeCompare(b.city ?? "")).map(placeOut) });
+        if (path === "/api/events" && m === "GET")
+          return send({ events: [...events].sort((a, b) => Number(!a.date_earliest) - Number(!b.date_earliest) || (a.date_earliest ?? "").localeCompare(b.date_earliest ?? "") || a.name.localeCompare(b.name)).map(eventOut) });
+        if ((path === "/api/places" || path === "/api/events") && m === "POST") {
+          const type = path === "/api/places" ? "place" : "event", t = Date.now();
+          const r: any = type === "place"
+            ? { id: `pl${++recN}`, name: null, aliases: [], address: null, city: null, state: null, country: null, notes: null, status: "confirmed", created_by: ME, created_at: t, updated_at: t }
+            : { id: `ev${++recN}`, name: null, aliases: [], date_earliest: null, date_latest: null, place_id: null, notes: null, status: "confirmed", created_by: ME, created_at: t, updated_at: t };
+          const err = editRecord(r, body, type === "place" ? PLACE_KEYS : EVENT_KEYS, type);
+          if (err) return send({ error: err }, 400);
+          (type === "place" ? places : events).push(r);
+          return send(type === "place" ? placeDetail(r) : eventDetail(r));
+        }
+        if ((r = path.match(/^\/api\/(place|event)s\/(\w+)(\/merge)?$/))) {
+          const type = r[1], list: any[] = type === "place" ? places : events;
+          const rec = list.find((x) => x.id === r![2]);
+          if (!rec) return send({ error: "not found" }, 404);
+          const out = (x: any) => send(type === "place" ? placeDetail(x) : eventDetail(x));
+          if (!r[3] && m === "GET") return out(rec);
+          if (!r[3] && m === "PATCH") {
+            const err = editRecord(rec, body, type === "place" ? PLACE_KEYS : EVENT_KEYS, type);
+            if (err) return send({ error: err }, 400);
+            for (const p of linkedTo(type, rec.id)) p.stale = true;
+            return out(rec);
+          }
+          if (r[3] && m === "POST") {
+            const into = list.find((x) => x.id === body.into && x.id !== rec.id);
+            if (!into) return send({ error: `into must be another existing ${type}` }, 400);
+            for (const a of asr) if (a.field === type && a.ref === rec.id) a.ref = into.id;
+            for (const nt of notes) if (nt.target_type === type && nt.target_id === rec.id) nt.target_id = into.id;
+            if (type === "place") {
+              for (const e of events) if (e.place_id === rec.id) e.place_id = into.id;
+              for (const b of batches) if (b.priors?.place?.place_id === rec.id) b.priors.place.place_id = into.id;
+            }
+            for (const a of [rec.name, ...rec.aliases]) if (a && norm(a) !== norm(into.name) && !into.aliases.some((x: string) => norm(x) === norm(a))) into.aliases.push(a);
+            for (const k of type === "place" ? ["address", "city", "state", "country", "notes"] : ["date_earliest", "date_latest", "place_id", "notes"]) if (into[k] == null && rec[k] != null) into[k] = rec[k];
+            into.status = "confirmed"; into.updated_at = Date.now();
+            list.splice(list.indexOf(rec), 1);
+            return out(into);
+          }
+        }
+        if (path === "/api/notes" && m === "POST") {
+          if (!["batch", "person", "place", "event"].includes(body.target_type) || typeof body.text !== "string" || !body.text.trim() || body.text.length > 2000) return send({ error: "invalid body" }, 400);
+          if (!target(body.target_type, body.target_id)) return send({ error: "not found" }, 404);
+          const nt: Nt = { id: `n${notes.length + 1}`, target_type: body.target_type, target_id: body.target_id, text: body.text.trim(), status: "parsing", proposals: null, accepted: null, created_by: ME, created_at: Date.now(), applied_by: null, applied_at: null, parseAt: Date.now() + 4000, people: [], photos: new Map() };
+          notes.push(nt);
+          return send(noteOut(nt));
+        }
+        if (path === "/api/notes" && m === "GET") {
+          const tt = url.searchParams.get("target_type"), ti = url.searchParams.get("target_id");
+          if (!tt || !ti) return send({ error: "target_type and target_id are required" }, 400);
+          return send({ notes: notes.filter((x) => x.target_type === tt && x.target_id === ti).sort((a, b) => b.created_at - a.created_at).map(noteOut) });
+        }
+        if ((r = path.match(/^\/api\/notes\/(\w+)(\/apply)?$/))) {
+          const nt = notes.find((x) => x.id === r![1]);
+          if (!nt) return send({ error: "not found" }, 404);
+          if (!r[2] && m === "GET") return send(noteDetail(nt));
+          if (r[2] && m === "POST") {
+            if (nt.status !== "ready") return send({ error: "this note is not waiting for confirmation" }, 409);
+            const acc = body.accept;
+            if (!Array.isArray(acc) || new Set(acc).size !== acc.length || !acc.every((i: any) => Number.isInteger(i) && i >= 0 && i < (nt.proposals?.length ?? 0))) return send({ error: "invalid body" }, 400);
+            const err = applyNote(nt, acc);
+            if (err) return send({ error: err }, err.startsWith("proposal") ? 400 : 409);
+            return send(noteDetail(nt));
+          }
         }
         // ---- M4 routes ----
         if (path === "/api/albums" && m === "GET") {
@@ -425,10 +713,21 @@ export function mockApi(): Plugin {
             a.locked = true; a.status = "accepted";
             return send({ ok: true });
           }
-          if (body.value == null || body.value === "") return send({ error: "value required" }, 422);
+          const key = body.field === "place" ? "place_id" : body.field === "event" ? "event_id" : null;
+          let value = body.value, ref: string | null = null;
+          if (key && body[key] !== undefined) { // M5: picked an existing record
+            const rec: any = (body.field === "place" ? places : events).find((x) => x.id === body[key]);
+            if (!rec) return send({ error: `unknown ${body.field}` }, 400);
+            value = body.field === "place" ? { name: rec.name, city: rec.city, state: rec.state, country: rec.country } : rec.name;
+            ref = rec.id; rec.status = "confirmed";
+          } else {
+            if (body.value == null || body.value === "") return send({ error: "value required" }, 422);
+            ref = body.field === "place" ? linkPlace(value, "confirmed") : body.field === "event" ? linkEvent(value, "confirmed") : null;
+          }
           for (const a of asr.filter((x) => x.photo_id === p.id && x.field === body.field && x.source === "user")) a.status = "superseded";
-          put(p.id, body.field, body.value, "user", { locked: true });
-          return send({ ok: true });
+          for (const a of asr.filter((x) => x.photo_id === p.id && x.field === body.field && x.pending)) { a.pending = false; a.status = "superseded"; }
+          put(p.id, body.field, value, "user", { locked: true, ref });
+          return send({ shown: shownOf(p) });
         }
         if (path === "/api/enrich" && m === "POST") {
           const fronts = photos.filter((p) => !p.discarded && !p.back_of);

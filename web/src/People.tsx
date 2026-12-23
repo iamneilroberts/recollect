@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { ageLabel, api, basisText, setPhotoList, yearLabel, type FaceTile, type PersonRecord, type PersonRow } from "./api";
 import { FaceCrop } from "./Faces";
+import { RecordTabs } from "./Records";
+import { RememberBox } from "./Remember";
 import { PersonSharing } from "./Sharing";
 
 export function People() {
@@ -11,6 +13,7 @@ export function People() {
   }, []);
   return (
     <main className="page">
+      <RecordTabs cur="people" />
       <h2>People</h2>
       <p className="hint">People appear here once you name a face in a photo.</p>
       {error && <p className="error">{error}</p>}
@@ -168,6 +171,8 @@ export function Person({ id }: { id: string }) {
           </div>
         </section>
       )}
+
+      <RememberBox target_type="person" target_id={id} name={name} onApplied={() => load(true)} />
 
       <PersonSharing id={id} name={name} p={d} admin={admin} onSaved={() => load(false)} />
 
