@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { albums } from "./albums";
 import { safeEqual, verifyAccessJwt } from "./auth";
 import { batchContextStatements, batches } from "./batches";
-import { audit, checkEgress } from "./egress";
+import { audit, checkEgress, egressStates } from "./egress";
 import { dropPending, enrichAgent, enrichApi, enrichDetail } from "./enrich";
 import type { Env } from "./env";
 import { faceAgent, faceApi, photoYears, queueFaces } from "./faces";
@@ -106,8 +106,11 @@ app.get("/img/:kind/:id", async (c) => {
   if (!row) return c.notFound();
   // an original leaves the vault, so it passes the egress check, for members too (members see thumb and web freely)
   // a back has no faces of its own, so it follows its front
-  // ?view=1 is the in-app Original/Enhanced toggle (#34): viewing inside the vault is not egress, so no check; it is audited as view_original
+  // ?view=1 is the in-app Original/Enhanced toggle (#34): it makes no requests and is audited as view_original,
+  // but a "never" (or a per-photo deny) still blocks it: Neil, 2026-12-22, "Honor the never setting for anything"
   const viewOnly = kind === "original" && c.req.query("view") === "1";
+  if (viewOnly && (await egressStates(c.env.DB, [row.back_of ?? id])).get(row.back_of ?? id) === "blocked")
+    return c.json({ error: "someone in this photo does not allow it to leave", state: "blocked" }, 403);
   if (kind === "original" && !viewOnly) {
     const front = row.back_of ?? id;
     const state = (await checkEgress(c.env.DB, [front], "download", { requested_by: c.get("email") })).get(front);
