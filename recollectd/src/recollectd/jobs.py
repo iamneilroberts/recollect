@@ -94,9 +94,9 @@ class JobRunner:
 
         hb = threading.Thread(target=beat, daemon=True)
         hb.start()
+        kind = job.get("kind", "parse_priors")
         try:
             p = job.get("payload") or {}
-            kind = job.get("kind", "parse_priors")
             if kind == "faces":
                 result = self.faces_job(p["photo_id"])
             elif kind == "match":
@@ -135,7 +135,8 @@ class JobRunner:
             outcome = ("fail", {"claim_token": tok, "error": str(e), "retry": False})
         except Exception as e:
             log.error("job %s failed: %s", jid, e)
-            outcome = ("fail", {"claim_token": tok, "error": str(e)[:500], "retry": True})
+            # a scanner command is never run twice (a second flatbed scan); the person can send it again
+            outcome = ("fail", {"claim_token": tok, "error": str(e)[:500], "retry": kind != "scanner"})
         finally:
             done.set()
         try:

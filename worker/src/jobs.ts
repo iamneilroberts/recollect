@@ -53,10 +53,10 @@ jobs.post("/next", async (c) => {
 
   // running jobs whose heartbeat went quiet go back to the queue (failed after MAX_ATTEMPTS)
   const { results: stale } = await db.prepare(
-    "SELECT id, payload, attempts FROM jobs WHERE status = 'running' AND heartbeat_at < ?",
+    "SELECT id, kind, payload, attempts FROM jobs WHERE status = 'running' AND heartbeat_at < ?",
   ).bind(now - STALE_MS).all<JobRow>();
   for (const s of stale) {
-    const dead = s.attempts >= MAX_ATTEMPTS;
+    const dead = s.attempts >= MAX_ATTEMPTS || s.kind === "scanner"; // a scanner command is never run twice (a second flatbed scan)
     const r = await db.prepare(
       `UPDATE jobs SET status = ?, claim_token = NULL, error = 'heartbeat lost', updated_at = ?
        WHERE id = ? AND status = 'running' AND heartbeat_at < ?`,

@@ -11,13 +11,13 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from recollectd import adjust as adjust_
 from recollectd.enhance import enhance
 from recollectd.remote import SUFFIX, Unreadable
 from recollectd.uploader import UploadError
-from recollectd.stage0 import _dpi, crop_to_print, make_derivatives, to_8bit
+from recollectd.stage0 import _dpi, crop_to_print, flatten, make_derivatives, to_8bit
 
 VERSION = 1
 FIXES = ("dust", "fade", "colorize", "upscale")  # also the order they run in
@@ -127,12 +127,17 @@ def upscale(a: np.ndarray) -> tuple[np.ndarray, dict]:
 
 
 def restore(im: Image.Image, dpi: int | None, fixes: list[str], base: str = "enhanced",
-            colorizer=None, adjust: dict | None = None) -> tuple[Image.Image, dict]:
+            colorizer=None, adjust: dict | None = None, capture: dict | None = None) -> tuple[Image.Image, dict]:
     """base 'enhanced' starts from the automatic fixes (slice ME, run again: "re-enhance"); 'plain' from the
-    untouched crop ("reset enhancement"). adjust: the slider values. Returns the restored full-size picture and its
+    untouched crop ("reset enhancement"). adjust: the slider values. capture: a phone capture's {quad} (#22), cut like
+    its gallery copies. Returns the restored full-size picture and its
     settings."""
-    crop = crop_to_print(to_8bit(im).convert("RGB"), dpi)
-    enhanced, ep = enhance(crop)
+    if capture:
+        im = to_8bit(ImageOps.exif_transpose(im)).convert("RGB")
+        crop = flatten(im, capture["quad"]) if capture.get("quad") else crop_to_print(im, dpi)
+    else:
+        crop = crop_to_print(to_8bit(im).convert("RGB"), dpi)
+    enhanced, ep = enhance(crop, scanner=not capture)
     settings: dict = {"v": VERSION, "base": base, "enhance": ep if base == "enhanced" else None}
     a = np.asarray(enhanced if base == "enhanced" else crop)
     skipped = {}
@@ -179,7 +184,7 @@ def restore_job(up, p: dict, work: Path, colorizer=None) -> dict:
     try:
         with _open(_fetch_original(up, p["photo_id"], p["ext"], d)) as im:
             out, settings = restore(im, _dpi(im), p.get("fixes") or [], p.get("base") or "enhanced", colorizer,
-                                    p.get("adjust"))
+                                    p.get("adjust"), p.get("capture"))
         out.save(d / "full.jpg", "JPEG", quality=JPEG_Q)
         make_derivatives(out, d / "web.webp", d / "thumb.webp")
         for part, ctype in (("full", "image/jpeg"), ("web", "image/webp"), ("thumb", "image/webp")):

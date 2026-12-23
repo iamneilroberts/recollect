@@ -196,3 +196,13 @@ def test_loop_reports_jams_and_a_missing_scanner(tmp_path):
     # it came back: waiting again, and the last problem stays on show until the next good scan
     assert status["state"] == "waiting" and "not connected" in status["error"] and status["error_at"]
     assert "--resolution 300" in args[0]  # no settings file: 300 dpi
+
+
+def test_a_failed_scanner_command_is_not_tried_again(cfg, fake):
+    fake.jobs.append({"id": "S3", "kind": "scanner", "claim_token": "t3", "payload": cmd("flatbed")})
+
+    def broken(p):
+        raise OSError("disk full")
+    JobRunner(cfg, kinds=SCANNER_KINDS, scanner=broken).poll_once()
+    fail = [json.loads(q[3]) for q in fake.requests if q[1].endswith("/S3/fail")]
+    assert fail[0]["retry"] is False

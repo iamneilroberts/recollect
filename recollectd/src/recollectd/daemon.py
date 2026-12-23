@@ -65,7 +65,8 @@ class Daemon:
             self.backoff(p, e)
             return
         try:
-            prep = prepare(p, self.cfg.work, media)
+            # only the Z300 loop's scan-*.png get its colour fix; flatbed-*.png and other producers do not
+            prep = prepare(p, self.cfg.work, media, scanner=p.name.startswith("scan-"))
         except ToolMissing as e:
             self.backoff(p, e)
             return

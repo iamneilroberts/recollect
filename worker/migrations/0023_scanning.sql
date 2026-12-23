@@ -7,3 +7,10 @@ CREATE TABLE scanner_status (
   status      TEXT NOT NULL,
   reported_at INTEGER NOT NULL
 );
+
+-- Phone capture (#22): source 'phone' marks an upload taken with the app's camera page (no Z300 colour fix; the
+-- camera's turn flag is applied). quad: JSON [x0,y0,x1,y1,x2,y2,x3,y3], the print's corners (top-left, top-right,
+-- bottom-right, bottom-left) as shares of the upright photo, found in the browser; the homelab straightens the copies
+-- from it, and restoration does the same. The original is the photo as taken. (Not via = 'phone': via has a CHECK.)
+ALTER TABLE uploads ADD COLUMN source TEXT;
+ALTER TABLE uploads ADD COLUMN quad TEXT;

@@ -113,6 +113,23 @@ describe("scanner commands", () => {
   });
 });
 
+describe("scanner commands that wait", () => {
+  it("a command not picked up in 15 minutes is dropped", async () => {
+    await send({ command: "start" });
+    await E.DB.prepare("UPDATE jobs SET created_at = created_at - 16 * 60000").run();
+    expect((await view()).commands[0]).toMatchObject({ state: "failed", error: "the homelab did not pick it up in time" });
+  });
+
+  it("a scanner command whose heartbeat stopped fails instead of running again", async () => {
+    await report({ ...STATUS, flatbed: { configured: true, film: false } });
+    await send({ command: "flatbed" });
+    await claim();
+    await E.DB.prepare("UPDATE jobs SET heartbeat_at = heartbeat_at - 10 * 60000").run();
+    expect(await claim()).toBeNull();
+    expect((await view()).commands[0]).toMatchObject({ state: "failed", error: "heartbeat lost" });
+  });
+});
+
 describe("station status", () => {
   it("only known values are stored; an error is trimmed and capped", async () => {
     expect((await report({ ...STATUS, loop: "rebooting" })).status).toBe(400);

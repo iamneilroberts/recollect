@@ -17,7 +17,14 @@ const EXTS: Record<string, "jpg" | "png" | "tif"> = { jpg: "jpg", jpeg: "jpg", p
 const TYPES = { jpg: "image/jpeg", png: "image/png", tif: "image/tiff" };
 const ID_RE = /^[0-9A-Z]{26}$/;
 
-type Upload = { id: string; batch_id: string; name: string; ext: "jpg" | "png" | "tif"; bytes: number; modified_at: number | null };
+type Upload = { id: string; batch_id: string; name: string; ext: "jpg" | "png" | "tif"; bytes: number; modified_at: number | null; source: string | null; quad: string | null };
+
+/** The print's corners found by the phone capture page (#22): 8 numbers from 0 to 1, or null. Undefined when bad. */
+export function parseQuad(q: string | undefined): number[] | null | undefined {
+  if (!q) return null;
+  const v = q.split(",").map(Number);
+  return v.length === 8 && v.every((x) => Number.isFinite(x) && x >= 0 && x <= 1) ? v.map((x) => Math.round(x * 1e4) / 1e4) : undefined;
+}
 export const stagingKey = (u: { id: string; ext: string }) => `incoming/${u.id}.${u.ext}`;
 
 /** The format the first bytes show, or null. */
@@ -33,8 +40,12 @@ const ingestJob = (db: D1Database, jobId: string, uploadId: string, now: number)
   db.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'ingest_upload', 'queued', ?, ?, ?)")
     .bind(jobId, JSON.stringify({ upload_id: uploadId }), now, now);
 
-/** Streams one file from the request body into R2 and queues it. Query: name (the file name), modified (ms, optional). */
+/** Streams one file from the request body into R2 and queues it. Query: name (the file name), modified (ms, optional);
+ * from the browser also source=phone and quad (the phone capture page, #22). */
 async function receive(c: any, batchId: string, email: string, keyId: string | null) {
+  const phone = !keyId && c.req.query("source") === "phone";
+  const quad = phone ? parseQuad(c.req.query("quad")) : null;
+  if (quad === undefined) return c.json({ error: "quad must be 8 numbers from 0 to 1" }, 400);
   const name = (c.req.query("name") ?? "").trim();
   const dot = name.lastIndexOf(".");
   const ext = dot > 0 ? EXTS[name.slice(dot + 1).toLowerCase()] : undefined;
@@ -65,9 +76,9 @@ async function receive(c: any, batchId: string, email: string, keyId: string | n
   const jobId = newId();
   await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO uploads (id, batch_id, name, ext, bytes, modified_at, status, job_id, created_by, via, key_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, batchId, name, ext, len, modified, jobId, email, keyId ? "key" : "browser", keyId, now, now),
+      `INSERT INTO uploads (id, batch_id, name, ext, bytes, modified_at, status, job_id, created_by, via, key_id, source, quad, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, batchId, name, ext, len, modified, jobId, email, keyId ? "key" : "browser", keyId, phone ? "phone" : null, quad ? JSON.stringify(quad) : null, now, now),
     ingestJob(c.env.DB, jobId, id, now),
   ]);
   return c.json({ id, state: "queued" });
@@ -210,7 +221,7 @@ export const uploadsAgent = new Hono<HEnv>();
 
 const loadUpload = (db: D1Database, id: string) =>
   ID_RE.test(id)
-    ? db.prepare("SELECT id, batch_id, name, ext, bytes, modified_at FROM uploads WHERE id = ?").bind(id).first<Upload>()
+    ? db.prepare("SELECT id, batch_id, name, ext, bytes, modified_at, source, quad FROM uploads WHERE id = ?").bind(id).first<Upload>()
     : Promise.resolve(null);
 
 uploadsAgent.get("/uploads/:id", async (c) => {
@@ -218,7 +229,7 @@ uploadsAgent.get("/uploads/:id", async (c) => {
   if (!u) return c.json({ error: "not found" }, 404);
   // what the batch holds decides how the homelab makes the copies (#5, #6)
   const b = await c.env.DB.prepare("SELECT media FROM batches WHERE id = ?").bind(u.batch_id).first<{ media: string }>();
-  return c.json({ ...u, media: b?.media ?? "print" });
+  return c.json({ ...u, quad: u.quad ? JSON.parse(u.quad) : null, media: b?.media ?? "print" });
 });
 
 uploadsAgent.get("/uploads/:id/file", async (c) => {

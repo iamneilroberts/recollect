@@ -30,10 +30,10 @@ async function droppedFiles(dt: DataTransfer): Promise<File[]> {
 }
 
 /** PUT one file, reporting bytes sent. */
-function send(batchId: string, file: File, progress: (n: number) => void): Promise<void> {
+function send(batchId: string, file: File, progress: (n: number) => void, extra = ""): Promise<void> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
-    x.open("PUT", `/api/batches/${batchId}/uploads?name=${encodeURIComponent(file.name)}&modified=${file.lastModified}`);
+    x.open("PUT", `/api/batches/${batchId}/uploads?name=${encodeURIComponent(file.name)}&modified=${file.lastModified}${extra}`);
     x.upload.onprogress = (e) => progress(e.loaded);
     x.onload = () => {
       if (x.status === 200) return resolve();

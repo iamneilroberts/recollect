@@ -1,6 +1,5 @@
-// Phone capture (#22): find a print's edges near the on-screen frame, check for glare, and straighten the photo.
-// All of it runs in the browser on a small copy (edges, glare) or once per photo (straightening), so the upload is
-// already a flat picture of the print and the homelab treats it like any other scan.
+// Phone capture (#22): find a print's edges near the on-screen frame, check for glare, and preview the straightened
+// print. The photo is uploaded as taken, with the corners; the homelab straightens the copies from them.
 
 export type Pt = { x: number; y: number };
 export type Quad = [Pt, Pt, Pt, Pt]; // top-left, top-right, bottom-right, bottom-left
@@ -156,13 +155,10 @@ export function flatSize(q: Quad, cap = 4096): { w: number; h: number } {
   return { w, h };
 }
 
-/** The quad cut out of src and made rectangular (bilinear), with an optional dark frame of pad pixels round it. */
-export function straighten(src: ImageData, q: Quad, out: { w: number; h: number }, pad = 0, padLevel = 12): ImageData {
-  const W = out.w + 2 * pad, H = out.h + 2 * pad;
-  const dst = new ImageData(W, H);
+/** The quad cut out of src and made rectangular (bilinear): the preview of what the homelab will make. */
+export function straighten(src: ImageData, q: Quad, out: { w: number; h: number }): ImageData {
+  const dst = new ImageData(out.w, out.h);
   const o = dst.data, s = src.data, sw = src.width, sh = src.height;
-  o.fill(padLevel);
-  for (let i = 3; i < o.length; i += 4) o[i] = 255;
   const map = squareToQuad(q);
   for (let y = 0; y < out.h; y++) {
     const v = (y + 0.5) / out.h;
@@ -171,12 +167,13 @@ export function straighten(src: ImageData, q: Quad, out: { w: number; h: number 
       const fx = Math.min(Math.max(p.x - 0.5, 0), sw - 1.001), fy = Math.min(Math.max(p.y - 0.5, 0), sh - 1.001);
       const x0 = fx | 0, y0 = fy | 0, ax = fx - x0, ay = fy - y0;
       const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
-      const k = ((y + pad) * W + x + pad) * 4;
+      const k = (y * out.w + x) * 4;
       for (let ch = 0; ch < 3; ch++) {
         const top = s[i00 + ch] + (s[i10 + ch] - s[i00 + ch]) * ax;
         const bot = s[i01 + ch] + (s[i11 + ch] - s[i01 + ch]) * ax;
         o[k + ch] = top + (bot - top) * ay;
       }
+      o[k + 3] = 255;
     }
   }
   return dst;

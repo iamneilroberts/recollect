@@ -1,47 +1,53 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Batch as B } from "./api";
-import { findQuad, flatSize, glareShare, GUIDE, meanLevel, straighten, type Quad } from "./capture";
+import { findQuad, flatSize, glareShare, GUIDE, meanLevel, straighten, type Quad } from "./edges";
 import { MediaSelect } from "./Ingest";
 import { sendFile } from "./Upload";
 
 // Phone capture (#22): point the phone at a print (or a negative or slide on a light), line it up with the frame, take
-// the photo. The edges are found and the print straightened here in the browser; the result is uploaded into the
-// batch like any other scan. Without camera access (or permission), the phone's own camera app is used instead.
+// the photo. The photo as taken is uploaded unchanged (it is the original). The print's corners are found here in the
+// browser and sent with it; the homelab straightens the gallery copies from them. The preview shows that result.
+// Without camera access (or permission), the phone's own camera app is used instead.
 
 const LIVE_SIDE = 320; // the live check runs on a copy this wide
 const GLARE_WARN = 0.005;
+const MAX_PX = 12e6;   // the preview is made from at most this many pixels (the original is sent whole)
 const FILM = ["negative", "negative_bw", "slide"];
+const OK_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/tiff": "tif" };
 
-type Shot = { blob: Blob; url: string; straight: boolean; found: boolean; w: number; h: number };
+type Shot = { url: string; quad: number[] | null; straight: boolean };
+type Original = { blob: Blob; ext: string };
 
 function canvasOf(w: number, h: number) {
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   return c;
 }
+const free = (...cs: HTMLCanvasElement[]) => cs.forEach((c) => { c.width = 0; c.height = 0; });
+const jpeg = (c: HTMLCanvasElement, q: number) =>
+  new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("could not make the picture"))), "image/jpeg", q));
 
-/** The photo straightened (when its edges are found), with a dark frame round a print so the homelab crops it
- * like a scanner scan. as-taken: the photo unchanged. */
-async function develop(src: CanvasImageSource & { width: number; height: number }, media: string, asTaken: boolean): Promise<Shot> {
-  const full = canvasOf(src.width, src.height);
+/** The print's corners (shares of the upright photo) and a preview, straightened unless as-taken. */
+async function develop(src: ImageBitmap, asTaken: boolean): Promise<Shot> {
+  const k0 = Math.min(1, Math.sqrt(MAX_PX / (src.width * src.height)));
+  const full = canvasOf(Math.round(src.width * k0), Math.round(src.height * k0));
   const fx = full.getContext("2d", { willReadFrequently: true })!;
-  fx.drawImage(src, 0, 0);
-  const k = Math.min(1, 480 / Math.max(src.width, src.height));
-  const sm = canvasOf(Math.round(src.width * k), Math.round(src.height * k));
-  const sx = sm.getContext("2d", { willReadFrequently: true })!;
-  sx.drawImage(src, 0, 0, sm.width, sm.height);
-  const q = findQuad(sx.getImageData(0, 0, sm.width, sm.height).data, sm.width, sm.height);
-  let out: HTMLCanvasElement = full;
+  fx.drawImage(src, 0, 0, full.width, full.height);
+  const k = Math.min(1, 480 / Math.max(full.width, full.height));
+  const sm = canvasOf(Math.round(full.width * k), Math.round(full.height * k));
+  sm.getContext("2d")!.drawImage(full, 0, 0, sm.width, sm.height);
+  const q = findQuad(sm.getContext("2d", { willReadFrequently: true })!.getImageData(0, 0, sm.width, sm.height).data, sm.width, sm.height);
+  const quad = q ? q.flatMap((p) => [Math.min(1, Math.max(0, p.x / sm.width)), Math.min(1, Math.max(0, p.y / sm.height))]) : null;
+  let out = full;
   if (q && !asTaken) {
     const big = q.map((p) => ({ x: p.x / k, y: p.y / k })) as Quad;
-    const size = flatSize(big);
-    const pad = FILM.includes(media) ? 0 : Math.max(24, Math.round(0.03 * Math.max(size.w, size.h)));
-    const img = straighten(fx.getImageData(0, 0, full.width, full.height), big, size, pad);
+    const img = straighten(fx.getImageData(0, 0, full.width, full.height), big, flatSize(big, 2048));
     out = canvasOf(img.width, img.height);
     out.getContext("2d")!.putImageData(img, 0, 0);
   }
-  const blob = await new Promise<Blob>((res, rej) => out.toBlob((b) => (b ? res(b) : rej(new Error("could not make the picture"))), "image/jpeg", 0.92));
-  return { blob, url: URL.createObjectURL(blob), straight: !!q && !asTaken, found: !!q, w: out.width, h: out.height };
+  const url = URL.createObjectURL(await jpeg(out, 0.85));
+  free(full, sm, out);
+  return { url, quad, straight: !!q && !asTaken };
 }
 
 export function Capture({ id }: { id: string }) {
@@ -51,6 +57,7 @@ export function Capture({ id }: { id: string }) {
   const [quad, setQuad] = useState<Quad | null>(null);
   const [tips, setTips] = useState<string[]>([]);
   const [source, setSource] = useState<ImageBitmap | null>(null);
+  const [original, setOriginal] = useState<Original | null>(null);
   const [shot, setShot] = useState<Shot | null>(null);
   const [busy, setBusy] = useState("");
   const [sent, setSent] = useState(0);
@@ -111,7 +118,7 @@ export function Capture({ id }: { id: string }) {
     setBusy("Straightening…");
     await new Promise((r) => setTimeout(r, 30)); // let the message paint first
     try {
-      const s = await develop(src, media, asTaken);
+      const s = await develop(src, asTaken);
       setShot((old) => { if (old) URL.revokeObjectURL(old.url); return s; });
     } catch (e) {
       setError((e as Error).message);
@@ -123,24 +130,26 @@ export function Capture({ id }: { id: string }) {
     const v = video.current;
     if (!v) return;
     setError("");
-    let bmp: ImageBitmap;
+    let blob: Blob | null = null;
     try {
-      const track = stream.current!.getVideoTracks()[0];
+      // a full-resolution photo where the browser offers it (Chrome on Android), sent as the camera made it
       const IC = (window as any).ImageCapture;
-      // a full-resolution photo where the browser offers it (Chrome on Android), else the video frame
-      bmp = IC ? await createImageBitmap(await new IC(track).takePhoto()) : await createImageBitmap(v);
-    } catch {
-      bmp = await createImageBitmap(v);
+      if (IC) blob = await new IC(stream.current!.getVideoTracks()[0]).takePhoto();
+    } catch { /* fall back to the video frame */ }
+    if (!blob || !OK_TYPES[blob.type]) {
+      // else the video frame at the sensor's full size, encoded once
+      const c = canvasOf(v.videoWidth, v.videoHeight);
+      c.getContext("2d")!.drawImage(v, 0, 0);
+      blob = await jpeg(c, 0.95);
+      free(c);
     }
-    setSource(bmp);
-    await show(bmp);
+    await use(blob);
   }
 
-  async function picked(f: File | undefined) {
-    if (!f) return;
-    setError("");
+  async function use(blob: Blob) {
     try {
-      const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+      const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" });
+      setOriginal({ blob, ext: OK_TYPES[blob.type] });
       setSource(bmp);
       await show(bmp);
     } catch {
@@ -148,16 +157,40 @@ export function Capture({ id }: { id: string }) {
     }
   }
 
+  function reset() {
+    if (shot) URL.revokeObjectURL(shot.url);
+    source?.close();
+    setShot(null); setSource(null); setOriginal(null);
+  }
+
+  async function picked(f: File | undefined) {
+    if (!f) return;
+    setError("");
+    if (OK_TYPES[f.type]) return use(f); // the camera app's photo, unchanged
+    // another format (HEIC): the vault takes JPEG, PNG or TIFF, so it is encoded once at full size
+    try {
+      const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+      const c = canvasOf(bmp.width, bmp.height);
+      c.getContext("2d")!.drawImage(bmp, 0, 0);
+      bmp.close();
+      const b = await jpeg(c, 0.95);
+      free(c);
+      await use(b);
+    } catch {
+      setError("That picture could not be opened.");
+    }
+  }
+
   async function upload() {
-    if (!shot) return;
+    if (!shot || !original) return;
     setBusy("Sending…");
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+    const hint = "&source=phone" + (shot.straight && shot.quad ? `&quad=${shot.quad.map((x) => x.toFixed(4)).join(",")}` : "");
     try {
-      await sendFile(id, new File([shot.blob], `phone-${stamp}.jpg`, { type: "image/jpeg", lastModified: Date.now() }), () => {});
+      const file = new File([original.blob], `phone-${stamp}.${original.ext}`, { type: original.blob.type, lastModified: Date.now() });
+      await sendFile(id, file, () => {}, hint);
       setSent((n) => n + 1);
-      URL.revokeObjectURL(shot.url);
-      setShot(null);
-      setSource(null);
+      reset();
     } catch (e) {
       setError(`Could not send it (${(e as Error).message}). Try again.`);
     }
@@ -182,12 +215,12 @@ export function Capture({ id }: { id: string }) {
         <section>
           <img className="shot" src={shot.url} alt="The photo you took" />
           <p className="hint">
-            {shot.straight ? "Straightened to the print's edges." : shot.found ? "As taken." : "The edges were not found, so it will be sent as taken."}
+            {shot.straight ? "The copies will be straightened to the print's edges like this. The photo itself is kept as taken." : shot.quad ? "As taken." : "The edges were not found, so it will be kept as taken."}
           </p>
           <div className="row">
             <button className="big primary" disabled={!!busy} onClick={upload}>Send to this batch</button>
-            <button className="big" disabled={!!busy} onClick={() => { URL.revokeObjectURL(shot.url); setShot(null); setSource(null); }}>Take it again</button>
-            {shot.found && source && (
+            <button className="big" disabled={!!busy} onClick={reset}>Take it again</button>
+            {shot.quad && source && (
               <button className="big" disabled={!!busy} onClick={() => show(source, shot.straight)}>{shot.straight ? "Use as taken" : "Straighten"}</button>
             )}
           </div>

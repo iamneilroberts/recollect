@@ -72,3 +72,32 @@ def test_upload_is_processed_as_its_batch_media(cfg, fake):
     add_upload(fake, data, media="slide")
     JobRunner(cfg).poll_once()
     assert posted(fake, "/agent/photos")[0]["media"] == "slide"
+
+
+def test_phone_capture_original_untouched_copies_straightened_from_the_corners(cfg, fake):
+    """#22: the photo as taken is the original; the copies are the print made flat from the browser's corners."""
+    import cv2
+    import numpy as np
+    W, H = 1200, 900
+    flat = np.zeros((400, 600, 3), np.uint8)
+    flat[:, :300] = (200, 30, 30)   # left half red
+    flat[:, 300:] = (30, 30, 200)   # right half blue
+    corners = np.float32([[300, 150], [1000, 200], [950, 780], [250, 700]])  # a print photographed at an angle
+    m = cv2.getPerspectiveTransform(np.float32([[0, 0], [600, 0], [600, 400], [0, 400]]), corners)
+    photo = cv2.warpPerspective(flat, m, (W, H), borderValue=(60, 50, 40))
+    b = io.BytesIO()
+    Image.fromarray(photo).save(b, "JPEG", quality=95)
+    data = b.getvalue()
+    quad = (corners / [W, H]).ravel().round(4).tolist()
+    add_upload(fake, data, name="phone-1.jpg", ext="jpg", source="phone", quad=quad)
+    JobRunner(cfg).poll_once()
+    assert next(r[3] for r in fake.requests if r[1].endswith("/original")) == data
+    sent = posted(fake, "/agent/photos")[0]
+    assert sent["enhance"]["quad"] == quad and sent["enhance"]["scanner"] is False  # no Z300 colour fix
+    with Image.open(io.BytesIO(next(r[3] for r in fake.requests if r[1].endswith("/web")))) as web:
+        a = np.asarray(web.convert("RGB")).astype(int)
+    h, w = a.shape[:2]
+    side = lambda i, j: float(np.hypot(*(corners[i] - corners[j])))
+    assert abs(w / h - max(side(0, 1), side(3, 2)) / max(side(0, 3), side(1, 2))) < 0.05  # the print's outline, not the photo's 4:3
+    left, right = a[h // 2, int(w * .15)], a[h // 2, int(w * .85)]
+    assert left[0] > left[2] + 60 and right[2] > right[0] + 60

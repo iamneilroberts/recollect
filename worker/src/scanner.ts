@@ -9,6 +9,11 @@ const STATION = "main";
 /** Commands one member may send in RATE_WINDOW_MS. */
 export const RATE_MAX = 10;
 const RATE_WINDOW_MS = 5 * 60_000;
+/** A command the homelab has not picked up in this long is dropped, so the app does not wait for it forever. */
+const EXPIRE_MS = 15 * 60_000;
+const expire = (db: D1Database, now = Date.now()) =>
+  db.prepare("UPDATE jobs SET status = 'failed', error = 'the homelab did not pick it up in time', updated_at = ? WHERE kind = 'scanner' AND status = 'queued' AND created_at < ?")
+    .bind(now, now - EXPIRE_MS).run();
 /** The station counts as online when it reported this recently (it reports every minute). */
 const ONLINE_MS = 3 * 60_000;
 
@@ -81,6 +86,7 @@ export const scannerApi = new Hono<HEnv>();
 
 /** The station's last report and the latest commands with where each one is. */
 scannerApi.get("/scanner", async (c) => {
+  await expire(c.env.DB);
   const { results } = await c.env.DB.prepare(
     "SELECT id, status, payload, error, created_at FROM jobs WHERE kind = 'scanner' ORDER BY created_at DESC, id DESC LIMIT 5",
   ).all<{ id: string; status: string; payload: string; error: string | null; created_at: number }>();
@@ -97,6 +103,7 @@ scannerApi.post("/scanner/commands", async (c) => {
   const cmd = parseCommand(await c.req.json().catch(() => null));
   if (typeof cmd === "string") return c.json({ error: cmd }, 400);
   const db = c.env.DB, email = c.get("email"), now = Date.now();
+  await expire(db, now);
   const used = await db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'scanner' AND json_extract(payload, '$.by') = ? AND created_at > ?")
     .bind(email, now - RATE_WINDOW_MS).first<{ n: number }>();
   if ((used?.n ?? 0) >= RATE_MAX) return c.json({ error: "too many scanner commands just now; wait a few minutes" }, 429);

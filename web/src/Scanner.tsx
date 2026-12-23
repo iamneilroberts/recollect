@@ -24,8 +24,9 @@ export function useScanner() {
   const [view, setView] = useState<ScannerView | null>(null);
   const load = useCallback(() => api<ScannerView>("GET", "/api/scanner").then(setView).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
-  const waiting = !!view?.commands.some((c) => c.state === "queued" || c.state === "running");
-  usePoll(load, waiting ? 2000 : 10000, true);
+  // quick while a command sent in the last minute waits, then every 10 s (the Worker drops it after 15 minutes)
+  const fresh = !!view?.commands.some((c) => (c.state === "queued" || c.state === "running") && Date.now() - c.created_at < 60_000);
+  usePoll(load, fresh ? 2000 : 10000, true);
   return { view, reload: load };
 }
 

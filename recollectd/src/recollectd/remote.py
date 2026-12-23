@@ -25,7 +25,9 @@ def ingest_upload(up: Uploader, upload_id: str, work: Path) -> dict:
         if src.stat().st_size != meta["bytes"]:
             raise UploadError(f"downloaded {src.stat().st_size} bytes, expected {meta['bytes']}")
         try:
-            prep = prepare(src, work, meta.get("media") or "print")
+            # a phone capture (#22): not the Z300, so no scanner colour fix; its print corners straighten the copies
+            phone = meta.get("source") == "phone"
+            prep = prepare(src, work, meta.get("media") or "print", scanner=not phone, quad=meta.get("quad") if phone else None)
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.UnidentifiedImageError) as e:
             raise Unreadable("not a readable image") from e
         try:

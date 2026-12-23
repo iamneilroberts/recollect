@@ -218,6 +218,30 @@ describe("job kinds", () => {
   });
 });
 
+describe("phone capture (#22)", () => {
+  const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+  it("stores the photo as taken, marked phone, with the corners for the homelab", async () => {
+    const b = await newBatch();
+    const q = "0.1,0.12,0.9,0.1,0.92,0.88,0.08,0.9";
+    const r = await sendFile(`/api/batches/${b}/uploads?name=phone-1.jpg&source=phone&quad=${q}`, JPG, await asUser());
+    expect(r.status).toBe(200);
+    const { id } = (await r.json()) as any;
+    const meta = (await (await call(`/agent/uploads/${id}`, { headers: await asAgent() })).json()) as any;
+    expect(meta).toMatchObject({ source: "phone", quad: [0.1, 0.12, 0.9, 0.1, 0.92, 0.88, 0.08, 0.9] });
+    const file = await call(`/agent/uploads/${id}/file`, { headers: await asAgent() });
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(JPG); // the original is the bytes sent, unchanged
+  });
+
+  it("refuses bad corners; an upload key cannot claim to be a phone", async () => {
+    const b = await newBatch();
+    expect((await sendFile(`/api/batches/${b}/uploads?name=p.jpg&source=phone&quad=0,0,2,0,1,1,0,1`, JPG, await asUser())).status).toBe(400);
+    const k = (await (await call("/api/upload-keys", json(await asUser(), { batch_id: b, label: "PC" }))).json()) as any;
+    const r = await sendFile("/u/upload?name=s.jpg&source=phone&quad=0,0,1,0,1,1,0,1", JPG, { Authorization: `Bearer ${k.key}` });
+    const meta = (await (await call(`/agent/uploads/${((await r.json()) as any).id}`, { headers: await asAgent() })).json()) as any;
+    expect(meta).toMatchObject({ source: null, quad: null }); // keeps the scanner colour fix
+  });
+});
+
 describe("upload keys (folder uploader)", () => {
   const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
   async function makeKey(batch: string, h?: Record<string, string>) {
