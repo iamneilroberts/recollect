@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, basisText, imgUrl, photoList, usePoll, type Face, type PersonRow, type PhotoDetail } from "./api";
 import { FaceCrop } from "./Faces";
 import { MoveBar } from "./Move";
-import { NoteBox } from "./Note";
+import { CaptionBox, NoteBox } from "./Note";
 import { reviewQueue } from "./Review";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
@@ -86,6 +86,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const faces = photo.faces ?? [];
   const named = faces.filter((f) => f.status === "confirmed").length;
   const unknown = faces.filter((f) => f.status === "unknown" || f.status === "suggested").length;
+  const autoN = faces.filter((f) => f.status === "auto").length;
   const ignored = faces.filter((f) => f.status === "ignored").length;
   const visible = faces.filter((f) => showIgnored || f.status !== "ignored");
   const sheetFace = faces.find((f) => f.id === sheetId) ?? null;
@@ -106,8 +107,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   };
   const stopPlacing = () => { setPlacing(false); setDraft(null); setDraftOpen(false); };
   const parts = [`${named} named`, `${unknown} unknown`];
+  if (autoN) parts.push(`${autoN} auto-tagged`);
   if (ignored) parts.push(`${ignored} ignored`);
-  const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "ignored" ? "ign" : "unk");
+  const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "auto" ? "auto" : f.status === "ignored" ? "ign" : "unk");
 
   return (
     <main className="page photo">
@@ -149,7 +151,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             {draft && <div className="fbox draft" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.w * 100}%`, height: `${draft.h * 100}%` }} />}
           </div>
           {visible.map((f) => {
-            const text = f.status === "confirmed" ? f.person_name : f.status === "suggested" ? `${f.person_name ?? ""}?` : f.status === "ignored" ? "ignored" : "";
+            const text = f.status === "confirmed" ? f.person_name : f.status === "suggested" ? `${f.person_name ?? ""}?` : f.status === "auto" ? `${f.person_name ?? ""} · auto` : f.status === "ignored" ? "ignored" : "";
             if (!text) return null;
             const b = shown(f, rot);
             return (
@@ -161,6 +163,12 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         </div>
       </div>
 
+      <CaptionBox
+        key={"caption:" + String(photo.assertions.find((a) => a.field === "caption" && a.source === "user")?.value ?? "")}
+        photoId={photo.id}
+        caption={(photo.assertions.find((a) => a.field === "caption" && a.source === "user")?.value as string | undefined) ?? null}
+        onSaved={load}
+      />
       <p className="counts">{faces.length ? parts.join(" · ") : "No faces found in this photo."}</p>
       {ignored > 0 && (
         <label className="check">
@@ -195,7 +203,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         ↻ Rotate
       </button>
       {note && <p className="note">{note}</p>}
-      <NoteBox key={photo.note ?? ""} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onSaved={load} />
+      <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onSaved={load} />
       <h4>Move this photo to another batch</h4>
       <MoveBar ids={[photo.id]} onDone={setNote} />
 
@@ -272,8 +280,8 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
         <div className="sheet-head">
           <FaceCrop crop={crop} className="med" />
           <div>
-            <strong>{face.status === "confirmed" ? face.person_name : face.status === "suggested" ? `Is this ${who}?` : face.status === "ignored" ? "Ignored face" : "Who is this?"}</strong>
-            {face.status === "suggested" && <p className="sub">{basisText(face.match_basis)}</p>}
+            <strong>{face.status === "confirmed" ? face.person_name : face.status === "suggested" ? `Is this ${who}?` : face.status === "auto" ? `Auto-tagged as ${who}. Right?` : face.status === "ignored" ? "Ignored face" : "Who is this?"}</strong>
+            {(face.status === "suggested" || face.status === "auto") && <p className="sub">{basisText(face.match_basis)}</p>}
           </div>
           <button className="close-x" onClick={onClose} aria-label="Close">×</button>
         </div>
@@ -281,7 +289,7 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
 
         {mode === "main" && (
           <div className="stack">
-            {face.status === "suggested" && face.person_id && (
+            {(face.status === "suggested" || face.status === "auto") && face.person_id && (
               <div className="row">
                 <button className="big primary" disabled={busy} onClick={() => act({ action: "confirm", person_id: face.person_id })}>Yes, {who}</button>
                 <button className="big" disabled={busy} onClick={() => act({ action: "reject" }, true)}>No</button>

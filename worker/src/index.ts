@@ -265,6 +265,7 @@ app.patch("/api/photos/:id", async (c) => {
       !(b.rotation === undefined || ROTATIONS.includes(b.rotation)) ||
       !(b.discarded === undefined || typeof b.discarded === "boolean") ||
       !(b.note === undefined || b.note === null || (typeof b.note === "string" && b.note.length <= MAX_NOTE)) ||
+      !(b.caption === undefined || b.caption === null || (typeof b.caption === "string" && b.caption.length <= 1000)) ||
       !(b.back_of === undefined || b.back_of === null || (typeof b.back_of === "string" && ID_RE.test(b.back_of))))
     return c.json({ error: "invalid body" }, 400);
   const sets: string[] = [];
@@ -288,6 +289,17 @@ app.patch("/api/photos/:id", async (c) => {
   if (sets.length) stmts.push(c.env.DB.prepare(`UPDATE photos SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id));
   if (b.rotation !== undefined && (b.rotation !== photo.rotation || photo.rotation_source !== "user")) stmts.push(queueFaces(c.env.DB, id));
   if (note !== undefined && note !== photo.note) stmts.push(...(await noteStatements(c.env.DB, id, note, c.get("email"))));
+  // a caption a person typed is a locked 'user' assertion; a new one replaces it, an empty one removes it
+  const caption = b.caption === undefined ? undefined : (b.caption ?? "").trim() || null;
+  if (caption !== undefined) {
+    stmts.push(c.env.DB.prepare(
+      "UPDATE assertions SET status = 'superseded' WHERE subject_type = 'photo' AND subject_id = ? AND field = 'caption' AND source = 'user' AND status != 'superseded'",
+    ).bind(id));
+    if (caption) stmts.push(c.env.DB.prepare(
+      `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at)
+       VALUES ('photo', ?, 'caption', ?, 'user', NULL, '[]', 'accepted', 1, ?, ?)`,
+    ).bind(id, JSON.stringify(caption), c.get("email"), Date.now()));
+  }
   if (stmts.length) await c.env.DB.batch(stmts);
   return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());
 });

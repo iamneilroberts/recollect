@@ -29,7 +29,28 @@ export const queueMatch = (db: D1Database) => {
 const COUNTS = `faces_total = (SELECT COUNT(*) FROM faces f WHERE f.photo_id = photos.id),
   identified_count = (SELECT COUNT(*) FROM faces f WHERE f.photo_id = photos.id AND f.status = 'confirmed'),
   unidentified_count = (SELECT COUNT(*) FROM faces f WHERE f.photo_id = photos.id AND f.status IN ('unknown','suggested')),
+  auto_count = (SELECT COUNT(*) FROM faces f WHERE f.photo_id = photos.id AND f.status = 'auto'),
   ignored_count = (SELECT COUNT(*) FROM faces f WHERE f.photo_id = photos.id AND f.status = 'ignored')`;
+
+/**
+ * Auto-tags: a suggestion becomes 'auto' when its score reaches the level the user chose (settings
+ * 'auto_tag_threshold'; absent = off), it clearly beats the next person (margin from the homelab), and
+ * the person has enough confirmed detected faces to be matched against. Anything else stays 'suggested'.
+ * Run after every match or faces result and after the level changes; it also recounts the photos.
+ */
+export const AUTO_MIN_SAMPLES = 3;
+export const AUTO_MIN_MARGIN = 0.05;
+export const autoStatusStatements = (db: D1Database) => [
+  db.prepare(
+    `UPDATE faces SET status = CASE WHEN
+         match_score >= (SELECT CAST(value AS REAL) FROM settings WHERE key = 'auto_tag_threshold')
+         AND COALESCE(json_extract(match_basis, '$.margin'), 0) >= ?1
+         AND (SELECT COUNT(*) FROM faces c WHERE c.person_id = faces.person_id AND c.status = 'confirmed' AND c.manual = 0) >= ?2
+       THEN 'auto' ELSE 'suggested' END
+     WHERE status IN ('suggested','auto')`,
+  ).bind(AUTO_MIN_MARGIN, AUTO_MIN_SAMPLES),
+  db.prepare(`UPDATE photos SET ${COUNTS} WHERE id IN (SELECT photo_id FROM faces WHERE status IN ('suggested','auto'))`),
+];
 
 /** Recompute the four counts of the given photos. */
 export const recountPhotos = (db: D1Database, photoIds: string[]) =>
@@ -115,7 +136,7 @@ faceAgent.get("/faces/labels", async (c) => {
     db.prepare("SELECT face_id, person_id FROM face_rejections ORDER BY face_id, person_id").all(),
     db.prepare(
       `SELECT f.id AS face_id, f.photo_id FROM faces f JOIN photos p ON p.id = f.photo_id
-       WHERE f.status IN ('unknown','suggested') AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL ORDER BY f.id`,
+       WHERE f.status IN ('unknown','suggested','auto') AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL ORDER BY f.id`,
     ).all<any>(),
     photoYears(db, null),
   ]);
@@ -190,6 +211,7 @@ faceApi.get("/people", async (c) => {
     `SELECT pe.id, pe.display_name, pe.relation_to_me, pe.birth_year,
             (SELECT COUNT(*) FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed' AND f.${VISIBLE}) AS confirmed_count,
             (SELECT COUNT(*) FROM faces f WHERE f.person_id = pe.id AND f.status = 'suggested' AND f.${VISIBLE}) AS suggested_count,
+            (SELECT COUNT(*) FROM faces f WHERE f.person_id = pe.id AND f.status = 'auto' AND f.${VISIBLE}) AS auto_count,
             cf.photo_id AS c_photo, cp.copies_v AS c_v, cp.rotation AS c_rot, cf.x AS c_x, cf.y AS c_y, cf.w AS c_w, cf.h AS c_h
      FROM people pe
      LEFT JOIN faces cf ON cf.id = (SELECT f.id FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed' AND f.${VISIBLE}
@@ -199,7 +221,7 @@ faceApi.get("/people", async (c) => {
   ).all<any>();
   return c.json(results.map((r) => ({
     id: r.id, display_name: r.display_name, relation_to_me: r.relation_to_me, birth_year: r.birth_year,
-    confirmed_count: r.confirmed_count, suggested_count: r.suggested_count,
+    confirmed_count: r.confirmed_count, suggested_count: r.suggested_count, auto_count: r.auto_count,
     cover: r.c_photo ? { photo_id: r.c_photo, copies_v: r.c_v, rotation: r.c_rot, x: r.c_x, y: r.c_y, w: r.c_w, h: r.c_h } : null,
   })));
 });
@@ -242,7 +264,7 @@ faceApi.get("/people/:id", async (c) => {
   const { results } = await db.prepare(
     `SELECT f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h, f.status, f.match_score, f.match_basis
      FROM faces f JOIN photos p ON p.id = f.photo_id
-     WHERE f.person_id = ? AND f.status IN ('confirmed','suggested') AND p.status = 'ready' AND p.discarded = 0`,
+     WHERE f.person_id = ? AND f.status IN ('confirmed','suggested','auto') AND p.status = 'ready' AND p.discarded = 0`,
   ).bind(id).all<any>();
   const years = await photoYears(db, [...new Set(results.map((r) => r.photo_id as string))]);
   const withYears = results.map((r) => {
@@ -253,10 +275,10 @@ faceApi.get("/people/:id", async (c) => {
   const t = (f: { year_lo: number | null; year_hi: number | null }) => (f.year_lo === null ? Infinity : (f.year_lo + (f.year_hi as number)) / 2);
   const confirmed = withYears.filter((r) => r.status === "confirmed").map((r) => r.face)
     .sort((a, b) => t(a) - t(b) || (a.photo_id < b.photo_id ? -1 : a.photo_id > b.photo_id ? 1 : a.face_id < b.face_id ? -1 : 1));
-  const suggested = withYears.filter((r) => r.status === "suggested")
+  const open = (status: string) => withYears.filter((r) => r.status === status)
     .sort((a, b) => b.match_score - a.match_score || (a.face.face_id < b.face.face_id ? -1 : 1)).slice(0, 500)
     .map((r) => ({ ...r.face, match_score: r.match_score, match_basis: r.match_basis ? JSON.parse(r.match_basis) : null }));
-  return c.json({ ...personOut(person), confirmed, suggested });
+  return c.json({ ...personOut(person), confirmed, suggested: open("suggested"), auto: open("auto") });
 });
 
 // ---- face actions ----
@@ -271,7 +293,7 @@ faceApi.post("/faces/bulk", async (c) => {
   const sel = JSON.stringify([...new Set(ids)]);
   const db = c.env.DB;
   const now = Date.now();
-  const pick = "id IN (SELECT value FROM json_each(?)) AND status = 'suggested'";
+  const pick = "id IN (SELECT value FROM json_each(?)) AND status IN ('suggested','auto')";
   const act = b.action === "confirm"
     ? db.prepare(`UPDATE faces SET status = 'confirmed', confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE ${pick}`).bind(c.get("email"), now, now, sel)
     : db.prepare(`UPDATE faces SET status = 'unknown', person_id = NULL, match_score = NULL, match_basis = NULL, updated_at = ? WHERE ${pick}`).bind(now, sel);
@@ -323,7 +345,7 @@ faceApi.post("/faces/:id", async (c) => {
       break;
     }
     case "reject":
-      if (face.status !== "suggested") return c.json({ error: "face has no suggestion" }, 400);
+      if (face.status !== "suggested" && face.status !== "auto") return c.json({ error: "face has no suggestion" }, 400);
       stmts.push(
         db.prepare("INSERT OR IGNORE INTO face_rejections (face_id, person_id, created_at) VALUES (?, ?, ?)").bind(id, face.person_id, now),
         db.prepare(`UPDATE faces SET status = 'unknown', ${clearSuggestion}, updated_at = ? WHERE id = ?`).bind(now, id),
@@ -400,7 +422,11 @@ faceApi.get("/review", async (c) => {
       `SELECT id, ready_at, width, height, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count
        FROM photos WHERE ${where} ORDER BY unidentified_count DESC, ready_at DESC, id DESC LIMIT ?`,
     ).bind(limit).all(),
-    c.env.DB.prepare(`SELECT COUNT(*) AS photos, COALESCE(SUM(unidentified_count), 0) AS unidentified FROM photos WHERE ${where}`).first(),
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS photos, COALESCE(SUM(unidentified_count), 0) AS unidentified,
+              (SELECT COALESCE(SUM(auto_count), 0) FROM photos WHERE status = 'ready' AND discarded = 0) AS auto
+       FROM photos WHERE ${where}`,
+    ).first(),
   ]);
   return c.json({ photos: list.results, totals });
 });
@@ -425,4 +451,57 @@ faceApi.patch("/users/:email", async (c) => {
   const email = decodeURIComponent(c.req.param("email")).toLowerCase();
   if (!(await userOut(c.env.DB, email))) return c.json({ error: "not found" }, 404);
   return linkPerson(c, email);
+});
+
+// ---- auto-tags: the level, and the tags to review ----
+
+const ELIGIBLE = `f.status IN ('suggested','auto') AND f.${VISIBLE} AND COALESCE(json_extract(f.match_basis, '$.margin'), 0) >= ?1
+  AND (SELECT COUNT(*) FROM faces c WHERE c.person_id = f.person_id AND c.status = 'confirmed' AND c.manual = 0) >= ?2`;
+
+/** The level, the scores of every suggestion that could become an auto-tag (so the slider can count live), and the auto-tags by person. */
+faceApi.get("/auto", async (c) => {
+  const db = c.env.DB;
+  const [level, eligible, tags] = await Promise.all([
+    db.prepare("SELECT value FROM settings WHERE key = 'auto_tag_threshold'").first<{ value: string }>(),
+    db.prepare(`SELECT f.match_score AS s FROM faces f WHERE ${ELIGIBLE} ORDER BY f.match_score DESC`).bind(AUTO_MIN_MARGIN, AUTO_MIN_SAMPLES).all<{ s: number }>(),
+    db.prepare(
+      `SELECT f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h, f.match_score, f.match_basis,
+              pe.id AS person_id, pe.display_name, pe.relation_to_me
+       FROM faces f JOIN photos p ON p.id = f.photo_id JOIN people pe ON pe.id = f.person_id
+       WHERE f.status = 'auto' AND f.${VISIBLE}
+       ORDER BY pe.display_name COLLATE NOCASE, pe.id, f.match_score DESC, f.id LIMIT 2000`,
+    ).all<any>(),
+  ]);
+  const people = new Map<string, any>();
+  for (const r of tags.results) {
+    const p = people.get(r.person_id) ?? { id: r.person_id, display_name: r.display_name, relation_to_me: r.relation_to_me, faces: [] };
+    p.faces.push({ face_id: r.face_id, photo_id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation, x: r.x, y: r.y, w: r.w, h: r.h,
+      match_score: r.match_score, match_basis: r.match_basis ? JSON.parse(r.match_basis) : null });
+    people.set(r.person_id, p);
+  }
+  return c.json({
+    threshold: level ? Number(level.value) : null, min_samples: AUTO_MIN_SAMPLES, min_margin: AUTO_MIN_MARGIN,
+    scores: eligible.results.map((r) => r.s), people: [...people.values()],
+  });
+});
+
+/** Set the level (0.40 to 0.95) or turn auto-tagging off (null). Admin only. Existing suggestions are re-sorted at once. */
+faceApi.put("/auto/level", async (c) => {
+  if (c.get("role") !== "admin") return c.json({ error: "forbidden" }, 403);
+  const b: any = await c.req.json().catch(() => null);
+  const t = b?.threshold;
+  if (!(t === null || (typeof t === "number" && t >= 0.4 && t <= 0.95))) return c.json({ error: "invalid threshold" }, 400);
+  const db = c.env.DB;
+  await db.batch([
+    t === null
+      ? db.prepare("DELETE FROM settings WHERE key = 'auto_tag_threshold'")
+      : db.prepare(
+        `INSERT INTO settings (key, value, updated_by, updated_at) VALUES ('auto_tag_threshold', ?, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+      ).bind(String(t), c.get("email"), Date.now()),
+    ...autoStatusStatements(db),
+    queueMatch(db), // re-score open faces so every suggestion carries its margin over the next person
+  ]);
+  const n = await db.prepare("SELECT COUNT(*) AS n FROM faces WHERE status = 'auto'").first<{ n: number }>();
+  return c.json({ threshold: t, auto: n?.n ?? 0 });
 });

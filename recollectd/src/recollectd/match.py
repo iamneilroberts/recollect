@@ -41,6 +41,7 @@ def suggest(open_faces: list[dict], labels: dict, emb: dict, suggest_t: float = 
             continue
         t_f, lo, hi = _t(f), f.get("year_lo"), f.get("year_hi")
         best = None  # (adjusted, sample_id, sample_t, sim, birth)
+        per_person: dict[str, float] = {}  # best adjusted score per person, for the margin
         for pid, ss in samples.items():
             if (f["face_id"], pid) in rejected:
                 continue
@@ -55,13 +56,17 @@ def suggest(open_faces: list[dict], labels: dict, emb: dict, suggest_t: float = 
             for sid, se, st in ss:
                 sim = float(np.dot(fe, se))
                 adj = sim - AGE_PENALTY * min(_gap(t_f, st, b), G_CAP) - penalty
+                per_person[pid] = max(adj, per_person.get(pid, adj))
                 if best is None or adj > best[0]:
                     best = (adj, sid, st, sim, b, pid)
         if best is not None and best[0] >= suggest_t:
             adj, sid, st, sim, b, pid = best
             age = round(st - b) if (st is not None and b is not None) else None  # age in the sample photo
+            # how far it beats the next person (lookalike siblings score close); auto-tags need a clear margin
+            others = [v for k, v in per_person.items() if k != pid]
+            margin = adj - max(others) if others else adj
             basis = {"sample_face_id": sid, "sample_year": None if st is None else round(st),
-                     "age_then": age, "similarity": round(sim, 4)}
+                     "age_then": age, "similarity": round(sim, 4), "margin": round(margin, 4)}
             updates.append({"face_id": f["face_id"], "person_id": pid,
                             "match_score": round(adj, 4), "match_basis": basis})
         else:

@@ -54,3 +54,47 @@ export function NoteBox({ photoId, note, status, facts, label = "Note about this
     </div>
   );
 }
+
+/** The caption shown with a photo. Saved as typed and locked: the app never rewrites it. */
+export function CaptionBox({ photoId, caption, onSaved }: { photoId: string; caption: string | null; onSaved: () => void }) {
+  const [text, setText] = useState(caption ?? "");
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  async function save() {
+    setBusy(true);
+    try {
+      await api("PATCH", `/api/photos/${photoId}`, { caption: text });
+      setErr("");
+      setEditing(false);
+      onSaved();
+    } catch (e) {
+      setErr(`Could not save the caption (${(e as Error).message})`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing)
+    return (
+      <p className="caption">
+        {caption ? <span>{caption} </span> : null}
+        <button className="linkish" onClick={() => setEditing(true)}>{caption ? "Edit caption" : "+ Add a caption"}</button>
+      </p>
+    );
+  return (
+    <div className="notebox">
+      <label>
+        Caption
+        <textarea rows={2} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} autoFocus
+          placeholder="“Grandma's 80th birthday, Monroe, 1994”" />
+      </label>
+      <div className="row">
+        <button className="big primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save caption"}</button>
+        <button className="big" onClick={() => { setText(caption ?? ""); setEditing(false); }}>Cancel</button>
+      </div>
+      {err && <p className="error">{err}</p>}
+    </div>
+  );
+}

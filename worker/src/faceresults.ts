@@ -1,5 +1,5 @@
 // Validation and application of `faces` and `match` job results (docs/summaries/m2-plan.md "Jobs").
-import { recountOfFaces, recountPhotos } from "./faces";
+import { autoStatusStatements, recountOfFaces, recountPhotos } from "./faces";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const MAX_FACES = 200;
@@ -120,7 +120,7 @@ export async function applyFacesResult(db: D1Database, photoId: string, r: Faces
   // rejected person is dropped.
   const { results: oldRej } = await db.prepare(
     `SELECT f.x, f.y, f.w, f.h, r.person_id FROM face_rejections r JOIN faces f ON f.id = r.face_id
-     WHERE f.photo_id = ? AND f.status IN ('unknown','suggested')`,
+     WHERE f.photo_id = ? AND f.status IN ('unknown','suggested','auto')`,
   ).bind(photoId).all<{ x: number; y: number; w: number; h: number; person_id: string }>();
   const carried: { face_id: string; person_id: string }[] = [];
   for (const f of fresh) {
@@ -132,9 +132,9 @@ export async function applyFacesResult(db: D1Database, photoId: string, r: Faces
   }
   const stmts: D1PreparedStatement[] = [
     db.prepare(
-      `DELETE FROM face_rejections WHERE face_id IN (SELECT id FROM faces WHERE photo_id = ? AND status IN ('unknown','suggested'))`,
+      `DELETE FROM face_rejections WHERE face_id IN (SELECT id FROM faces WHERE photo_id = ? AND status IN ('unknown','suggested','auto'))`,
     ).bind(photoId),
-    db.prepare("DELETE FROM faces WHERE photo_id = ? AND status IN ('unknown','suggested')").bind(photoId),
+    db.prepare("DELETE FROM faces WHERE photo_id = ? AND status IN ('unknown','suggested','auto')").bind(photoId),
   ];
   if (fresh.length) {
     stmts.push(db.prepare(
@@ -155,7 +155,7 @@ export async function applyFacesResult(db: D1Database, photoId: string, r: Faces
   const rot = r.rotation !== null
     ? db.prepare("UPDATE photos SET faces_at = ?, rotation = CASE WHEN rotation_source IS NULL THEN ? ELSE rotation END, rotation_source = COALESCE(rotation_source, 'auto') WHERE id = ?").bind(now, r.rotation, photoId)
     : db.prepare("UPDATE photos SET faces_at = ? WHERE id = ?").bind(now, photoId);
-  stmts.push(rot, recountPhotos(db, [photoId]));
+  stmts.push(rot, recountPhotos(db, [photoId]), ...autoStatusStatements(db));
   await db.batch(stmts);
   return true;
 }
@@ -173,10 +173,10 @@ export async function applyMatchResult(db: D1Database, updates: Update[]): Promi
               status = CASE WHEN u.person_id IS NULL THEN 'unknown' ELSE 'suggested' END,
               match_score = u.score, match_basis = u.basis, updated_at = ?2
        FROM u
-       WHERE faces.id = u.face_id AND faces.status IN ('unknown','suggested')
+       WHERE faces.id = u.face_id AND faces.status IN ('unknown','suggested','auto')
          AND (u.person_id IS NULL OR NOT EXISTS (SELECT 1 FROM face_rejections r WHERE r.face_id = faces.id AND r.person_id = u.person_id))`,
     ).bind(json, now));
     stmts.push(recountOfFaces(db, chunk.map((u) => u.face_id)));
   }
-  if (stmts.length) await db.batch(stmts);
+  if (stmts.length) await db.batch([...stmts, ...autoStatusStatements(db)]);
 }

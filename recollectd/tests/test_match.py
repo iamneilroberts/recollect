@@ -76,3 +76,14 @@ def test_below_threshold_is_null_and_unknown_dates_neutral():
 
 def test_face_without_embedding_is_skipped():
     assert suggest([of("nope", 1995)], lab([c("s", "P", 1995)]), {"s": unit(1, 0)}) == []
+
+
+def test_margin_is_lead_over_the_next_person():
+    people = [{"id": "A", "birth_year": 1990, "death_year": None}, {"id": "B", "birth_year": 1990, "death_year": None}]
+    emb = {"a": unit(1, 0.0), "b": unit(1, 0.3), "new": unit(1, 0.05)}
+    [u] = suggest([of("new", 1992)], lab([c("a", "A", 1992), c("b", "B", 1992)], people), emb)
+    assert u["person_id"] == "A"
+    lead = float(np.dot(emb["new"], emb["a"]) - np.dot(emb["new"], emb["b"]))  # same year: no time penalty either way
+    assert abs(u["match_basis"]["margin"] - lead) < 1e-3 and lead < 0.1  # lookalikes: small margin
+    [solo] = suggest([of("new", 1992)], lab([c("a", "P", 1992)]), {"a": emb["a"], "new": emb["new"]})
+    assert solo["match_basis"]["margin"] == solo["match_score"]  # nobody else to beat

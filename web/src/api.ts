@@ -75,11 +75,11 @@ export function useHash() {
 export type Basis = { sample_face_id?: string; sample_year?: number | null; age_then?: number | null; similarity?: number };
 export type Face = {
   id: string; x: number; y: number; w: number; h: number;
-  status: "unknown" | "suggested" | "confirmed" | "ignored";
+  status: "unknown" | "suggested" | "auto" | "confirmed" | "ignored";
   person_id: string | null; person_name: string | null; manual?: number;
   match_score: number | null; match_basis: Basis | string | null;
 };
-export type Counts = { faces_total?: number; identified_count?: number; unidentified_count?: number; ignored_count?: number };
+export type Counts = { faces_total?: number; identified_count?: number; unidentified_count?: number; ignored_count?: number; auto_count?: number };
 export type PhotoDetail = ImgInfo & Counts & NoteInfo & { assertions: Assertion[]; width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[] };
 /** Everything FaceCrop needs: the photo (web copy + rotation) and the box in stored 0..1 coordinates. */
 export type Crop = { photo_id: string; copies_v: number; rotation: number; x: number; y: number; w: number; h: number };

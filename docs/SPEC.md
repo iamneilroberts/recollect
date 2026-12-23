@@ -55,6 +55,7 @@ Nine slices. M0 to M5 are built in order and each is usable on its own. MC, MR a
 
 - Added by override, 2026-12-22: tag a person where no face was detected. Tap the photo to place a box, resize it, and name it. A placed box is always named, counts as identified, shows on the person's timeline, and is not used as a matching sample (it has no embedding). "Not this person" removes it.
 - Added by override, 2026-12-22: change a wrong person tag. A named face can be renamed to an existing or new person. The old person is recorded as "not this face".
+- Added by override, 2026-12-22 (issue #27): confidence-controlled auto-tagging. An admin turns it on and sets a level with a slider that shows how many faces it would tag. A suggestion becomes an auto-tag (status 'auto') when its score reaches the level, it beats the next person by at least 0.05, and the person has at least 3 named detected faces. Auto-tags are reviewed by person (reject the wrong ones, confirm the rest), are not counted as named, and are never used as matching samples.
 
 ### M3. Enrichment: classify, caption, date, place
 
@@ -189,3 +190,4 @@ Rules while locked:
 | 2026-12-21 | Override: moving photos between batches added to M1. | Neil |
 | 2026-12-22 | Override: per-photo notes and swiping between photos added to M1. Rotate added to the photo view as a fix. | Neil |
 | 2026-12-22 | Overrides: tagging a person without a detected face, and changing a wrong person tag, added to M2. | Neil |
+| 2026-12-22 | Override: confidence-controlled auto-tagging (#27) added to M2, as a separate 'auto' status the user reviews. Typed captions built early from M3 (editing a field locks it). | Neil |

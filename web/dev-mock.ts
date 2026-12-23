@@ -27,7 +27,7 @@ export function mockApi(): Plugin {
     let x = ux, y = uy, w = uw, h = uh;
     if (p.sideways && p.rotation === 90) { x = uy; w = uh; y = 1 - ux - uw; h = uw; }
     if (p.sideways && p.rotation === 270) { x = 1 - uy - uh; w = uh; y = ux; h = uw; }
-    faces.push({ id: `f${++fn}`, photo_id: pid, x, y, w, h, ux, uy, uw, uh, status, person_id, match_score: status === "suggested" ? 0.55 : null, match_basis: basis, rejected: new Set() });
+    faces.push({ id: `f${++fn}`, photo_id: pid, x, y, w, h, ux, uy, uw, uh, status, person_id, match_score: status === "suggested" ? 0.5 + (fn % 5) * 0.03 : null, match_basis: basis, rejected: new Set() });
   };
   const basis = (year: number, age: number | null) => ({ sample_face_id: "f1", sample_year: year, age_then: age, similarity: 0.6 });
   people.push({ id: "kat", display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife", birth_year: 1968, death_year: null, notes: null });
@@ -55,6 +55,7 @@ export function mockApi(): Plugin {
     return { faces_total: fs.length, identified_count: fs.filter((f) => f.status === "confirmed").length, unidentified_count: fs.filter((f) => f.status === "unknown" || f.status === "suggested").length, ignored_count: fs.filter((f) => f.status === "ignored").length };
   };
   const pname = (id: string | null) => people.find((x) => x.id === id)?.display_name ?? null;
+  let autoLevel: number | null = null;
   const fview = (f: Fc) => ({ id: f.id, x: f.x, y: f.y, w: f.w, h: f.h, status: f.status, person_id: f.person_id, person_name: pname(f.person_id), match_score: f.match_score, match_basis: f.match_basis, manual: f.manual ?? 0 });
   const mid = (p: P) => p.year ?? 9999;
   const tile = (f: Fc) => { const p = photos.find((x) => x.id === f.photo_id)!; return { face_id: f.id, photo_id: p.id, copies_v: p.copies_v, rotation: p.rotation, x: f.x, y: f.y, w: f.w, h: f.h, year_lo: p.year, year_hi: p.year, match_score: f.match_score ?? undefined, match_basis: f.match_basis }; };
@@ -140,7 +141,7 @@ export function mockApi(): Plugin {
           return send({ ...x, confirmed: pf("confirmed").sort(byTime).map(tile), suggested: pf("suggested").map(tile) });
         }
         if (path === "/api/faces/bulk" && m === "POST") {
-          for (const f of faces.filter((q) => body.face_ids.includes(q.id) && q.status === "suggested")) {
+          for (const f of faces.filter((q) => body.face_ids.includes(q.id) && (q.status === "suggested" || q.status === "auto"))) {
             if (body.action === "confirm") f.status = "confirmed";
             else { f.rejected.add(f.person_id!); f.status = "unknown"; f.person_id = null; f.match_score = null; f.match_basis = null; }
           }
@@ -169,7 +170,18 @@ export function mockApi(): Plugin {
         }
         if (path === "/api/review") {
           const list = photos.filter((p) => !p.discarded && !p.back_of && counts(p).unidentified_count > 0).sort((a, b) => counts(b).unidentified_count - counts(a).unidentified_count || b.ready_at - a.ready_at).map(pub);
-          return send({ photos: list, total_photos: list.length, total_faces: list.reduce((t, p) => t + p.unidentified_count, 0) });
+          return send({ photos: list, totals: { photos: list.length, unidentified: list.reduce((t, p) => t + p.unidentified_count, 0), auto: faces.filter((f) => f.status === "auto").length } });
+        }
+        // auto-tags: every suggestion scores 0.55 + a little; the level flips them between suggested and auto
+        if (path === "/api/auto" && m === "GET") {
+          const open = faces.filter((f) => f.status === "suggested" || f.status === "auto");
+          const groups = people.map((pe) => ({ id: pe.id, display_name: pe.display_name, relation_to_me: pe.relation_to_me, faces: faces.filter((f) => f.status === "auto" && f.person_id === pe.id).map(tile) })).filter((g) => g.faces.length);
+          return send({ threshold: autoLevel, min_samples: 3, min_margin: 0.05, scores: open.map((f) => f.match_score!).sort((a, b) => b - a), people: groups });
+        }
+        if (path === "/api/auto/level" && m === "PUT") {
+          autoLevel = body.threshold;
+          for (const f of faces.filter((q) => q.status === "suggested" || q.status === "auto")) f.status = autoLevel !== null && f.match_score! >= autoLevel ? "auto" : "suggested";
+          return send({ threshold: autoLevel, auto: faces.filter((f) => f.status === "auto").length });
         }
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "GET") {
           const p = photos.find((x) => x.id === r![1]);
@@ -215,6 +227,11 @@ export function mockApi(): Plugin {
           if (body.rotation !== undefined) p.rotation = body.rotation;
           if (body.discarded !== undefined) p.discarded = !!body.discarded;
           if (body.back_of !== undefined) p.back_of = body.back_of;
+          if (body.caption !== undefined) {
+            p.facts = (p.facts ?? []).filter((a: any) => a.field !== "caption");
+            const t = (body.caption ?? "").trim();
+            if (t) p.facts.push({ field: "caption", value: t, source: "user", locked: true });
+          }
           if (body.note !== undefined) { // the homelab "reads" the note after 2 s; people are capitalised words
             p.note = (body.note ?? "").trim() || null;
             p.note_status = p.note ? "parsing" : null;

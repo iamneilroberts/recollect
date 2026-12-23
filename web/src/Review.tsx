@@ -6,13 +6,15 @@ export let reviewQueue: string[] = [];
 
 export function Review() {
   const [photos, setPhotos] = useState<ReviewPhoto[] | null>(null);
+  const [auto, setAuto] = useState(0);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api<{ photos: ReviewPhoto[] }>("GET", "/api/review")
+    api<{ photos: ReviewPhoto[]; totals: { auto?: number } }>("GET", "/api/review")
       .then((r) => {
         reviewQueue = r.photos.map((p) => p.id);
         setPhotos(r.photos);
+        setAuto(r.totals?.auto ?? 0);
       })
       .catch((e) => setError(`Could not load the list (${e.message})`));
   }, []);
@@ -22,6 +24,7 @@ export function Review() {
     <main className="page">
       <h2>Review</h2>
       <p className="hint">Photos with faces that still need a name. The ones with the most come first.</p>
+      <a className="card autolink" href="#/review/auto">{auto ? `${auto} auto-tag${auto === 1 ? "" : "s"} to check →` : "Auto-tags →"}</a>
       {error && <p className="error">{error}</p>}
       {photos && photos.length > 0 && <p className="sub">{photos.length} photo{photos.length === 1 ? "" : "s"} · {left} face{left === 1 ? "" : "s"} to name</p>}
       {photos && photos.length === 0 && <p className="empty">Everyone is named. Nothing to review.</p>}

@@ -766,7 +766,7 @@ describe("M2 face actions", () => {
     await call(`/api/photos/${gone}`, json(await asUser(), { discarded: true }, "PATCH"));
     const r = (await (await call("/api/review", { headers: await asUser() })).json()) as any;
     expect(r.photos.map((p: any) => [p.id, p.unidentified_count])).toEqual([[b, 3], [a, 1]]);
-    expect(r.totals).toEqual({ photos: 2, unidentified: 4 });
+    expect(r.totals).toEqual({ photos: 2, unidentified: 4, auto: 0 });
     const detail = (await (await call(`/api/photos/${b}`, { headers: await asUser() })).json()) as any;
     expect(detail.photo.unidentified_count).toBe(3);
     expect(detail.faces.length).toBe(3);
@@ -984,5 +984,78 @@ describe("changing a person tag", () => {
     expect(await faceRow(f)).toMatchObject({ status: "confirmed", person_id: amy.id });
     expect(await E.DB.prepare("SELECT person_id FROM face_rejections WHERE face_id = ?").bind(f).all().then((r: any) => r.results)).toEqual([{ person_id: kat.id }]);
     expect([(await row(id)).identified_count]).toEqual([1]);
+  });
+});
+
+describe("auto-tags", () => {
+  const level = async (threshold: number | null, email?: string) => call("/api/auto/level", json(await asUser(email), { threshold }, "PUT"));
+  const withSamples = async (name: string, n: number) => {
+    const p = await mkPerson(name);
+    for (let i = 0; i < n; i++) await mkFace(await photo(), { status: "confirmed", person_id: p.id });
+    return p;
+  };
+
+  it("a strong, clear match of a well-known person becomes 'auto' at the chosen level, counted apart from named", async () => {
+    const kat = await withSamples("Kat", 3);
+    const bo = await withSamples("Bo", 2); // too few samples
+    const id = await photo();
+    const strong = await mkFace(id, { x: 0.1 }), close = await mkFace(id, { x: 0.3 }), few = await mkFace(id, { x: 0.5 }), weak = await mkFace(id, { x: 0.7 });
+    await drain("match");
+    await E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'match', 'queued', '{}', 0, 0)").bind(newId()).run();
+    const j = (await claimKind("match"))!;
+    const upd = (face_id: string, person_id: string, score: number, margin: number) =>
+      ({ face_id, person_id, match_score: score, match_basis: { sample_year: 2000, margin } });
+    await result(j.id, j.claim_token, { updates: [upd(strong, kat.id, 0.62, 0.2), upd(close, kat.id, 0.62, 0.02), upd(few, bo.id, 0.62, 0.2), upd(weak, kat.id, 0.45, 0.2)] });
+    expect((await faceRow(strong)).status).toBe("suggested"); // auto-tagging is off until a level is set
+
+    const r = await level(0.55);
+    expect(await r.json()).toEqual({ threshold: 0.55, auto: 1 });
+    expect([(await faceRow(strong)).status, (await faceRow(close)).status, (await faceRow(few)).status, (await faceRow(weak)).status])
+      .toEqual(["auto", "suggested", "suggested", "suggested"]);
+    expect([(await row(id)).identified_count, (await row(id)).unidentified_count, (await row(id)).auto_count]).toEqual([0, 3, 1]);
+
+    const a = (await (await call("/api/auto", { headers: await asUser() })).json()) as any;
+    expect([a.threshold, a.scores, a.people.map((p: any) => [p.display_name, p.faces.map((f: any) => f.face_id)])])
+      .toEqual([0.55, [0.62, 0.45], [["Kat", [strong]]]]);
+    const labels = (await (await call("/agent/faces/labels", { headers: await asAgent() })).json()) as any;
+    expect(labels.open.map((f: any) => f.face_id)).toContain(strong);
+
+    expect((await level(null)).status).toBe(200);
+    expect((await faceRow(strong)).status).toBe("suggested");
+    expect((await level(0.3)).status).toBe(400);
+    await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('amy@example.com', 'member', 0)").run();
+    expect((await level(0.6, "amy@example.com")).status).toBe(403);
+  });
+
+  it("an auto-tag is confirmed or rejected like a suggestion, one at a time or in bulk", async () => {
+    const kat = await withSamples("Kat", 3);
+    const id = await photo();
+    const f1 = await mkFace(id, { x: 0.1, status: "suggested", person_id: kat.id, match_score: 0.7 });
+    const f2 = await mkFace(id, { x: 0.4, status: "suggested", person_id: kat.id, match_score: 0.7 });
+    await E.DB.prepare("UPDATE faces SET match_basis = '{\"margin\":0.3}' WHERE id IN (?, ?)").bind(f1, f2).run();
+    await level(0.6);
+    expect((await act(f1, { action: "reject" })).status).toBe(200);
+    expect(await faceRow(f1)).toMatchObject({ status: "unknown", person_id: null });
+    const bulk = await call("/api/faces/bulk", json(await asUser(), { action: "confirm", face_ids: [f2] }));
+    expect(await bulk.json()).toEqual({ changed: 1 });
+    expect([(await row(id)).identified_count, (await row(id)).auto_count]).toEqual([1, 0]);
+  });
+});
+
+describe("captions", () => {
+  it("a typed caption is a locked user assertion; a new one replaces it; empty removes it; a note does not touch it", async () => {
+    const id = await photo();
+    const patch = async (body: unknown) => call(`/api/photos/${id}`, json(await asUser(), body, "PATCH"));
+    const caps = async () => ((await E.DB.prepare("SELECT value, locked FROM assertions WHERE subject_id = ? AND field = 'caption' AND status = 'accepted'").bind(id).all()) as any).results;
+    expect((await patch({ caption: " Lake trip " })).status).toBe(200);
+    expect(await caps()).toEqual([{ value: '"Lake trip"', locked: 1 }]);
+    await patch({ caption: "Lake trip, 1994" });
+    await patch({ note: "Kat at the lake" });
+    expect(await caps()).toEqual([{ value: '"Lake trip, 1994"', locked: 1 }]);
+    const d = (await (await call(`/api/photos/${id}`, { headers: await asUser() })).json()) as any;
+    expect(d.assertions.find((a: any) => a.field === "caption").value).toBe("Lake trip, 1994");
+    await patch({ caption: "" });
+    expect(await caps()).toEqual([]);
+    expect((await patch({ caption: "x".repeat(1001) })).status).toBe(400);
   });
 });
