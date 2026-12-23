@@ -65,3 +65,10 @@ def test_short_download_fails_with_retry(cfg, fake):
     assert len(f) == 1 and f[0]["retry"] is True
     assert not posted(fake, "/agent/photos")
 
+
+
+def test_upload_is_processed_as_its_batch_media(cfg, fake):
+    data = png()
+    add_upload(fake, data, media="slide")
+    JobRunner(cfg).poll_once()
+    assert posted(fake, "/agent/photos")[0]["media"] == "slide"

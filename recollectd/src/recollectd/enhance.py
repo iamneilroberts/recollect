@@ -17,9 +17,12 @@ BW_SAT = 0.06                # median saturation of lit pixels below this = blac
 LUM = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 
 
-def enhance(im: Image.Image) -> tuple[Image.Image, dict]:
-    """Returns the enhanced RGB image and the settings chosen for it."""
-    a = np.asarray(im.convert("RGB")).astype(np.float32) / 255 * SCANNER_GAIN
+def enhance(im: Image.Image, scanner: bool = True) -> tuple[Image.Image, dict]:
+    """Returns the enhanced RGB image and the settings chosen for it. scanner=False: the file did not come from this
+    scanner (slides, negatives), so its colour cast is not corrected."""
+    a = np.asarray(im.convert("RGB")).astype(np.float32) / 255
+    if scanner:
+        a = a * SCANNER_GAIN
     h, w, _ = a.shape
     inset = (slice(int(h * .03), max(int(h * .97), 1)), slice(int(w * .03), max(int(w * .97), 1)))
     inner = a[inset].reshape(-1, 3)  # statistics away from the print border
@@ -49,4 +52,6 @@ def enhance(im: Image.Image) -> tuple[Image.Image, dict]:
 
     params = {"v": VERSION, "bw": bool(bw), "sat": round(sat, 3), "lo": lo.round(3).tolist(),
               "hi": hi.round(3).tolist(), "median": round(median, 3), "gamma": round(gamma, 3)}
+    if not scanner:
+        params["scanner"] = False
     return Image.fromarray((a * 255 + .5).astype(np.uint8)), params

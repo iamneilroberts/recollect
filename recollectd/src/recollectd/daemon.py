@@ -8,12 +8,13 @@ import httpx
 from PIL import Image
 
 from recollectd.config import Config
+from recollectd.importer import Importer
 from recollectd.jobs import JobRunner
 from recollectd.stage0 import prepare
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif"}
 SWEEP_S = 2.0
 BACKOFF_CAP_S = 300.0
 
@@ -47,20 +48,29 @@ class Daemon:
                 continue
             self.handle(p)
 
+    def backoff(self, p: Path, err: Exception) -> None:
+        n = self.retry.get(p, (0, 0.0))[0] + 1
+        delay = min(BACKOFF_CAP_S, 2.0 ** n)
+        self.retry[p] = (n, self.clock() + delay)
+        log.error("%s: upload failed (%s); kept, retry in %.0fs", p.name, err, delay)
+
     def handle(self, p: Path) -> None:
         t0 = self.clock()
         try:
-            prep = prepare(p, self.cfg.work)
+            # the batch scanning at the file's time says what it holds (prints, negatives, slides...)
+            media = self.up.get_json(f"/agent/batches/active?at={int(p.stat().st_mtime * 1000)}").get("media") or "print"
+        except (httpx.HTTPError, UploadError, ValueError) as e:
+            self.backoff(p, e)
+            return
+        try:
+            prep = prepare(p, self.cfg.work, media)
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.UnidentifiedImageError) as e:
             self.reject(p, e)
             return
         try:
             pid = self.up.upload(prep, p.name, p.stat().st_mtime)
         except (httpx.HTTPError, UploadError, KeyError, ValueError) as e:
-            n = self.retry.get(p, (0, 0.0))[0] + 1
-            delay = min(BACKOFF_CAP_S, 2.0 ** n)
-            self.retry[p] = (n, self.clock() + delay)
-            log.error("%s: upload failed (%s); kept, retry in %.0fs", p.name, e, delay)
+            self.backoff(p, e)
             return
         web_b, thumb_b = prep.web.stat().st_size, prep.thumb.stat().st_size
         p.unlink()
@@ -91,4 +101,6 @@ def main() -> None:
     logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = Config.from_env()
     JobRunner(cfg).start()
+    if cfg.import_dir and cfg.import_batch:  # a folder of existing scans or photos, kept importing (#32)
+        Importer(cfg, cfg.import_batch).start(cfg.import_dir)
     Daemon(cfg).run()

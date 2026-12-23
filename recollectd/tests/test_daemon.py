@@ -21,11 +21,13 @@ def test_happy_path_deletes_inbox_file_and_sends_headers(cfg, fake):
     p = make_scan(cfg)
     run(cfg)
     assert not p.exists()
-    assert [(m, u) for m, u, *_ in fake.requests] == [
+    reqs = [(m, u) for m, u, *_ in fake.requests]
+    assert reqs[0][1].startswith("/agent/batches/active?at=")  # what the scanning batch holds
+    assert reqs[1:] == [
         ("POST", "/agent/photos"), ("PUT", "/agent/photos/01TEST/original"),
         ("PUT", "/agent/photos/01TEST/web"), ("PUT", "/agent/photos/01TEST/thumb"),
         ("POST", "/agent/photos/01TEST/complete")]
-    h = fake.requests[0][2]
+    h = fake.requests[1][2]
     assert h["CF-Access-Client-Id"] == "cid.access"
     assert h["CF-Access-Client-Secret"] == "csecret"
     assert h["Authorization"] == "Bearer akey"
@@ -51,14 +53,14 @@ def test_existing_ready_deletes_without_reupload(cfg, fake):
     p = make_scan(cfg)
     run(cfg)
     assert not p.exists()
-    assert [m for m, *_ in fake.requests] == ["POST"]
+    assert [m for m, *_ in fake.requests] == ["GET", "POST"]
 
 
 def test_undecodable_file_moves_to_rejected(cfg, fake):
     cfg.inbox.mkdir(parents=True)
     (cfg.inbox / "bad.png").write_bytes(b"not an image")
     run(cfg)
-    assert (cfg.inbox / "rejected" / "bad.png").exists() and not fake.requests
+    assert (cfg.inbox / "rejected" / "bad.png").exists() and not [r for r in fake.requests if r[0] != "GET"]
 
 
 def test_size_change_between_sweeps_is_not_processed(cfg, fake):
@@ -96,6 +98,15 @@ def test_upload_sends_scanned_at_and_rotation(cfg, fake):
     p = make_scan(cfg)
     os.utime(p, (1_700_000_000, 1_700_000_000))
     run(cfg)
-    body = json.loads(fake.requests[0][3])
+    body = json.loads(next(r[3] for r in fake.requests if r[1] == "/agent/photos"))
     assert body["scanned_at"] == 1_700_000_000_000
     assert body["rotation"] in (0, 90, 180, 270)
+
+
+def test_scan_is_processed_as_the_scanning_batch_media(cfg, fake):
+    import json
+    fake.media = "negative"
+    make_scan(cfg)
+    run(cfg)
+    body = json.loads(next(r[3] for r in fake.requests if r[1] == "/agent/photos"))
+    assert body["media"] == "negative" and body["enhance"]["negative"] == "color" and body["back_score"] is None

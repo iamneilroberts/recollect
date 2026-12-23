@@ -1,20 +1,24 @@
-"""Stage 0: decode, find the print by columns, write web + thumb. The original is the scan file as is."""
+"""Stage 0: decode, find the print by columns, write web + thumb. The original is the scan file as is.
+A batch's media (#5, #6) picks how the copies are made: see media.py."""
 import hashlib
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
+from recollectd.backs import back_score
 from recollectd.enhance import enhance
+from recollectd.exif import camera_facts
+from recollectd.media import crop_slide, heic_to_jpeg, invert_negative
 from recollectd.rotate import detect_rotation
 
 log = logging.getLogger("recollectd")
 
 MIN_BOX_FRACTION = 0.20
-EXT = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg", ".tif": "tif", ".tiff": "tif"}
-CONTENT_TYPE = {"png": "image/png", "jpg": "image/jpeg", "tif": "image/tiff"}
+EXT = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg", ".tif": "tif", ".tiff": "tif", ".heic": "heic", ".heif": "heic"}
+CONTENT_TYPE = {"png": "image/png", "jpg": "image/jpeg", "tif": "image/tiff", "heic": "image/heic"}
 MARGIN_IN = 0.05
 DEFAULT_DPI = 300
 
@@ -35,6 +39,9 @@ class Prepared:
     print_h_in: float | None
     enhance: dict | None = None  # settings used for the copies; None = copies not enhanced
     rotation: int = 0  # clockwise degrees that make the print upright (auto)
+    media: str = "print"
+    facts: dict | None = None  # camera details of a digital photo (exif.camera_facts)
+    back_score: float | None = None  # how much a print scan looks like a print's back (backs.py)
 
 
 def _dpi(im: Image.Image) -> int | None:
@@ -86,30 +93,52 @@ def make_derivatives(im: Image.Image, web: Path, thumb: Path) -> None:
         c.save(path, "WEBP", quality=85)
 
 
-def prepare(src: Path, work_root: Path) -> Prepared:
+def prepare(src: Path, work_root: Path, media: str = "print") -> Prepared:
     """Raises on undecodable input (caller moves it to rejected/)."""
     data = src.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
-    with Image.open(src) as im:
+    ext = EXT[src.suffix.lower()]
+    d = work_root / sha
+    d.mkdir(parents=True, exist_ok=True)
+    decoded = heic_to_jpeg(src, d / "decoded.jpg") if ext == "heic" else src
+    with Image.open(decoded) as im:
         im.load()
-        im = to_8bit(im)
-        dpi = _dpi(im)
+        digital = media == "digital"
+        facts = camera_facts(im) if digital else None
+        # a camera's turn flag: the copies are made upright (libheif already turned a HEIC)
+        if digital and ext != "heic":
+            im = ImageOps.exif_transpose(im)
+        im = to_8bit(im)  # 16-bit scans are scaled, not clipped (every media kind)
+        dpi = None if digital else _dpi(im)
         w, h = im.size
-        cropped = crop_to_print(im, dpi)
-        d = work_root / sha
-        d.mkdir(parents=True, exist_ok=True)
+        if media in ("print", "document"):
+            cropped = crop_to_print(im, dpi)
+        elif media == "slide":
+            cropped = crop_slide(im)
+        else:
+            cropped = im
+        neg = None
+        if media in ("negative", "negative_bw"):
+            cropped, neg = invert_negative(cropped, color=media == "negative")
         cw, ch = cropped.size
-        rotation = detect_rotation(cropped)  # before enhancement, on the plain crop
-        try:
-            copy_src, params = enhance(cropped)
-        except Exception as e:  # enhancement must never block an upload
-            log.warning("%s: enhancement failed (%s); plain copies", src.name, e)
-            copy_src, params = cropped, None
+        rotation = 0 if digital else detect_rotation(cropped)  # before enhancement, on the plain crop
+        params = None
+        copy_src = cropped
+        if not digital:  # a digital photo is shown as the camera made it
+            try:
+                copy_src, params = enhance(cropped, scanner=media in ("print", "document"))
+            except Exception as e:  # enhancement must never block an upload
+                log.warning("%s: enhancement failed (%s); plain copies", src.name, e)
+        if neg:
+            params = {**(params or {}), **neg}
         make_derivatives(copy_src, d / "web.webp", d / "thumb.webp")
+        score = back_score(cropped) if media == "print" else None
+    if decoded != src:
+        decoded.unlink(missing_ok=True)
     return Prepared(
         dir=d, original=src, web=d / "web.webp", thumb=d / "thumb.webp",
-        ext=EXT[src.suffix.lower()], sha256=sha, bytes=len(data), width=w, height=h, dpi=dpi,
+        ext=ext, sha256=sha, bytes=len(data), width=w, height=h, dpi=dpi,
         print_w_in=round(cw / dpi, 3) if dpi else None,
         print_h_in=round(ch / dpi, 3) if dpi else None,
-        enhance=params, rotation=rotation,
+        enhance=params, rotation=rotation, media=media, facts=facts, back_score=score,
     )

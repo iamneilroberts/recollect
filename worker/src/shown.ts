@@ -66,7 +66,8 @@ export function resolve(rows: AssertionRow[]): Map<string, Record<string, Shown>
   for (const r of rows) {
     const k = `${r.subject_id}|${r.field}`;
     keep(win, k, r);
-    if (r.source === "claude") keep(ai, k, r);
+    // a value that can narrow the batch's guess: the AI's, or a camera's clock (source 'rule', #6), which ranks above it
+    if (r.source === "claude" || r.source === "rule") keep(ai, k, r);
     if (r.field === "date_earliest" || r.field === "date_latest") keep(bySource, `${k}|${r.source}`, r);
   }
   const isBatch = (r: AssertionRow | undefined) => !!r && r.source === "batch_context" && !r.locked;

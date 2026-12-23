@@ -4,13 +4,14 @@ import { queueMatch } from "./faces";
 import { type Priors, sha256Hex, validatePriors } from "./priors";
 import { markStale, withListFields } from "./shown";
 import { getPlace, Linker } from "./records";
+import { isMedia } from "./ingest";
 import { newId } from "./ulid";
 import { notHidden, unseenIds } from "./visibility";
 
 export type HEnv = { Bindings: Env; Variables: { email: string; role: string } };
 
 type BatchRow = {
-  id: string; title: string; context: string; physical_source: string | null;
+  id: string; title: string; context: string; physical_source: string | null; media: string;
   priors: string | null; priors_status: string; created_by: string; created_at: number; updated_at: number;
 };
 
@@ -82,12 +83,13 @@ const MAX_CONTEXT = 10000;
 const okTitle = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= 200;
 const okSource = (v: unknown) => v === null || v === undefined || (typeof v === "string" && v.length <= 200);
 const okContext = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_CONTEXT;
+const okMedia = (v: unknown) => v === undefined || isMedia(v); // what the batch holds (#5, #6)
 
 export const batches = new Hono<HEnv>();
 
 batches.get("/", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT b.id, b.title, b.physical_source, b.priors_status, b.created_at,
+    `SELECT b.id, b.title, b.physical_source, b.media, b.priors_status, b.created_at,
             EXISTS (SELECT 1 FROM batch_activations a WHERE a.batch_id = b.id AND a.stopped_at IS NULL) AS active,
             (SELECT COUNT(*) FROM photos p WHERE p.batch_id = b.id AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}) AS photo_count
      FROM batches b ORDER BY (b.id = 'unsorted'), b.created_at DESC, b.id DESC`,
@@ -97,7 +99,7 @@ batches.get("/", async (c) => {
 
 batches.post("/", async (c) => {
   const b: any = await c.req.json().catch(() => null);
-  if (!b || !okTitle(b.title) || !(b.context === undefined || okContext(b.context)) || !okSource(b.physical_source))
+  if (!b || !okTitle(b.title) || !(b.context === undefined || okContext(b.context)) || !okSource(b.physical_source) || !okMedia(b.media))
     return c.json({ error: "invalid body" }, 400);
   const id = newId();
   const now = Date.now();
@@ -105,8 +107,8 @@ batches.post("/", async (c) => {
   const parse = context.trim() !== "";
   const stmts = [
     c.env.DB.prepare(
-      "INSERT INTO batches (id, title, context, physical_source, priors_status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).bind(id, b.title.trim(), context, b.physical_source ?? null, parse ? "parsing" : "none", c.get("email"), now, now),
+      "INSERT INTO batches (id, title, context, physical_source, media, priors_status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(id, b.title.trim(), context, b.physical_source ?? null, b.media ?? "print", parse ? "parsing" : "none", c.get("email"), now, now),
   ];
   if (parse) stmts.push(await parseStatement(c.env.DB, id, context, c.get("email")));
   await c.env.DB.batch(stmts);
@@ -142,7 +144,7 @@ batches.patch("/:id", async (c) => {
   const b: any = await c.req.json().catch(() => null);
   if (!b || typeof b !== "object" ||
       !(b.title === undefined || okTitle(b.title)) || !(b.context === undefined || okContext(b.context)) ||
-      !okSource(b.physical_source)) return c.json({ error: "invalid body" }, 400);
+      !okSource(b.physical_source) || !okMedia(b.media)) return c.json({ error: "invalid body" }, 400);
 
   let priors: Priors | null | undefined; // undefined = not touched
   if (b.priors !== undefined) {
@@ -157,6 +159,7 @@ batches.patch("/:id", async (c) => {
   const email = c.get("email");
   if (b.title !== undefined) set("title", b.title.trim());
   if (b.physical_source !== undefined) set("physical_source", b.physical_source);
+  if (b.media !== undefined && b.media !== cur.media) set("media", b.media); // applies to scans from now on
   const context: string = b.context ?? cur.context;
   if (b.context !== undefined && b.context !== cur.context) set("context", b.context);
   const contextChanged = context !== cur.context;
@@ -218,9 +221,12 @@ batches.get("/:id/photos", async (c) => {
   if (!(await getBatchRow(c.env.DB, id))) return c.json({ error: "not found" }, 404);
   const { results } = await c.env.DB.prepare(
     `SELECT id, seq, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, back_of,
-            faces_total, identified_count, unidentified_count, ignored_count, note, note_status, enrich_status
+            faces_total, identified_count, unidentified_count, ignored_count, note, note_status, enrich_status, back_suggest, back_auto
      FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 AND ${notHidden("photos")} ORDER BY seq DESC LIMIT 500`,
-  ).bind(id).all<{ id: string }>();
+  ).bind(id).all<{ id: string; back_suggest: string | null }>();
+  // a suggested front hidden from this user is as if unknown (#4, #17)
+  const unseen = await unseenIds(c.env.DB, results.map((r) => r.back_suggest).filter((x): x is string => !!x), c.get("email"), c.get("role"));
+  for (const r of results) if (r.back_suggest && unseen.has(r.back_suggest)) r.back_suggest = null;
   return c.json({ photos: await withListFields(c.env.DB, results) });
 });
 

@@ -13,7 +13,7 @@ import { buildXmp, withXmp, type XmpMeta } from "./xmp";
 import { isSensitive, notFlagged } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
-const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff" };
+const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff", heic: "image/heic" };
 
 /** List items for these ids (in this order), with their year range. */
 async function items(db: D1Database, ids: string[]) {

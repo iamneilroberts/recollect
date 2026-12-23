@@ -21,6 +21,8 @@ Fields (output only these; a field you have no opinion on gets value null):
 
 Every field has value, confidence (0 to 1) and evidence (short reasons: what you saw or which supplied fact you used). Give evidence for every date and place.
 
+Media: a photo with `media` is not a print scan. `digital`: taken with a digital camera or phone (no print border, film or back to read; a `known` date with source `rule` comes from the camera's clock and is good evidence). `negative`, `negative_bw`, `slide`: film, shown to you already turned positive. `document`: a letter, certificate, clipping or other paper: transcribe its text into visible_text, give its date if written, caption and describe it as a document, and give null for setting, scene, occasion and tags.
+
 Records: `records` holds the place and event records the photos are linked to (a place's address, aliases and notes; an event's dates, place and notes). Use them as facts about that place or event, for example an event's dates to narrow a photo's date range.
 
 Known values: `known` holds what the archive shows now for a field, with its source. A value with `locked: true` was confirmed by a person: it is a fact. Do not contradict it, and give value null for that field. Unlocked known values may be improved.
