@@ -9,7 +9,6 @@ photos, negatives, slides, documents) decides how each file is processed.
     uv run python -m recollectd.importer ~/Pictures/2009 --batch <batch id> [--watch]
 """
 import argparse
-import hashlib
 import logging
 import os
 import shutil
@@ -26,12 +25,14 @@ import httpx
 from PIL import Image
 
 from recollectd.config import Config
-from recollectd.stage0 import EXT, prepare
+from recollectd.media import ToolMissing
+from recollectd.stage0 import EXT, prepare, sha256_file
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
 SKIP_DIRS = {"__MACOSX", "@eaDir", "rejected"}
 QUIET_S = 10.0  # a file changed this recently may still be being written
+MAX_FILE = 95_000_000  # the Worker takes an original in one request of at most 100 MB
 RETRIES = 3
 WATCH_S = 30.0
 UNREADABLE = (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.UnidentifiedImageError)
@@ -44,6 +45,7 @@ class Item:
     size: int
     mtime: float
     fetch: Callable[[Path], Path]  # gives a local path to read (extracts a zip member into the given folder)
+    changed: float = 0.0  # when the file on disk last changed (a zip member: the zip's), for the quiet check
 
 
 @dataclass
@@ -63,21 +65,35 @@ def _wanted(p: Path) -> bool:
     return p.suffix.lower() in EXT and not p.name.startswith(".")
 
 
+class TooBig(ValueError):
+    pass
+
+
 def _zip_items(z: Path) -> list[Item]:
     out = []
-    with zipfile.ZipFile(z) as zf:
-        for info in zf.infolist():
-            name = Path(info.filename).name  # never the member's folders: a zip cannot write outside the work folder
-            if info.is_dir() or not _wanted(Path(name)) or any(part in SKIP_DIRS for part in Path(info.filename).parts):
-                continue
+    try:
+        changed = z.stat().st_mtime
+        with zipfile.ZipFile(z) as zf:
+            for info in zf.infolist():
+                name = Path(info.filename).name  # never the member's folders: a zip cannot write outside the work folder
+                if info.is_dir() or not _wanted(Path(name)) or any(part in SKIP_DIRS for part in Path(info.filename).parts):
+                    continue
 
-            def fetch(dest_dir: Path, member=info.filename, name=name) -> Path:
-                dest = dest_dir / name
-                with zipfile.ZipFile(z) as zf2, zf2.open(member) as fin, open(dest, "wb") as fout:
-                    shutil.copyfileobj(fin, fout)
-                return dest
-            out.append(Item(f"{z.resolve()}!{info.filename}", name, info.file_size,
-                            time.mktime(info.date_time + (0, 0, -1)), fetch))
+                def fetch(dest_dir: Path, member=info.filename, name=name) -> Path:
+                    dest = dest_dir / name
+                    n = 0  # the cap holds while copying, whatever size the zip claims
+                    with zipfile.ZipFile(z) as zf2, zf2.open(member) as fin, open(dest, "wb") as fout:
+                        for chunk in iter(lambda: fin.read(1 << 20), b""):
+                            n += len(chunk)
+                            if n > MAX_FILE:
+                                raise TooBig(f"bigger than {MAX_FILE // 1_000_000} MB")
+                            fout.write(chunk)
+                    return dest
+                out.append(Item(f"{z.resolve()}!{info.filename}", name, info.file_size,
+                                time.mktime(info.date_time + (0, 0, -1)), fetch, changed))
+    except (zipfile.BadZipFile, OSError) as e:
+        log.warning("%s: not a readable zip (%s); skipped", z.name, e)
+        return []
     return out
 
 
@@ -85,7 +101,7 @@ def find_items(root: Path) -> list[Item]:
     """Every image under root (or in the zip), and in any zip inside it, sorted by path."""
     if root.is_file():
         return _zip_items(root) if root.suffix.lower() == ".zip" else (
-            [Item(str(root.resolve()), root.name, root.stat().st_size, root.stat().st_mtime, lambda _d, p=root: p)]
+            [Item(str(root.resolve()), root.name, root.stat().st_size, root.stat().st_mtime, lambda _d, p=root: p, root.stat().st_mtime)]
             if _wanted(root) else [])
     out = []
     for p in sorted(root.rglob("*")):
@@ -96,7 +112,7 @@ def find_items(root: Path) -> list[Item]:
             out.extend(_zip_items(p))
         elif _wanted(p):
             st = p.stat()
-            out.append(Item(str(p.resolve()), p.name, st.st_size, st.st_mtime, lambda _d, p=p: p))
+            out.append(Item(str(p.resolve()), p.name, st.st_size, st.st_mtime, lambda _d, p=p: p, st.st_mtime))
     return out
 
 
@@ -131,7 +147,7 @@ class Importer:
         b = self.batch()
         media = b.get("media") or "print"
         now = self.clock()
-        todo = [it for it in find_items(root) if now - it.mtime >= quiet_s and not self._done(it)]
+        todo = [it for it in find_items(root) if now - it.changed >= quiet_s and not self._done(it)]
         n = Counts()
         if todo:
             log.info("importing %d files from %s into '%s' (%s)", len(todo), root, b["title"], media)
@@ -153,9 +169,17 @@ class Importer:
         return n
 
     def _one(self, it: Item, media: str, tmp: Path) -> str:
+        if it.size > MAX_FILE:
+            log.warning("%s: bigger than %d MB, the most one photo can be", it.name, MAX_FILE // 1_000_000)
+            self._record(it, "", None)  # not tried again unless the file changes
+            return "unreadable"
         try:
             path = it.fetch(tmp)
-            sha = hashlib.sha256(path.read_bytes()).hexdigest()
+            sha = sha256_file(path)
+        except TooBig as e:
+            log.warning("%s: %s", it.name, e)
+            self._record(it, "", None)
+            return "unreadable"
         except OSError as e:
             log.warning("%s: could not read (%s)", it.name, e)
             return "failed"
@@ -166,6 +190,9 @@ class Importer:
             return "already"
         try:
             prep = prepare(path, tmp / "work", media)
+        except ToolMissing as e:
+            log.warning("%s: %s", it.name, e)
+            return "failed"  # tried again next run, once the program is installed
         except UNREADABLE as e:
             log.warning("%s: not a readable image (%s)", it.name, e)
             self._record(it, sha, None)  # not tried again unless the file changes

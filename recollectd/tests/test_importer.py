@@ -80,3 +80,28 @@ def test_unknown_batch_is_refused(cfg, fake, tmp_path, monkeypatch, capsys):
     assert main([str(tmp_path / "lib"), "--batch", "NOPE"]) == 2
     assert "no batch NOPE" in capsys.readouterr().err
     assert not photo_posts(fake)
+
+
+def test_bad_zips_are_skipped_and_big_members_refused(cfg, fake, tmp_path, monkeypatch):
+    import recollectd.importer as importer
+    lib = tmp_path / "lib"
+    img(lib / "ok.jpg", (1, 2, 3))
+    (lib / "broken.zip").write_bytes(b"PK not really a zip")
+    big = tmp_path / "big.png"
+    Image.frombytes("RGB", (200, 200), os.urandom(120000)).save(big)  # noise: about 120 kB
+    with zipfile.ZipFile(lib / "album.zip", "w") as z:
+        z.write(big, "big.png")
+    monkeypatch.setattr(importer, "MAX_FILE", 50_000)  # bigger than ok.jpg, smaller than big.png
+    n = Importer(cfg, "B1").run_once(lib)
+    assert (n.added, n.unreadable, n.failed) == (1, 1, 0)
+
+
+def test_a_zip_still_being_written_waits_for_the_quiet_time(cfg, fake, tmp_path):
+    src = img(tmp_path / "c.jpg", (0, 0, 200))
+    (tmp_path / "scans").mkdir()
+    with zipfile.ZipFile(tmp_path / "scans" / "new.zip", "w") as z:
+        z.writestr(zipfile.ZipInfo("c.jpg", date_time=(2001, 1, 1, 0, 0, 0)), src.read_bytes())  # an old member date
+    now = time.time()
+    os.utime(tmp_path / "scans" / "new.zip", (now, now))
+    assert Importer(cfg, "B1", clock=lambda: now + 2).run_once(tmp_path / "scans", quiet_s=10).added == 0
+    assert Importer(cfg, "B1", clock=lambda: now + 20).run_once(tmp_path / "scans", quiet_s=10).added == 1

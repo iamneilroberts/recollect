@@ -26,7 +26,7 @@ import { isStarred, starsApi } from "./stars";
 import { recordsApi } from "./records";
 import { notesAgent, notesApi } from "./remember";
 import { publicShares } from "./sharepage";
-import { withListFields } from "./shown";
+import { markStale, withListFields } from "./shown";
 import { newId } from "./ulid";
 import { exportImg, originalResponse, viewingApi } from "./viewing";
 import { galleriesApi } from "./galleries";
@@ -390,7 +390,7 @@ app.patch("/api/photos/:id", async (c) => {
   const id = c.req.param("id");
   const b: any = await c.req.json().catch(() => null);
   if (!ID_RE.test(id)) return c.json({ error: "not found" }, 404);
-  const photo = await c.env.DB.prepare("SELECT id, batch_id, rotation, rotation_source, note FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string; rotation: number; rotation_source: string | null; note: string | null }>();
+  const photo = await c.env.DB.prepare("SELECT id, batch_id, rotation, rotation_source, note, back_of FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string; rotation: number; rotation_source: string | null; note: string | null; back_of: string | null }>();
   if (!photo) return c.json({ error: "not found" }, 404);
   if (!b || typeof b !== "object" ||
       !(b.rotation === undefined || ROTATIONS.includes(b.rotation)) ||
@@ -426,6 +426,9 @@ app.patch("/api/photos/:id", async (c) => {
   const note = b.note === undefined ? undefined : (b.note ?? "").trim() || null;
   const stmts: D1PreparedStatement[] = [];
   if (sets.length) stmts.push(c.env.DB.prepare(`UPDATE photos SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id));
+  // the front that lost this back and the one that gained it were read without it: both can learn more (#4)
+  const fronts = b.back_of === undefined || b.back_of === photo.back_of ? [] : [photo.back_of, b.back_of].filter((f): f is string => !!f);
+  if (fronts.length) stmts.push(markStale(c.env.DB, "id IN (SELECT value FROM json_each(?))", JSON.stringify(fronts)));
   if (b.rotation !== undefined && (b.rotation !== photo.rotation || photo.rotation_source !== "user")) stmts.push(queueFaces(c.env.DB, id));
   if (note !== undefined && note !== photo.note) stmts.push(...(await noteStatements(c.env.DB, id, note, c.get("email"))));
   // a caption a person typed is a locked 'user' assertion; a new one replaces it, an empty one removes it

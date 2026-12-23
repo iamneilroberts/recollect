@@ -84,7 +84,7 @@ if ! "$SYSTEMCTL" --user show-environment >/dev/null 2>&1; then
 fi
 [ "$missing" = 1 ] && [ "$DRY" = 0 ] && die "Fix the items above, then run this again."
 command -v scanimage >/dev/null 2>&1 || say "  optional: scanimage not found (only needed for the scanner loop; skipping that is fine)."
-command -v heif-convert >/dev/null 2>&1 || say "  optional: heif-convert not found (only needed to import iPhone HEIC photos)."
+command -v heif-convert >/dev/null 2>&1 || say "  optional: heif-convert not found. It is needed to import iPhone HEIC photos (they wait in the folder until it is there). Install: sudo apt install libheif-examples"
 [ -f "$EXAMPLE" ] || die "Missing $EXAMPLE; is this a full Recollect checkout?"
 
 # --- 2. python deps ---------------------------------------------------------

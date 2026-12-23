@@ -40,7 +40,8 @@ def test_digital_photo_reads_camera_details_and_skips_print_fixes(tmp_path):
 
 
 def test_scans_ignore_exif_and_reset_clocks_are_dropped(tmp_path):
-    assert prepare(camera_jpeg(tmp_path / "a.jpg"), tmp_path / "w").facts is None  # print: scanner dates are not the photo's
+    # print: scanner dates are not the photo's; a position is kept so the Worker can keep it in the vault
+    assert prepare(camera_jpeg(tmp_path / "a.jpg"), tmp_path / "w").facts == {"gps_lat": 41.5, "gps_lon": -73.26}
     p = prepare(camera_jpeg(tmp_path / "b.jpg", date="1970:01:01 00:00:00"), tmp_path / "w", "digital")
     assert "taken_at" not in p.facts and p.facts["camera"]
 
@@ -99,3 +100,19 @@ def test_heic_is_decoded_with_libheif_and_kept_as_the_original(tmp_path):
     assert p.ext == "heic" and p.original == heic and p.bytes == heic.stat().st_size
     assert p.facts["taken_at"] == "2009-07-04T14:03:11"
     assert not (p.dir / "decoded.jpg").exists()
+
+
+def test_missing_heif_convert_is_retryable_not_unreadable(tmp_path, monkeypatch, cfg, fake):
+    import recollectd.media as media
+    from recollectd.daemon import Daemon
+
+    def gone(*a, **k):
+        raise FileNotFoundError("heif-convert")
+    monkeypatch.setattr(media.subprocess, "run", gone)
+    with pytest.raises(media.ToolMissing):
+        prepare(camera_jpeg(tmp_path / "IMG_1.HEIC"), tmp_path / "w", "digital")
+    cfg.inbox.mkdir(parents=True)
+    p = camera_jpeg(cfg.inbox / "IMG_2.heic")
+    d = Daemon(cfg, clock=lambda: 0.0)
+    d.sweep(); d.sweep()
+    assert p.exists() and not (cfg.inbox / "rejected").exists()  # kept for a retry once it is installed

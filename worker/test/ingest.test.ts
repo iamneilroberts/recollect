@@ -167,3 +167,66 @@ describe("pairing backs (#4)", () => {
     expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM photos WHERE back_of = ?").bind(front).first()).n).toBe(1);
   });
 });
+
+describe("downloads never carry the camera's GPS (lane K review)", () => {
+  const cat = (...p: ArrayLike<number>[]) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length; } return o; };
+  /** A JPEG whose Exif has Orientation 6 and a GPS IFD (GPSLatitudeRef "N"). Little-endian TIFF. */
+  function jpegWithGps() {
+    const t = new Uint8Array(56), dv = new DataView(t.buffer);
+    t.set([0x49, 0x49, 0x2a, 0]); dv.setUint32(4, 8, true); dv.setUint16(8, 2, true);
+    dv.setUint16(10, 0x0112, true); dv.setUint16(12, 3, true); dv.setUint32(14, 1, true); dv.setUint16(18, 6, true);
+    dv.setUint16(22, 0x8825, true); dv.setUint16(24, 4, true); dv.setUint32(26, 1, true); dv.setUint32(30, 38, true);
+    dv.setUint16(38, 1, true); dv.setUint16(40, 1, true); dv.setUint16(42, 2, true); dv.setUint32(44, 2, true); t.set([0x4e, 0], 48);
+    const len = 2 + 6 + t.length;
+    return cat([0xff, 0xd8, 0xff, 0xe1, len >> 8, len & 0xff], new TextEncoder().encode("Exif\0\0"), t, [0xff, 0xdb, 0, 4, 0, 0, 0xff, 0xd9]);
+  }
+  const has = (b: Uint8Array, seq: number[]) => b.some((_, i) => seq.every((v, j) => b[i + j] === v));
+
+  async function stored(ext: string, original: Uint8Array, extra: Record<string, unknown>) {
+    const b = await newBatch({ media: "digital" });
+    const h = await asAgent();
+    const { id } = (await (await call("/agent/photos", json(h, {
+      sha256: await sha(original), ext, bytes: original.length, width: 10, height: 10, source_name: `x.${ext}`, batch_id: b, ...extra,
+    }))).json()) as any;
+    const web = new TextEncoder().encode("the web copy");
+    for (const [kind, ct, body] of [["original", ext === "heic" ? "image/heic" : "image/jpeg", original], ["web", "image/webp", web], ["thumb", "image/webp", web]] as const)
+      await call(`/agent/photos/${id}/${kind}`, { method: "PUT", body, headers: { ...h, "Content-Type": ct, "Content-Length": String(body.length) } });
+    await call(`/agent/photos/${id}/complete`, { method: "POST", headers: h });
+    return id as string;
+  }
+
+  it("a JPEG download drops the GPS block and keeps the turn flag; the original in R2 is unchanged", async () => {
+    const jpg = jpegWithGps();
+    const id = await stored("jpg", jpg, { gps_lat: 41.5, gps_lon: -73.26 });
+    const r = await call(`/img/original/${id}`, { headers: await asUser() });
+    expect(r.status).toBe(200);
+    const out = new Uint8Array(await r.arrayBuffer());
+    expect(has(jpg, [0x25, 0x88])).toBe(true);
+    expect(has(out, [0x25, 0x88]) || has(out, [0x88, 0x25])).toBe(false); // no GPS IFD pointer either byte order
+    expect(has(out, [0x01, 0x12, 0x00, 0x03])).toBe(true); // Orientation kept
+    expect(new TextDecoder().decode(out)).toContain("http://ns.adobe.com/xap/1.0/");
+    expect(new Uint8Array(await (await E.BUCKET.get(`originals/${id}.jpg`)).arrayBuffer())).toEqual(jpg);
+  });
+
+  it("a HEIC with a position leaves as the web copy, never its own bytes", async () => {
+    const heic = new TextEncoder().encode("....ftypheic raw camera file");
+    const id = await stored("heic", heic, { gps_lat: 41.5, gps_lon: -73.26 });
+    const r = await call(`/img/original/${id}`, { headers: await asUser() });
+    expect(r.headers.get("Content-Type")).toBe("image/webp");
+    expect(r.headers.get("X-Recollect-Copy")).toContain("position");
+    expect(await r.text()).toBe("the web copy");
+    const plain = await stored("heic", new TextEncoder().encode("....ftypheic no position"), {});
+    expect(await (await call(`/img/original/${plain}`, { headers: await asUser() })).text()).toBe("....ftypheic no position");
+  });
+});
+
+it("moving a back marks both fronts as able to learn more", async () => {
+  const b = await newBatch();
+  const f1 = await makePhoto(b, { back_score: 0 });
+  const back = await makePhoto(b, { back_score: 0.97 });
+  const f2 = await makePhoto(b, { back_score: 0 });
+  await E.DB.prepare("UPDATE photos SET enrich_status = 'done', enrich_stale = 0 WHERE id IN (?, ?)").bind(f1, f2).run();
+  await call(`/api/photos/${back}`, json(await asUser(), { back_of: f2 }, "PATCH"));
+  const st = (id: string) => E.DB.prepare("SELECT enrich_stale FROM photos WHERE id = ?").bind(id).first("enrich_stale");
+  expect([await st(f1), await st(f2)]).toEqual([1, 1]);
+});

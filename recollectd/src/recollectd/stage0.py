@@ -93,10 +93,20 @@ def make_derivatives(im: Image.Image, web: Path, thumb: Path) -> None:
         c.save(path, "WEBP", quality=85)
 
 
+def sha256_file(path: Path) -> str:
+    """Read in chunks: a file is never held in memory whole just to hash it."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def prepare(src: Path, work_root: Path, media: str = "print") -> Prepared:
-    """Raises on undecodable input (caller moves it to rejected/)."""
-    data = src.read_bytes()
-    sha = hashlib.sha256(data).hexdigest()
+    """Raises on undecodable input (caller moves it to rejected/), and media.ToolMissing when a needed program is
+    not installed (caller keeps the file and tries again)."""
+    size = src.stat().st_size
+    sha = sha256_file(src)
     ext = EXT[src.suffix.lower()]
     d = work_root / sha
     d.mkdir(parents=True, exist_ok=True)
@@ -104,7 +114,9 @@ def prepare(src: Path, work_root: Path, media: str = "print") -> Prepared:
     with Image.open(decoded) as im:
         im.load()
         digital = media == "digital"
-        facts = camera_facts(im) if digital else None
+        facts = camera_facts(im)
+        if not digital:  # a scan's dates are the scanner's; a position is kept anyway, so it never leaves the vault
+            facts = {k: v for k, v in facts.items() if k.startswith("gps_")} or None
         # a camera's turn flag: the copies are made upright (libheif already turned a HEIC)
         if digital and ext != "heic":
             im = ImageOps.exif_transpose(im)
@@ -137,7 +149,7 @@ def prepare(src: Path, work_root: Path, media: str = "print") -> Prepared:
         decoded.unlink(missing_ok=True)
     return Prepared(
         dir=d, original=src, web=d / "web.webp", thumb=d / "thumb.webp",
-        ext=ext, sha256=sha, bytes=len(data), width=w, height=h, dpi=dpi,
+        ext=ext, sha256=sha, bytes=size, width=w, height=h, dpi=dpi,
         print_w_in=round(cw / dpi, 3) if dpi else None,
         print_h_in=round(ch / dpi, 3) if dpi else None,
         enhance=params, rotation=rotation, media=media, facts=facts, back_score=score,

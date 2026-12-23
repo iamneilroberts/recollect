@@ -9,6 +9,7 @@ from PIL import Image
 
 from recollectd.config import Config
 from recollectd.importer import Importer
+from recollectd.media import ToolMissing
 from recollectd.jobs import JobRunner
 from recollectd.stage0 import prepare
 from recollectd.uploader import UploadError, Uploader
@@ -64,6 +65,9 @@ class Daemon:
             return
         try:
             prep = prepare(p, self.cfg.work, media)
+        except ToolMissing as e:
+            self.backoff(p, e)
+            return
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.UnidentifiedImageError) as e:
             self.reject(p, e)
             return

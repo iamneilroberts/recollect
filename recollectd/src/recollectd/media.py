@@ -7,6 +7,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+class ToolMissing(Exception):
+    """A program the homelab needs is not installed. Not the file's fault: it is kept and tried again."""
+
+
 MEDIA = ("print", "digital", "negative", "negative_bw", "slide", "document")
 LUM = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 LEVELS_PCT = (0.5, 99.5)
@@ -68,7 +72,7 @@ def heic_to_jpeg(src: Path, dest: Path) -> Path:
     try:
         subprocess.run(["heif-convert", "-q", "95", str(src), str(dest)], check=True, capture_output=True, timeout=120)
     except FileNotFoundError as e:
-        raise ValueError("HEIC needs heif-convert (sudo apt install libheif-examples)") from e
+        raise ToolMissing("HEIC needs heif-convert: sudo apt install libheif-examples") from e
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise ValueError(f"heif-convert could not read {src.name}") from e
     if not dest.exists():
