@@ -3,7 +3,7 @@ import type { Plugin } from "vite";
 
 type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[]; enrich_status?: string | null; enriched_at?: number | null; stale?: boolean; enrichAt?: number;
   back_suggest?: string | null; back_auto?: number; camera?: string | null; taken_at?: string | null; gps_lat?: number | null; gps_lon?: number | null }; // lane K
-type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number; ref?: string | null };
+type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number; ref?: string | null; vc?: string };
 type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number; sugAt?: number };
 type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null; egress_pref?: string | null; steward_email?: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; media?: string; priors: any; priors_status: string; created_at: number; parseAt?: number };
@@ -171,11 +171,17 @@ export function mockApi(): Plugin {
   };
   const shownOf = (p: P) => {
     const o: Record<string, any> = {};
-    for (const f of FIELDS) { const a = best(p, f); if (a) o[f] = { value: valueOf(a), source: a.source, locked: a.locked, assertion_id: a.id, confidence: a.confidence, evidence: a.evidence, ref_id: a.ref ?? null }; }
+    for (const f of FIELDS) { const a = best(p, f); if (a) o[f] = { value: valueOf(a), source: a.source, locked: a.locked, assertion_id: a.id, confidence: a.confidence, evidence: a.evidence, ref_id: a.ref ?? null, origin: originOf(a) }; }
     return o;
   };
   const cur = (p: P, field: string) => { const a = best(p, field); return a ? { value: valueOf(a), source: a.source } : null; };
-  const pendingOf = (p: P) => asr.filter((a) => a.photo_id === p.id && a.pending).map((a) => ({ assertion_id: a.id, field: a.field, value: a.value, evidence: a.evidence, current: cur(p, a.field) }));
+  const pendingOf = (p: P) => asr.filter((a) => a.photo_id === p.id && a.pending).map((a) => ({ assertion_id: a.id, field: a.field, value: a.value, evidence: a.evidence, current: cur(p, a.field), origin: originOf(a) }));
+  // lane Q: a fact read from a visitor's comment on a shared link (declared below, read at request time)
+  const originOf = (a: As) => {
+    const c = a.vc ? vcom.find((x) => x.id === a.vc) : null;
+    const s = c && shares.find((x) => x.id === c.share_id);
+    return c && s ? { comment_id: c.id, visitor: c.name, share_id: s.id, share_title: shareTitle(s) } : null;
+  };
   const dateLabel = (p: P) => {
     const lo = best(p, "date_earliest")?.value?.slice(0, 4), hi = best(p, "date_latest")?.value?.slice(0, 4);
     return lo && hi ? (lo === hi ? lo : `${lo}–${hi}`) : lo ?? hi ?? null;
@@ -339,16 +345,52 @@ export function mockApi(): Plugin {
     return { id, title: a.title, kind: a.kind ?? "manual", batch_id: null, ...(a.kind === "memory" ? { intro: a.intro ?? null } : {}) };
   };
   const img = (p: P) => ({ id: p.id, copies_v: p.copies_v, rotation: p.rotation });
-  type Sh = { id: string; target_type: string; target_id: string; allow_download: boolean; expires_at: number; revoked_at: number | null; created_by: string; created_at: number; view_count: number; last_viewed_at: number | null };
+  type Sh = { id: string; target_type: string; target_id: string; allow_download: boolean; expires_at: number; revoked_at: number | null; created_by: string; created_at: number; view_count: number; last_viewed_at: number | null; allow_comments: boolean };
   const shares: Sh[] = [];
   const shareTitle = (s: Sh) => (s.target_type === "album" ? (albumPhotos(s.target_id) ? albumHead(s.target_id).title : "(gone)") : (best(photos.find((p) => p.id === s.target_id)!, "caption")?.value ?? "A photo"));
   const shareView = (s: Sh) => {
     const ps = s.target_type === "album" ? albumPhotos(s.target_id) ?? [] : photos.filter((p) => p.id === s.target_id);
     const st = ps.map((p) => egress(p.id));
-    return { ...s, title: shareTitle(s), visible: st.filter((x) => x === "allowed").length, pending: st.filter((x) => x === "pending").length, blocked: st.filter((x) => x === "blocked").length };
+    return { ...s, title: shareTitle(s), visible: st.filter((x) => x === "allowed").length, pending: st.filter((x) => x === "pending").length, blocked: st.filter((x) => x === "blocked").length, visitor_comments: vcom.filter((c) => c.share_id === s.id && !c.removed).length };
   };
   // a request waiting since earlier (Milo shared a link with his photo in it)
   egress("p6", { share_id: null, purpose: "share", by: "milo@example.com" });
+
+  // ---- lane Q: visitors' comments on a shared link, and the facts read from them ----
+  type Vc = { id: string; share_id: string; photo_id: string | null; name: string; text: string; status: string; created_at: number; removed: string | null; removed_by?: string; people: { name: string; relation: string | null; person_id: string | null; person_name: string | null }[] };
+  const vcom: Vc[] = [];
+  const withdrawn = new Map<string, { removal: string; prev: Pick<As, "status" | "pending" | "locked"> }>(); // assertion id -> what Undo puts back
+  shares.push({ id: "sh0", target_type: "album", target_id: "mem1", allow_download: false, expires_at: Date.now() + 20 * 86400000, revoked_at: null, created_by: ME, created_at: Date.now() - 5 * 86400000, view_count: 7, last_viewed_at: Date.now() - 7200000, allow_comments: true });
+  vcom.push(
+    { id: "vc1", share_id: "sh0", photo_id: "p1", name: "Pat Visitor", text: "That's my aunt Jane Example at the Millbrook fair, summer 1974. I'm the one in the striped shirt!", status: "parsed", created_at: Date.now() - 5400000, removed: null,
+      people: [{ name: "Jane Example", relation: "aunt", person_id: null, person_name: null }, { name: "Pat Visitor", relation: "the visitor", person_id: null, person_name: null }] },
+    { id: "vc2", share_id: "sh0", photo_id: null, name: "Robin Guest", text: "What a lovely set of photos. Thank you for sharing!", status: "stored", created_at: Date.now() - 1800000, removed: null, people: [] },
+  );
+  const said = 'Pat Visitor wrote: "That\'s my aunt Jane Example at the Millbrook fair, summer 1974."';
+  put("p1", "date_earliest", "1974-06-01", "claude", { pending: true, confidence: 0.3, evidence: [said, "summer 1974"], vc: "vc1" });
+  put("p1", "date_latest", "1974-08-31", "claude", { pending: true, confidence: 0.3, evidence: [said, "summer 1974"], vc: "vc1" });
+  put("p1", "place", { name: "Millbrook Fairgrounds", city: "Millbrook", state: "Ohio", country: "US" }, "claude", { pending: true, confidence: 0.3, evidence: [said, "the Millbrook fair"], vc: "vc1" });
+  put("p1", "people", [{ name: "Jane Example", relation: "aunt" }, { name: "Pat Visitor", relation: "the visitor" }], "claude", { status: "accepted", locked: true, confidence: 0.3, evidence: [said], vc: "vc1" });
+  const vstate = (a: As) => (a.status === "superseded" ? "replaced" : a.status === "rejected" ? "turned down" : a.locked ? "confirmed" : a.pending ? "waiting" : "shown");
+  const vout = (c: Vc) => {
+    const s = shares.find((x) => x.id === c.share_id)!;
+    return {
+      id: c.id, share_id: c.share_id, share_title: shareTitle(s), photo_id: c.photo_id, name: c.name, text: c.text, status: c.status, created_at: c.created_at,
+      share_open: s.allow_comments && !s.revoked_at && s.expires_at > Date.now(), can_manage: s.created_by === ME, can_parse: false,
+      facts: asr.filter((a) => a.vc === c.id).map((a) => ({ assertion_id: a.id, field: a.field, value: a.value, state: vstate(a) })), people: c.people,
+    };
+  };
+  const vremove = (cs: Vc[], drop: boolean) => {
+    const removal = `rm${Date.now().toString(36)}`;
+    let n = 0, kept = 0;
+    for (const a of asr.filter((x) => cs.some((c) => c.id === x.vc) && (x.status === "proposed" || x.status === "accepted"))) {
+      if (a.locked && !drop) { kept++; continue; }
+      withdrawn.set(a.id, { removal, prev: { status: a.status, pending: a.pending, locked: a.locked } });
+      a.status = "superseded"; a.pending = false; n++;
+    }
+    for (const c of cs) { c.removed = removal; c.removed_by = ME; }
+    return { removal_id: removal, removed: cs.length, withdrawn: n, kept_confirmed: kept };
+  };
 
   const svg = (p: P, kind: string) => {
     const [w, h] = kind === "thumb" ? [p.w / 4, p.h / 4] : kind === "original" ? [p.w, p.h] : [p.w / 2, p.h / 2];
@@ -959,7 +1001,7 @@ export function mockApi(): Plugin {
           const out = (c: Cm) => ({ id: c.id, author: c.author, author_name: c.author_name, text: c.text, created_at: c.created_at, noted: c.noted, mine: c.author === ME });
           if (!r[2] && m === "GET") {
             const rs = reactions.filter((x) => x.photo === p.id);
-            return send({ comments: comments.filter((c) => c.photo === p.id).map(out), emojis: EMOJIS, reactions: EMOJIS.map((e) => ({ emoji: e, list: rs.filter((x) => x.emoji === e) })).filter((x) => x.list.length).map((x) => ({ emoji: x.emoji, count: x.list.length, mine: x.list.some((y) => y.who === ME), names: x.list.map((y) => y.name) })) });
+            return send({ visitor_comments: vcom.filter((c) => c.photo_id === p.id && !c.removed).map(vout), comments: comments.filter((c) => c.photo === p.id).map(out), emojis: EMOJIS, reactions: EMOJIS.map((e) => ({ emoji: e, list: rs.filter((x) => x.emoji === e) })).filter((x) => x.list.length).map((x) => ({ emoji: x.emoji, count: x.list.length, mine: x.list.some((y) => y.who === ME), names: x.list.map((y) => y.name) })) });
           }
           if (!r[2] && m === "POST") {
             const t = String(body.text ?? "").trim();
@@ -1126,7 +1168,7 @@ export function mockApi(): Plugin {
         }
         if (path === "/api/shares" && m === "POST") {
           if (!(body.target_type === "album" ? albumPhotos(String(body.target_id)) : body.target_type === "photo" && fronts().some((p) => p.id === body.target_id))) return send({ error: "unknown target" }, 400);
-          const s: Sh = { id: `sh${shares.length + 1}`, target_type: body.target_type, target_id: body.target_id, allow_download: !!body.allow_download && !String(body.target_id).startsWith("gallery:"), expires_at: Date.now() + (body.expires_days ?? 30) * 86400000, revoked_at: null, created_by: ME, created_at: Date.now(), view_count: 0, last_viewed_at: null };
+          const s: Sh = { id: `sh${shares.length + 1}`, target_type: body.target_type, target_id: body.target_id, allow_download: !!body.allow_download && !String(body.target_id).startsWith("gallery:"), expires_at: Date.now() + (body.expires_days ?? 30) * 86400000, revoked_at: null, created_by: ME, created_at: Date.now(), view_count: 0, last_viewed_at: null, allow_comments: body.allow_comments !== false };
           shares.push(s);
           // the mock has no public page, so creating a link stands in for its first view: pending photos ask their people
           for (const p of s.target_type === "album" ? albumPhotos(s.target_id) ?? [] : photos.filter((x) => x.id === s.target_id)) egress(p.id, { share_id: s.id, purpose: "share", by: ME });
@@ -1135,6 +1177,25 @@ export function mockApi(): Plugin {
         if (path === "/api/shares" && m === "GET") {
           const tt = url.searchParams.get("target_type"), ti = url.searchParams.get("target_id");
           return send({ shares: shares.filter((s) => (!tt || s.target_type === tt) && (!ti || s.target_id === ti)).sort((a, b) => b.created_at - a.created_at).map(shareView) });
+        }
+        if ((r = path.match(/^\/api\/shares\/(\w+)\/(visitor-comments(\/remove)?|comments)$/))) {
+          const s = shares.find((x) => x.id === r![1]);
+          if (!s) return send({ error: "not found" }, 404);
+          if (r[2] === "comments" && m === "PATCH") { s.allow_comments = !!body.allow_comments; return send({ allow_comments: s.allow_comments }); }
+          if (r[2] === "visitor-comments" && m === "GET")
+            return send({ allow_comments: s.allow_comments, can_manage: s.created_by === ME, comments: vcom.filter((c) => c.share_id === s.id && !c.removed).sort((a, b) => b.created_at - a.created_at).map(vout) });
+          if (r[3] && m === "POST") return send(vremove(vcom.filter((c) => c.share_id === s.id && !c.removed), !!body.drop_confirmed));
+        }
+        if ((r = path.match(/^\/api\/share-comments\/(\w+)\/remove$/)) && m === "POST") {
+          const c = vcom.find((x) => x.id === r![1] && !x.removed);
+          return c ? send(vremove([c], !!body.drop_confirmed)) : send({ error: "not found" }, 404);
+        }
+        if (path === "/api/share-comments/undo" && m === "POST") {
+          const cs = vcom.filter((c) => c.removed === body.removal_id);
+          if (!cs.length) return send({ error: "not found" }, 404);
+          for (const [id, w] of withdrawn) if (w.removal === body.removal_id) { Object.assign(asr.find((a) => a.id === id)!, w.prev); withdrawn.delete(id); }
+          for (const c of cs) c.removed = null;
+          return send({ restored: cs.length });
         }
         if ((r = path.match(/^\/api\/shares\/(\w+)\/revoke$/)) && m === "POST") {
           const s = shares.find((x) => x.id === r![1]);
@@ -1470,9 +1531,9 @@ export function mockApi(): Plugin {
           return send({ queued: Math.min(pick.length, 500) });
         }
         if (path === "/api/changes" && m === "GET") {
-          const b = url.searchParams.get("batch_id");
+          const b = url.searchParams.get("batch_id"), fromShared = url.searchParams.get("from") === "shared";
           const changes = photos.filter((p) => !p.discarded && (!b || p.batch_id === b)).flatMap((p) =>
-            pendingOf(p).map((c) => ({ ...c, photo_id: p.id, confidence: asr.find((a) => a.id === c.assertion_id)!.confidence, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } })));
+            pendingOf(p).filter((c) => !fromShared || c.origin).map((c) => ({ ...c, photo_id: p.id, confidence: asr.find((a) => a.id === c.assertion_id)!.confidence, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } })));
           return send({ changes, stale: photos.filter((p) => p.stale && !p.discarded).length });
         }
         if (path === "/api/changes" && m === "POST") {

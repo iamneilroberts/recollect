@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, imgUrl, placeName, placeWhere, plural, recheck, setPhotoList, type Enrich, type Event, type ImgInfo, type Item, type ListMeta, type Pending, type Place, type Shown } from "./api";
+import { api, imgUrl, placeName, placeWhere, plural, recheck, setPhotoList, type Enrich, type Event, type ImgInfo, type Item, type ListMeta, type Origin, type Pending, type Place, type Shown } from "./api";
 import { Blur } from "./Sensitive";
 import { appendText, MicButton } from "./Dictation";
+import { VisitorTag } from "./VisitorComments";
 
 const CATEGORIES = ["candid people", "posed group", "portrait", "baby or child", "event", "scenery", "building", "vehicle", "pet or animal", "document or other"];
 const OCCASIONS = ["Christmas", "Easter", "Thanksgiving", "birthday", "wedding", "graduation", "vacation", "reunion", "funeral", "holiday other", "none"];
@@ -26,6 +27,8 @@ const ROWS: Row[] = [
 ];
 const LABEL: Record<string, string> = Object.fromEntries(ROWS.map((r) => [r.key, r.label]));
 LABEL.caption = "Caption";
+LABEL.people = "People named"; // read from a note or a visitor's comment: names, not faces
+export const fieldLabel = (f: string) => LABEL[f] ?? f;
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "1994", "Jun 1994", "1990–1999", "from 1990". */
@@ -47,6 +50,8 @@ export function fmt(field: string, v: unknown): string {
     const p = v as Record<string, string | null>;
     return [p.name, p.address, p.city, p.state, p.country && p.country !== "US" && p.country !== "USA" ? p.country : null].filter(Boolean).join(", ");
   }
+  if (field === "people" && Array.isArray(v))
+    return v.map((p: { name?: string; relation?: string | null }) => (p.relation ? `${p.name} (${p.relation})` : String(p.name ?? ""))).join(", ");
   if (Array.isArray(v)) return v.join(field === "open_questions" ? " · " : ", ");
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (field === "category") return CAT_WORDS[String(v)] ?? String(v);
@@ -61,9 +66,10 @@ function src(s: { source: string; locked?: boolean }) {
   return "AI";
 }
 const isAI = (s: { source: string }) => src(s) === "AI";
-export const Src = ({ s }: { s: { source: string; locked?: boolean } }) => (
-  <span className={"src " + src(s).toLowerCase()}>{src(s)}{s.locked && s.source !== "user" ? " ✓" : ""}</span>
-);
+export const Src = ({ s }: { s: { source: string; locked?: boolean; origin?: Origin | null } }) =>
+  s.origin ? <VisitorTag o={s.origin} short ok={s.locked} /> : (
+    <span className={"src " + src(s).toLowerCase()}>{src(s)}{s.locked && s.source !== "user" ? " ✓" : ""}</span>
+  );
 
 /** Evidence may arrive as a JSON string from the database. */
 function ev(e: unknown): string[] {
@@ -75,20 +81,20 @@ function ev(e: unknown): string[] {
 }
 
 /** One change to confirm. The two date fields of one photo are merged so a range is accepted or kept as a whole. */
-export type ChangeRow = { key: string; ids: string[]; field: string; value: unknown; current: unknown; evidence: string[]; photo_id?: string; photo?: ImgInfo };
+export type ChangeRow = { key: string; ids: string[]; field: string; value: unknown; current: unknown; evidence: string[]; photo_id?: string; photo?: ImgInfo; origin?: Origin | null };
 export function groupChanges(list: (Pending & { photo_id?: string; photo?: ImgInfo })[]): ChangeRow[] {
   const out: ChangeRow[] = [];
   const dates = new Map<string, ChangeRow>();
   for (const c of list) {
     const i = c.field === "date_earliest" ? 0 : c.field === "date_latest" ? 1 : -1;
     if (i < 0) {
-      out.push({ key: c.assertion_id, ids: [c.assertion_id], field: c.field, value: c.value, current: c.current?.value ?? null, evidence: ev(c.evidence), photo_id: c.photo_id, photo: c.photo });
+      out.push({ key: c.assertion_id, ids: [c.assertion_id], field: c.field, value: c.value, current: c.current?.value ?? null, evidence: ev(c.evidence), photo_id: c.photo_id, photo: c.photo, origin: c.origin });
       continue;
     }
-    const k = c.photo_id ?? "";
+    const k = `${c.photo_id ?? ""}|${c.origin?.comment_id ?? ""}`; // a visitor's dates are their own row
     let row = dates.get(k);
     if (!row) {
-      row = { key: c.assertion_id, ids: [], field: "date", value: [null, null], current: [null, null], evidence: [], photo_id: c.photo_id, photo: c.photo };
+      row = { key: c.assertion_id, ids: [], field: "date", value: [null, null], current: [null, null], evidence: [], photo_id: c.photo_id, photo: c.photo, origin: c.origin };
       dates.set(k, row);
       out.push(row);
     }
@@ -119,13 +125,14 @@ export function ChangeItem({ c, onDone }: { c: ChangeRow; onDone: () => void }) 
   const first = c.field === "place" ? cur.split(", ")[0] : cur;
   const keep = cur ? `Keep ${first.length > 16 ? first.slice(0, 15).trimEnd() + "…" : first}` : "Leave empty";
   return (
-    <div className="change">
+    <div className={"change" + (c.origin ? " visitor" : "")}>
       {c.photo && (
         <a href={`#/photo/${c.photo.id}`} className="cthumb" aria-label="Open photo">
           <Blur on={c.photo.sensitive}><img src={imgUrl("thumb", c.photo)} style={{ transform: `rotate(${c.photo.rotation}deg)` }} alt="" loading="lazy" /></Blur>
         </a>
       )}
       <div className="cbody">
+        {c.origin && <VisitorTag o={c.origin} />}
         <strong>{LABEL[c.field] ?? c.field}</strong>
         <p className="cdiff">
           {cur ? <s>{cur}</s> : <span className="sub">(empty)</span>} → <strong>{fmt(c.field, c.value)}</strong>

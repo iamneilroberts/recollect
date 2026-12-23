@@ -4,11 +4,12 @@
 import { Hono } from "hono";
 import { inTarget, targetPhotoIds, targetTitle } from "./albums";
 import type { HEnv } from "./batches";
-import { audit, checkEgress } from "./egress";
+import { audit, checkEgress, egressStates } from "./egress";
 import { sha256Hex } from "./priors";
 import { withListFields } from "./shown";
 import { photoYears } from "./faces";
 import { addSuggestion, MAX_OPEN_SUGGESTIONS, MAX_SUGGESTION, openSuggestions, requestTakedown } from "./galleries";
+import { addVisitorComment, cleanName, cleanText, liveComments, MAX_LIVE_COMMENTS, MAX_VISITOR_NAME, MAX_VISITOR_TEXT } from "./sharecomments";
 import { originalResponse } from "./viewing";
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -29,7 +30,7 @@ async function hit(db: D1Database, key: string, minute: number): Promise<number>
 }
 const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff", heic: "image/heic" };
 
-type Share = { id: string; target_type: string; target_id: string; allow_download: number; created_by: string };
+type Share = { id: string; target_type: string; target_id: string; allow_download: number; created_by: string; allow_comments: number };
 
 export const publicShares = new Hono<HEnv>();
 
@@ -43,7 +44,7 @@ publicShares.use("*", async (c, next) => {
   if ((h.get("Content-Type") ?? "").startsWith("text/html") && !h.has("Content-Security-Policy")) h.set("Content-Security-Policy", csp());
 });
 
-/** No script except the slideshow's own (by nonce); forms only on a gallery page, and only to this site. */
+/** No script except the slideshow's own (by nonce); forms only on a gallery page or one open to comments, and only to this site. */
 const csp = (o: { nonce?: string; forms?: boolean } = {}) =>
   `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; ${o.nonce ? `script-src 'nonce-${o.nonce}'; ` : ""}` +
   `base-uri 'none'; form-action ${o.forms ? "'self'" : "'none'"}; frame-ancestors 'none'`;
@@ -73,7 +74,8 @@ form textarea,form input{width:100%;font:inherit;padding:8px;margin:6px 0;backgr
 form button{font:inherit;padding:8px 14px;border-radius:999px;border:1px solid #9cf;background:none;color:#9cf}
 .ss{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}.ss figure{flex:1;justify-content:center;min-height:0}
 .ss figure img{max-height:calc(100vh - 140px)}.ss.r90 img,.ss .r90 img,.ss .r270 img{max-width:calc(100vh - 140px);max-height:100vw}
-.ss nav{justify-content:center;flex-wrap:wrap}.ss nav button{font:inherit;color:#9cf;background:none;border:0;padding:10px 14px;font-size:1.1rem}`;
+.ss nav{justify-content:center;flex-wrap:wrap}.ss nav button{font:inherit;color:#9cf;background:none;border:0;padding:10px 14px;font-size:1.1rem}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}.fine{margin:4px 0;color:#999;font-size:.8rem}.single details,header details{padding:0}`;
 
 const page = (title: string, body: string) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
@@ -98,7 +100,7 @@ async function open(c: any): Promise<Share | Response | null> {
   const hash = await sha256Hex(token);
   if ((await hit(db, await sha256Hex(`${hash}|${ip}`), minute)) > RATE_LIMIT) return tooMany();
   return db.prepare(
-    "SELECT id, target_type, target_id, allow_download, created_by FROM shares WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?",
+    "SELECT id, target_type, target_id, allow_download, created_by, allow_comments FROM shares WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?",
   ).bind(hash, Date.now()).first<Share>();
 }
 
@@ -119,6 +121,7 @@ async function shownPhotos(db: D1Database, s: Share) {
 
 const DONE: Record<string, string> = {
   suggested: "Thank you. The family will look at your suggestion.",
+  commented: "Thank you. The family will see your comment.",
   removed: "That photo is out of this gallery now. The family will review your request.",
 };
 
@@ -142,17 +145,27 @@ publicShares.get("/:token", async (c) => {
     `<details><summary>I'm in this photo: take it out</summary><form method="post" action="/s/${token}/remove">` +
     `<input type="hidden" name="photo_id" value="${id}"><input name="reason" maxlength="500" placeholder="Reason (optional)">` +
     `<button>Take it out now</button></form></details>`;
+  // lane Q: a visitor's comment, when the link's maker allowed it. It is not shown on the page; the family sees it in the app.
+  const comment = (id: string | null) => !s.allow_comments ? "" :
+    `<details><summary>${id ? "Leave a comment" : "Leave a comment on these photos"}</summary><form method="post" action="/s/${token}/comment">` +
+    (id ? `<input type="hidden" name="photo_id" value="${id}">` : "") +
+    `<input name="name" maxlength="${MAX_VISITOR_NAME}" required placeholder="Your name" autocomplete="name">` +
+    `<textarea name="text" rows="3" maxlength="${MAX_VISITOR_TEXT}" required placeholder="Who is in it, where or when it was, or a memory"></textarea>` +
+    `<label class="hp" aria-hidden="true">Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label>` +
+    `<p class="fine">The family will see your name and comment. Other visitors won't.</p><button>Send</button></form></details>`;
   const done = DONE[c.req.query("done") ?? ""];
   const caption = (p: (typeof photos)[number]) =>
     p.caption || p.date_label ? `<figcaption>${esc(p.caption ?? "")}${p.date_label ? `<small>${esc(p.date_label)}</small>` : ""}</figcaption>` : "";
   const download = (id: string) => (s.allow_download ? `<a href="${base}/original/${id}" download>Download</a>` : "");
   const alt = (p: (typeof photos)[number]) => esc(p.caption ?? "Photo");
 
+  if (s.allow_comments) c.header("Content-Security-Policy", csp({ forms: true }));
   if (s.target_type === "photo") {
     const p = photos[0];
     return c.html(page(title,
+      (done ? `<p class="done">${esc(done)}</p>` : "") +
       `<div class="single${rot(p.rotation)}"><figure><img src="${base}/web/${p.id}" alt="${alt(p)}">${caption(p)}</figure>` +
-      `<nav>${download(p.id)}</nav></div>`));
+      `<nav>${download(p.id)}</nav>${comment(p.id)}</div>`));
   }
   const grid = photos.map((p) => `<a class="tile${rot(p.rotation)}" href="#p-${p.id}"><img src="${base}/thumb/${p.id}" alt="${alt(p)}" loading="lazy"></a>`).join("");
   // One full-screen strip of slides: swipe left/right scrolls it (CSS scroll snap, no script; the CSP allows none).
@@ -163,13 +176,13 @@ publicShares.get("/:token", async (c) => {
       `<figure><img src="${base}/web/${p.id}" alt="${alt(p)}" loading="lazy">${caption(p)}</figure>` +
       `<nav>${prev ? `<a href="#p-${prev.id}" aria-label="Previous">&#8249;</a>` : ""}<a href="#">Close</a>${download(p.id)}` +
       `<span class="count">${i + 1} / ${photos.length}</span>` +
-      `${next ? `<a href="#p-${next.id}" aria-label="Next">&#8250;</a>` : ""}</nav>${forms(p.id)}</section>`;
+      `${next ? `<a href="#p-${next.id}" aria-label="Next">&#8250;</a>` : ""}</nav>${forms(p.id)}${comment(p.id)}</section>`;
   }).join("");
   const boxes = `<div class="viewer"><div class="strip">${slides}</div></div>`;
   const play = photos.length > 1 ? `<a class="play" href="/s/${token}/play">&#9654; Slideshow</a>` : "";
   if (gallery) c.header("Content-Security-Policy", csp({ forms: true }));
   return c.html(page(title,
-    `<header><h1>${esc(title)}</h1>${play}</header>` + (done ? `<p class="done">${esc(done)}</p>` : "") +
+    `<header><h1>${esc(title)}</h1>${play}${photos.length ? comment(null) : ""}</header>` + (done ? `<p class="done">${esc(done)}</p>` : "") +
     (photos.length ? `<main class="grid">${grid}</main>${boxes}` : `<p class="empty">No photos to show.</p>`) +
     `<footer>Shared from a family photo archive</footer>`));
 });
@@ -238,14 +251,21 @@ show(0);tick();`;
     `<script nonce="${nonce}">${script}</script>`));
 });
 
+/** Counts a form post against this IP (all links together); a 429 page when over POST_RATE_LIMIT a minute. */
+async function postLimited(c: any): Promise<Response | null> {
+  const minute = Math.floor(Date.now() / 60_000);
+  if ((await hit(c.env.DB, await sha256Hex(`post|${c.req.header("CF-Connecting-IP") ?? ""}`), minute)) > POST_RATE_LIMIT)
+    return c.html(page("Please wait", `<header><h1>Please wait a minute</h1></header><p class="empty">Too many sent from here just now. Try again shortly.</p>`), 429, { "Retry-After": "60" });
+  return null;
+}
+
 /** A form post on a gallery link: the share and photo, when the photo is in the gallery now. */
 async function galleryPost(c: any): Promise<{ s: Share; photo: string; form: Record<string, unknown> } | Response> {
   const s = await open(c);
   if (s instanceof Response) return s;
   if (!s || !isGallery(s)) return notFound(c);
-  const minute = Math.floor(Date.now() / 60_000);
-  if ((await hit(c.env.DB, await sha256Hex(`post|${c.req.header("CF-Connecting-IP") ?? ""}`), minute)) > POST_RATE_LIMIT)
-    return c.html(page("Please wait", `<header><h1>Please wait a minute</h1></header><p class="empty">Too many sent from here just now. Try again shortly.</p>`), 429, { "Retry-After": "60" });
+  const limited = await postLimited(c);
+  if (limited) return limited;
   const form = await c.req.parseBody().catch(() => ({}));
   const photo = typeof form.photo_id === "string" ? form.photo_id : "";
   if (!ID_RE.test(photo) || !(await inTarget(c.env.DB, s.target_type, s.target_id, photo))) return notFound(c);
@@ -269,6 +289,32 @@ publicShares.post("/:token/remove", async (c) => {
   const reason = typeof r.form.reason === "string" ? r.form.reason.trim().slice(0, 500) || null : null;
   await requestTakedown(c.env.DB, r.s.target_id.slice(8), r.photo, r.s.id, reason);
   return c.redirect(`/s/${c.req.param("token")}?done=removed`, 303);
+});
+
+// lane Q: a visitor's comment on a photo the link shows now, or on the whole album. Plain text, stored as typed and
+// escaped wherever it is shown. A filled-in hidden box (a bot) is thanked and dropped.
+publicShares.post("/:token/comment", async (c) => {
+  const s = await open(c);
+  if (s instanceof Response) return s;
+  if (!s || !s.allow_comments) return notFound(c);
+  const limited = await postLimited(c);
+  if (limited) return limited;
+  const db = c.env.DB;
+  const form = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+  const photo = typeof form.photo_id === "string" && form.photo_id ? form.photo_id : null;
+  if (photo === null ? s.target_type === "photo" : !ID_RE.test(photo) || !(await inTarget(db, s.target_type, s.target_id, photo)))
+    return notFound(c);
+  // only a photo the page shows: never one that is hidden, sensitive, blocked or waiting for an OK
+  if (photo && (await egressStates(db, [photo])).get(photo) !== "allowed") return notFound(c);
+  const back = `/s/${c.req.param("token")}?done=commented`;
+  if (typeof form.website === "string" && form.website.trim()) return c.redirect(back, 303);
+  const name = cleanName(form.name), text = cleanText(form.text);
+  if (!name || name.length > MAX_VISITOR_NAME || !text || text.length > MAX_VISITOR_TEXT)
+    return c.html(page("Please check", `<header><h1>Please add your name and a comment</h1></header><p class="empty">A name up to ${MAX_VISITOR_NAME} letters and a comment up to ${MAX_VISITOR_TEXT}. Go back to try again.</p>`), 400);
+  if ((await liveComments(db, s.id)) >= MAX_LIVE_COMMENTS)
+    return c.html(page("Thank you", `<header><h1>Thank you</h1></header><p class="empty">The family has many comments to read already. Please try again in a few days.</p>`), 429);
+  await addVisitorComment(db, s.id, photo, name, text);
+  return c.redirect(back, 303);
 });
 
 publicShares.all("*", (c) => notFound(c));

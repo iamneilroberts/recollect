@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, day } from "./api";
 import { appendText, MicButton } from "./Dictation";
+import type { VisitorComment } from "./api";
+import { VisitorCommentList } from "./VisitorComments";
 
 function ago(ms: number) {
   const m = Math.round((Date.now() - ms) / 60000);
@@ -12,9 +14,9 @@ function ago(ms: number) {
 
 type Comment = { id: string; author: string; author_name: string | null; text: string; created_at: number; noted: boolean; mine: boolean };
 type Reaction = { emoji: string; count: number; mine: boolean; names: string[] };
-type Data = { comments: Comment[]; reactions: Reaction[]; emojis: string[] };
+type Data = { comments: Comment[]; reactions: Reaction[]; emojis: string[]; visitor_comments?: VisitorComment[] };
 
-/** Family comments and emoji reactions on one photo. Only in the app, never on share pages. */
+/** Family comments and emoji reactions on one photo, then what visitors left on a shared link (in their own style). */
 export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () => void | Promise<void> }) {
   const [d, setD] = useState<Data | null>(null);
   const [admin, setAdmin] = useState(false);
@@ -55,7 +57,7 @@ export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () =>
         })}
       </div>
       <p className="sub">For chatting about the photo. To get a fact answered, use Ask the family below.</p>
-      {d.comments.length === 0 && <p className="quiet">No comments yet.</p>}
+      {d.comments.length === 0 && !d.visitor_comments?.length && <p className="quiet">No comments yet.</p>}
       {d.comments.map((c) => (
         <div className="comment" key={c.id}>
           <p><strong>{c.author_name ?? c.author}</strong> <span className="sub">{ago(c.created_at)}</span></p>
@@ -66,6 +68,7 @@ export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () =>
           </div>
         </div>
       ))}
+      {d.visitor_comments && <VisitorCommentList list={d.visitor_comments} onChanged={async () => { await load(); await onNoted(); }} />}
       <label>
         Add a comment
         <textarea rows={2} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Say something about this photo" />

@@ -6,6 +6,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { MAX_NOTE, noteStatements } from "./notes";
+import { photoVisitorComments } from "./sharecomments";
 import { shownValues } from "./shown";
 import { newId } from "./ulid";
 import { isSensitive, notHidden } from "./visibility";
@@ -42,7 +43,10 @@ commentsApi.get("/photos/:id/comments", async (c) => {
   const { results } = await db.prepare(
     `SELECT c.*, ${NAME("c.author")} AS author_name FROM comments c WHERE c.photo_id = ? ORDER BY c.created_at, c.id LIMIT 500`,
   ).bind(photo.id).all();
-  return c.json({ comments: results.map((r) => commentOut(r, email)), reactions: await reactionsOf(db, photo.id, email), emojis: EMOJIS });
+  return c.json({
+    comments: results.map((r) => commentOut(r, email)), reactions: await reactionsOf(db, photo.id, email), emojis: EMOJIS,
+    visitor_comments: await photoVisitorComments(db, photo.id, email, c.get("role")), // left on a shared album's page (lane Q)
+  });
 });
 
 commentsApi.post("/photos/:id/comments", async (c) => {

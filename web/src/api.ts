@@ -133,10 +133,12 @@ export type EnrichStatus = "queued" | "running" | "done" | "failed" | null;
 /** What a grid tile shows under the thumbnail. */
 export type ListMeta = { caption?: string | null; date_label?: string | null; enrich_status?: EnrichStatus; sensitive?: boolean };
 export type Privacy = { hidden: boolean; hidden_by: string | null; hidden_at: number | null; can_hide: boolean; can_unhide: boolean; sensitive: boolean; sensitive_by: string | null; sensitive_at: number | null; can_clear_sensitive: boolean };
+/** A fact read from a visitor's comment on a shared album (lane Q): who wrote it and on which link. */
+export type Origin = { comment_id: string; visitor: string; share_id: string; share_title: string | null };
 /** The value a photo shows for one field, and where it came from. */
-export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: string; confidence: number | null; evidence: string[] | null; ref_id?: string | null };
+export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: string; confidence: number | null; evidence: string[] | null; ref_id?: string | null; origin?: Origin | null };
 /** A re-run value held for confirmation. */
-export type Pending = { assertion_id: string; field: string; value: unknown; evidence: string[] | null; current: { value: unknown; source: string } | null };
+export type Pending = { assertion_id: string; field: string; value: unknown; evidence: string[] | null; current: { value: unknown; source: string } | null; origin?: Origin | null };
 export type Change = Pending & { photo_id: string; confidence: number | null; photo: ImgInfo };
 export type Enrich = { status: EnrichStatus; enriched_at: number | null; stale: boolean | number };
 
@@ -158,8 +160,16 @@ export type AlbumPhoto = ImgInfo & ListMeta & { egress: Egress };
 export type Share = {
   id: string; target_type: "album" | "photo"; target_id: string; title: string; allow_download: boolean | number;
   expires_at: number; revoked_at: number | null; created_by: string; created_at: number; view_count: number; last_viewed_at: number | null;
-  visible: number; pending: number; blocked: number;
+  visible: number; pending: number; blocked: number; allow_comments: boolean; visitor_comments: number;
 };
+/** A comment a visitor left on a share page, as members see it. */
+export type VisitorComment = {
+  id: string; share_id: string; share_title: string | null; photo_id: string | null; name: string; text: string;
+  status: "stored" | "parsing" | "parsed" | "failed"; created_at: number; share_open: boolean; can_manage: boolean; can_parse: boolean;
+  facts: { assertion_id: number; field: string; value: unknown; state: "waiting" | "confirmed" | "turned down" | "replaced" | "shown" }[];
+  people: { name: string; relation: string | null; person_id: string | null; person_name: string | null }[];
+};
+export type Removal = { removal_id: string; removed: number; withdrawn: number; kept_confirmed: number };
 export type EgressPerson = { person_id: string; name: string; pref: Pref; pref_is_default: boolean; override: "allow" | "deny" | null; decision: Pref | "deny"; can_edit: boolean };
 export type PhotoEgress = { state: Egress; people: EgressPerson[] };
 export type EgressRequest = { id: string; photo: ImgInfo; person: { id: string; name: string }; purpose: "share" | "download"; share_title: string | null; requested_by: string; created_at: number };

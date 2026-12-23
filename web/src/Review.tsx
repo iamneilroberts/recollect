@@ -15,7 +15,7 @@ export function TodoRow({ c, children }: { c: Card; children?: React.ReactNode }
       <span className="tbody"><b>{c.title}</b>{c.sub && <span className="sub">{c.count ? c.sub : "All done"}</span>}</span>
     </>
   );
-  const ai = c.kind === "changes" || c.kind === "auto" ? " ai" : ""; // AI guesses wear the pencil style
+  const ai = c.kind === "changes" || c.kind === "auto" ? " ai" : c.kind === "shared" ? " shared" : ""; // AI guesses wear the pencil style; visitors' words the postmark
   if (!c.count) return <li className="todo zero"><div>{body}</div></li>;
   return <li className={`todo${ai}`}>{children ? <div>{body}{children}</div> : <a href={c.href}>{body}<span className="chev" aria-hidden="true">›</span></a>}</li>;
 }
