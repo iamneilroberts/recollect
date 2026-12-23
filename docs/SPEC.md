@@ -65,6 +65,8 @@ Nine slices. M0 to M5 are built in order and each is usable on its own. MC, MR a
 - Every result is a suggestion with source, confidence and evidence. Accepting or editing a field locks it.
 - **Done when:** a 30-photo batch finishes with category, caption, date range and place on every photo with no per-photo typing, and an edited field is unchanged after the batch is re-processed.
 
+- Override 2026-12-22: each AI question on a photo's Details card can be answered in place. The answer is added to the photo's note ("Q: … A: …"), the question is marked answered, and the note reader turns the answer into person-confirmed facts. The cross-photo "Ask the family" queue stays parked (#10).
+
 ### M4. Albums and sharing with egress control
 
 - Albums: one automatic album per batch, plus manual albums.
@@ -193,3 +195,4 @@ Rules while locked:
 | 2026-12-22 | Overrides: tagging a person without a detected face, and changing a wrong person tag, added to M2. | Neil |
 | 2026-12-22 | Override: confidence-controlled auto-tagging (#27) added to M2, as a separate 'auto' status the user reviews. Typed captions built early from M3 (editing a field locks it). | Neil |
 | 2026-12-22 | Override: keyword search box (Gallery, album pages, Add photos) added to M4. Add photos picker for albums built as part of M4 albums. | Neil |
+| 2026-12-22 | Override: answering an AI question on a photo's Details card added to M3 (the answer is saved to the photo note and read into facts; the family question queue stays parked as item 10). | Neil |
