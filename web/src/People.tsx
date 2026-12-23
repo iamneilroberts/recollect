@@ -4,6 +4,7 @@ import { FaceCrop } from "./Faces";
 import { RecordTabs } from "./Records";
 import { RememberBox } from "./Remember";
 import { PersonSharing } from "./Sharing";
+import { SlideshowButton } from "./Slideshow";
 
 export function People() {
   const [rows, setRows] = useState<PersonRow[] | null>(null);
@@ -134,6 +135,7 @@ export function Person({ id }: { id: string }) {
         ) : (
           <>
             <p className="hint">Oldest to newest, so you can see {name} grow up.</p>
+            <div className="tools"><SlideshowButton source={{ person: id }} /></div>
             <div className="timeline">
               {d.confirmed.map((t) => (
                 <a key={t.face_id} href={`#/photo/${t.photo_id}`} onClick={() => setPhotoList(d.confirmed.map((x) => x.photo_id))}>

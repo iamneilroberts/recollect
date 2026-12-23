@@ -1,0 +1,159 @@
+// #14 timeline and map. The map draws only the family's own places as dots (SVG, no map tiles), so no map
+// company learns which places the family has; positions are typed in by a person, never looked up.
+import { useEffect, useState } from "react";
+import { api, imgUrl, placeName, plural, setPhotoList, type ImgInfo, type ListMeta } from "./api";
+import { TileBody } from "./Details";
+import { Blur } from "./Sensitive";
+
+type TPhoto = ImgInfo & ListMeta & { year_lo: number; year_hi: number };
+
+const mid = (p: TPhoto) => (p.year_lo + p.year_hi) / 2;
+const decadeOf = (p: TPhoto) => Math.floor(mid(p) / 10) * 10;
+
+export function ViewTabs({ cur }: { cur: "timeline" | "map" }) {
+  return (
+    <div className="chips viewtabs">
+      <a className="chip" href="#/photos">Recent</a>
+      <a className={"chip" + (cur === "timeline" ? " on" : "")} href="#/timeline" aria-current={cur === "timeline" ? "page" : undefined}>Timeline</a>
+      <a className={"chip" + (cur === "map" ? " on" : "")} href="#/map" aria-current={cur === "map" ? "page" : undefined}>Map</a>
+    </div>
+  );
+}
+
+export function Timeline() {
+  const [d, setD] = useState<{ photos: TPhoto[]; undated: number } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<{ photos: TPhoto[]; undated: number }>("GET", "/api/timeline").then(setD).catch((e) => setError(`Could not load the timeline (${e.message})`));
+  }, []);
+  if (error) return <main className="page"><ViewTabs cur="timeline" /><p className="error">{error}</p></main>;
+  if (!d) return <main className="page"><ViewTabs cur="timeline" /><p className="empty">Loading…</p></main>;
+
+  // one grid per decade, in date order; a range sits at its middle and its tile shows the range
+  const decades = new Map<number, TPhoto[]>();
+  for (const p of d.photos) decades.set(decadeOf(p), [...(decades.get(decadeOf(p)) ?? []), p]);
+  const all = d.photos.map((p) => p.id);
+  return (
+    <main className="page tline">
+      <ViewTabs cur="timeline" />
+      {decades.size > 1 && (
+        <nav className="chips decades" aria-label="Jump to a decade">
+          {[...decades.keys()].map((y) => <a key={y} className="chip" href={`#/timeline`} onClick={(e) => { e.preventDefault(); document.getElementById(`dec-${y}`)?.scrollIntoView({ behavior: "smooth" }); }}>{y}s</a>)}
+        </nav>
+      )}
+      {!d.photos.length && <p className="empty">No dated photos yet.</p>}
+      {[...decades].map(([y, ps]) => (
+        <section key={y} id={`dec-${y}`}>
+          <h3>{y}s <span className="sub">· {plural(ps.length, "photo")}</span></h3>
+          <div className="grid strip">
+            {ps.map((p) => (
+              <button key={p.id} className="cell cap" onClick={() => { setPhotoList(all); location.hash = `#/photo/${p.id}`; }} aria-label="Open photo">
+                <TileBody p={p} />
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+      {d.undated > 0 && <p className="hint">{plural(d.undated, "photo")} with no date yet {d.undated === 1 ? "isn't" : "aren't"} on the timeline.</p>}
+    </main>
+  );
+}
+
+type MapPlace = { id: string; name: string | null; city: string | null; state: string | null; country: string | null; lat: number | null; lon: number | null; photo_count: number; cover: (ImgInfo & { sensitive?: boolean | number }) | null };
+
+/** "30.55, -88.17" (or with a space) as numbers; null when it doesn't read as a position. */
+function parsePos(s: string): { lat: number; lon: number } | null {
+  const m = /^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(s);
+  if (!m) return null;
+  const lat = Number(m[1]), lon = Number(m[2]);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+}
+
+const W = 360, H = 300, PAD = 28;
+
+export function PlaceMap() {
+  const [places, setPlaces] = useState<MapPlace[] | null>(null);
+  const [error, setError] = useState("");
+  const [pick, setPick] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [pos, setPos] = useState("");
+  const load = () => api<{ places: MapPlace[] }>("GET", "/api/map").then((r) => setPlaces(r.places)).catch((e) => setError(`Could not load the map (${e.message})`));
+  useEffect(() => { load(); }, []);
+
+  async function save(id: string, clear = false) {
+    const p = clear ? { lat: null, lon: null } : parsePos(pos);
+    if (!p) return setError("Type the position as two numbers, like 30.55, -88.17");
+    try {
+      await api("PUT", `/api/places/${id}/position`, p);
+      setEditing(null);
+      setError("");
+      load();
+    } catch (e) {
+      setError(`Could not save (${(e as Error).message})`);
+    }
+  }
+
+  const on = (places ?? []).filter((p) => p.lat !== null && p.lon !== null) as (MapPlace & { lat: number; lon: number })[];
+  const off = (places ?? []).filter((p) => p.lat === null);
+  // equirectangular, longitudes shrunk by the cosine of the middle latitude, fitted to the places shown
+  const lats = on.map((p) => p.lat), lons = on.map((p) => p.lon);
+  const [la0, la1] = [Math.min(...lats) - 0.05, Math.max(...lats) + 0.05];
+  const [lo0, lo1] = [Math.min(...lons) - 0.05, Math.max(...lons) + 0.05];
+  const k = Math.cos((((la0 + la1) / 2) * Math.PI) / 180);
+  const scale = Math.min((W - 2 * PAD) / ((lo1 - lo0) * k), (H - 2 * PAD) / (la1 - la0));
+  const xy = (p: { lat: number; lon: number }) => [W / 2 + (p.lon - (lo0 + lo1) / 2) * k * scale, H / 2 - (p.lat - (la0 + la1) / 2) * scale];
+  const picked = on.find((p) => p.id === pick);
+  const editor = (p: MapPlace) => editing === p.id ? (
+    <div className="row">
+      <input aria-label="Position" placeholder="30.55, -88.17" value={pos} onChange={(e) => setPos(e.target.value)} autoFocus />
+      <button className="big primary" onClick={() => save(p.id)}>Save</button>
+      {p.lat !== null && <button className="big" onClick={() => save(p.id, true)}>Remove</button>}
+      <button className="big" onClick={() => setEditing(null)}>Cancel</button>
+    </div>
+  ) : (
+    <button className="big" onClick={() => { setEditing(p.id); setPos(p.lat !== null ? `${p.lat}, ${p.lon}` : ""); }}>{p.lat !== null ? "Move" : "Set position"}</button>
+  );
+
+  return (
+    <main className="page">
+      <ViewTabs cur="map" />
+      {error && <p className="error">{error}</p>}
+      {!places ? <p className="empty">Loading…</p> : (
+        <>
+          {on.length > 0 ? (
+            <svg className="placemap" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Map of family places">
+              {on.map((p) => {
+                const [x, y] = xy(p);
+                const r = 5 + Math.min(10, Math.sqrt(p.photo_count) * 2);
+                return (
+                  <g key={p.id} className={"pin" + (p.id === pick ? " on" : "")} onClick={() => setPick(p.id)} role="button" aria-label={placeName(p)}>
+                    <circle cx={x} cy={y} r={r} />
+                    <text x={x} y={y - r - 4} textAnchor="middle">{placeName(p)}</text>
+                  </g>
+                );
+              })}
+            </svg>
+          ) : <p className="empty">No places on the map yet. Give a place a position below.</p>}
+          <p className="hint">Positions are typed in here, never looked up, so family addresses don't go to a map company. In a maps app, press and hold the spot and copy its two numbers.</p>
+          {picked && (
+            <div className="card">
+              <strong><a href={`#/places/${picked.id}`}>{placeName(picked)}</a></strong>
+              <p className="sub">{plural(picked.photo_count, "photo")}</p>
+              {picked.cover && <a href={`#/places/${picked.id}`}><Blur on={!!picked.cover.sensitive} box><img className="mapcover" src={imgUrl("thumb", picked.cover)} alt="" style={{ transform: `rotate(${picked.cover.rotation}deg)` }} /></Blur></a>}
+              {editor(picked)}
+            </div>
+          )}
+          {off.length > 0 && <h3>Not on the map yet</h3>}
+          <ul className="maplist">
+            {off.map((p) => (
+              <li key={p.id}>
+                <div><a href={`#/places/${p.id}`}>{placeName(p)}</a><span className="sub"> · {[p.city, p.state].filter(Boolean).join(", ")} · {plural(p.photo_count, "photo")}</span></div>
+                {editor(p)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </main>
+  );
+}

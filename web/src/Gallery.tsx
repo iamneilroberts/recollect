@@ -39,7 +39,7 @@ export function Gallery() {
   }, [refresh]);
   usePoll(refresh, 5000, true);
 
-  const s = useSearch();
+  const s = useSearch({ browse: true });
   const list = (s.hits as Photo[] | null) ?? photos;
 
   async function loadMore() {

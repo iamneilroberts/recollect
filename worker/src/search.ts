@@ -19,20 +19,35 @@ const yearOf = (v: unknown) => (typeof v === "string" && /^\d{4}/.test(v) ? Numb
 
 export const search = new Hono<HEnv>();
 
-search.get("/search", async (c) => {
-  const q = (c.req.query("q") ?? "").trim().toLowerCase().slice(0, MAX_Q);
-  const words = q.split(/\s+/).filter(Boolean).slice(0, 10);
-  const starred = c.req.query("starred") === "1", unnamed = c.req.query("unnamed") === "1";
-  const person = c.req.query("person") || null, decadeQ = c.req.query("decade") || null;
-  const decade = decadeQ && /^\d{3}0$/.test(decadeQ) ? Number(decadeQ) : null;
-  if ((person && !ID_RE.test(person)) || (decadeQ && decade === null)) return c.json({ error: "bad filter" }, 400);
-  if (!words.length && !starred && !unnamed && !person && decade === null) return c.json({ photos: [] });
-  const db = c.env.DB;
+/** Search filters as the query string gives them (also a smart gallery's saved filters, #30). */
+export type Filters = { q?: string; starred?: boolean; unnamed?: boolean; person?: string | null; decade?: string | null };
+
+/** The filters from a query string or a saved object; null when a filter is bad. */
+export function parseFilters(f: Record<string, unknown>): Filters | null {
+  const q = typeof f.q === "string" ? f.q.trim().slice(0, MAX_Q) : "";
+  const person = typeof f.person === "string" && f.person ? f.person : null;
+  const decade = f.decade == null || f.decade === "" ? null : String(f.decade);
+  if ((person && !ID_RE.test(person)) || (decade && !/^\d{3}0$/.test(decade))) return null;
+  const on = (v: unknown) => v === true || v === "1";
+  return { q, starred: on(f.starred), unnamed: on(f.unnamed), person, decade };
+}
+
+/**
+ * Front photos matching every filter, newest first (stars are `email`'s); null when there are no filters at all.
+ * `only` limits the search to these ids (a gallery checking one photo needs no library scan).
+ */
+export async function findPhotos(db: D1Database, f: Filters, email: string, only?: string[]) {
+  const words = (f.q ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
+  const { starred, unnamed } = f;
+  const person = f.person || null;
+  const decade = f.decade ? Number(f.decade) : null;
+  if (!words.length && !starred && !unnamed && !person && decade === null) return null;
   let where = "";
   const args: string[] = [];
-  if (starred) { where += " AND p.id IN (SELECT photo_id FROM stars WHERE email = ?)"; args.push(c.get("email")); }
+  if (starred) { where += " AND p.id IN (SELECT photo_id FROM stars WHERE email = ?)"; args.push(email); }
   if (unnamed) where += " AND p.unidentified_count > 0";
   if (person) { where += " AND p.id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status IN ('confirmed','auto'))"; args.push(person); }
+  if (only) { where += " AND p.id IN (SELECT value FROM json_each(?))"; args.push(JSON.stringify(only)); }
   const { results: photos } = await db.prepare(
     `SELECT p.id, p.ready_at, p.rotation, p.copies_v, p.batch_id, p.faces_total, p.identified_count, p.unidentified_count, p.ignored_count,
             p.enrich_status, p.note, b.title AS batch_title
@@ -43,8 +58,8 @@ search.get("/search", async (c) => {
   const shown = resolve(await liveAssertions(db, ids, [...TEXT_FIELDS, "date_earliest", "date_latest"]));
   const { results: names } = await db.prepare(
     `SELECT f.photo_id, pe.display_name, pe.full_name, pe.nicknames FROM faces f JOIN people pe ON pe.id = f.person_id
-      WHERE f.status IN ('confirmed','auto','suggested')`,
-  ).all<{ photo_id: string; display_name: string; full_name: string | null; nicknames: string | null }>();
+      WHERE f.status IN ('confirmed','auto','suggested') AND f.photo_id IN (SELECT value FROM json_each(?))`,
+  ).bind(JSON.stringify(ids)).all<{ photo_id: string; display_name: string; full_name: string | null; nicknames: string | null }>();
   const people = new Map<string, string[]>();
   for (const n of names) {
     const l = people.get(n.photo_id) ?? [];
@@ -67,6 +82,13 @@ search.get("/search", async (c) => {
     });
   });
   hits.sort((a, b) => b.ready_at - a.ready_at);
-  const out = await withListFields(db, hits.slice(0, 500).map(({ note, batch_title, ...p }) => p as typeof p & { id: string }));
-  return c.json({ photos: out, total: hits.length });
+  return hits.map(({ note, batch_title, ...p }) => p as typeof p & { id: string });
+}
+
+search.get("/search", async (c) => {
+  const f = parseFilters(c.req.query());
+  if (!f) return c.json({ error: "bad filter" }, 400);
+  const hits = await findPhotos(c.env.DB, f, c.get("email"));
+  if (!hits) return c.json({ photos: [] });
+  return c.json({ photos: await withListFields(c.env.DB, hits.slice(0, 500)), total: hits.length });
 });

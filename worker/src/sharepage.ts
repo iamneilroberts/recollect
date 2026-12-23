@@ -7,6 +7,9 @@ import type { HEnv } from "./batches";
 import { audit, checkEgress } from "./egress";
 import { sha256Hex } from "./priors";
 import { withListFields } from "./shown";
+import { photoYears } from "./faces";
+import { addSuggestion, MAX_OPEN_SUGGESTIONS, MAX_SUGGESTION, openSuggestions, requestTakedown } from "./galleries";
+import { originalResponse } from "./viewing";
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -14,6 +17,7 @@ export const RATE_LIMIT = 600; // requests per minute per token and IP (a 500-ph
 // per IP over all tokens, checked before the token lookup so a flood of made-up tokens is limited too;
 // above RATE_LIMIT so one big album still loads
 export const IP_RATE_LIMIT = 1200;
+export const POST_RATE_LIMIT = 10; // gallery form posts (suggestions, take-outs) per minute per IP
 let prunedMinute = 0; // per isolate: old counters are pruned at most once a minute
 
 /** Counts one request against a key for this minute; returns the count so far. */
@@ -36,9 +40,14 @@ publicShares.use("*", async (c, next) => {
   h.set("Referrer-Policy", "no-referrer");
   h.set("X-Robots-Tag", "noindex, nofollow");
   h.set("X-Content-Type-Options", "nosniff");
-  if ((h.get("Content-Type") ?? "").startsWith("text/html"))
-    h.set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  if ((h.get("Content-Type") ?? "").startsWith("text/html") && !h.has("Content-Security-Policy")) h.set("Content-Security-Policy", csp());
 });
+
+/** No script except the slideshow's own (by nonce); forms only on a gallery page, and only to this site. */
+const csp = (o: { nonce?: string; forms?: boolean } = {}) =>
+  `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; ${o.nonce ? `script-src 'nonce-${o.nonce}'; ` : ""}` +
+  `base-uri 'none'; form-action ${o.forms ? "'self'" : "'none'"}; frame-ancestors 'none'`;
+const isGallery = (s: Share) => s.target_type === "album" && s.target_id.startsWith("gallery:");
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
@@ -57,7 +66,14 @@ figcaption{padding:12px 16px;text-align:center;color:#ddd}figcaption small{displ
 nav{position:relative;display:flex;align-items:center;gap:8px;padding:8px}nav a{color:#9cf;text-decoration:none;font-size:1.1rem;padding:10px 14px}nav a[aria-label]{font-size:1.6rem;line-height:1}
 .r90 img{transform:rotate(90deg)}.r180 img{transform:rotate(180deg)}.r270 img{transform:rotate(270deg)}
 .single{display:flex;flex-direction:column;align-items:center}.single img{max-width:100vw;max-height:85vh}
-.single.r90 img,.single.r270 img{max-width:85vh;max-height:100vw}footer{padding:16px;color:#777;font-size:.8rem;text-align:center}`;
+.single.r90 img,.single.r270 img{max-width:85vh;max-height:100vw}footer{padding:16px;color:#777;font-size:.8rem;text-align:center}
+header a.play{color:#9cf;display:inline-block;margin-top:8px}.done{margin:0 16px 12px;padding:10px 12px;background:#223;border-radius:8px}
+details{max-width:100vw;padding:0 16px 8px;color:#ccc}summary{cursor:pointer;color:#9cf;padding:6px 0}
+form textarea,form input{width:100%;font:inherit;padding:8px;margin:6px 0;background:#222;color:#eee;border:1px solid #555;border-radius:6px}
+form button{font:inherit;padding:8px 14px;border-radius:999px;border:1px solid #9cf;background:none;color:#9cf}
+.ss{position:fixed;inset:0;background:#000;display:flex;flex-direction:column}.ss figure{flex:1;justify-content:center;min-height:0}
+.ss figure img{max-height:calc(100vh - 140px)}.ss.r90 img,.ss .r90 img,.ss .r270 img{max-width:calc(100vh - 140px);max-height:100vw}
+.ss nav{justify-content:center;flex-wrap:wrap}.ss nav button{font:inherit;color:#9cf;background:none;border:0;padding:10px 14px;font-size:1.1rem}`;
 
 const page = (title: string, body: string) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
@@ -88,24 +104,45 @@ async function open(c: any): Promise<Share | Response | null> {
 
 const rot = (r: number) => (r ? ` r${r}` : "");
 
+/** The photos this share shows right now (each passed the egress check), in target order; null when the target is gone. */
+async function shownPhotos(db: D1Database, s: Share) {
+  const ids = await targetPhotoIds(db, s.target_type, s.target_id);
+  if (!ids) return null;
+  const states = await checkEgress(db, ids, "share", { requested_by: s.created_by, share_id: s.id });
+  const shownIds = ids.filter((id) => states.get(id) === "allowed");
+  const { results } = shownIds.length
+    ? await db.prepare("SELECT id, rotation FROM photos WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(shownIds)).all<{ id: string; rotation: number }>()
+    : { results: [] as { id: string; rotation: number }[] };
+  const byId = new Map((await withListFields(db, results)).map((p) => [p.id, p]));
+  return shownIds.map((id) => byId.get(id)!).filter(Boolean);
+}
+
+const DONE: Record<string, string> = {
+  suggested: "Thank you. The family will look at your suggestion.",
+  removed: "That photo is out of this gallery now. The family will review your request.",
+};
+
 publicShares.get("/:token", async (c) => {
   const s = await open(c);
   if (s instanceof Response) return s;
   if (!s) return notFound(c);
   const db = c.env.DB;
-  const ids = await targetPhotoIds(db, s.target_type, s.target_id);
-  if (!ids) return notFound(c);
-  const states = await checkEgress(db, ids, "share", { requested_by: s.created_by, share_id: s.id });
-  const shownIds = ids.filter((id) => states.get(id) === "allowed");
-  if (s.target_type === "photo" && !shownIds.length) return notFound(c);
+  const photos = await shownPhotos(db, s);
+  if (!photos || (s.target_type === "photo" && !photos.length)) return notFound(c);
   await db.prepare("UPDATE shares SET view_count = view_count + 1, last_viewed_at = ? WHERE id = ?").bind(Date.now(), s.id).run();
-  const { results } = shownIds.length
-    ? await db.prepare("SELECT id, rotation FROM photos WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(shownIds)).all<{ id: string; rotation: number }>()
-    : { results: [] as { id: string; rotation: number }[] };
-  const byId = new Map((await withListFields(db, results)).map((p) => [p.id, p]));
-  const photos = shownIds.map((id) => byId.get(id)!).filter(Boolean);
-  const base = `/s/${esc(c.req.param("token"))}/img`;
+  const token = esc(c.req.param("token"));
+  const base = `/s/${token}/img`;
   const title = (await targetTitle(db, s.target_type, s.target_id)) ?? "Photos";
+  const gallery = isGallery(s);
+  // a gallery viewer can suggest a fix or ask for a photo of them to come out (#30)
+  const forms = (id: string) => !gallery ? "" :
+    `<details><summary>Suggest a correction</summary><form method="post" action="/s/${token}/suggest">` +
+    `<input type="hidden" name="photo_id" value="${id}"><textarea name="text" rows="3" maxlength="${MAX_SUGGESTION}" required placeholder="What should it say?"></textarea>` +
+    `<button>Send</button></form></details>` +
+    `<details><summary>I'm in this photo: take it out</summary><form method="post" action="/s/${token}/remove">` +
+    `<input type="hidden" name="photo_id" value="${id}"><input name="reason" maxlength="500" placeholder="Reason (optional)">` +
+    `<button>Take it out now</button></form></details>`;
+  const done = DONE[c.req.query("done") ?? ""];
   const caption = (p: (typeof photos)[number]) =>
     p.caption || p.date_label ? `<figcaption>${esc(p.caption ?? "")}${p.date_label ? `<small>${esc(p.date_label)}</small>` : ""}</figcaption>` : "";
   const download = (id: string) => (s.allow_download ? `<a href="${base}/original/${id}" download>Download</a>` : "");
@@ -126,11 +163,13 @@ publicShares.get("/:token", async (c) => {
       `<figure><img src="${base}/web/${p.id}" alt="${alt(p)}" loading="lazy">${caption(p)}</figure>` +
       `<nav>${prev ? `<a href="#p-${prev.id}" aria-label="Previous">&#8249;</a>` : ""}<a href="#">Close</a>${download(p.id)}` +
       `<span class="count">${i + 1} / ${photos.length}</span>` +
-      `${next ? `<a href="#p-${next.id}" aria-label="Next">&#8250;</a>` : ""}</nav></section>`;
+      `${next ? `<a href="#p-${next.id}" aria-label="Next">&#8250;</a>` : ""}</nav>${forms(p.id)}</section>`;
   }).join("");
   const boxes = `<div class="viewer"><div class="strip">${slides}</div></div>`;
+  const play = photos.length > 1 ? `<a class="play" href="/s/${token}/play">&#9654; Slideshow</a>` : "";
+  if (gallery) c.header("Content-Security-Policy", csp({ forms: true }));
   return c.html(page(title,
-    `<header><h1>${esc(title)}</h1></header>` +
+    `<header><h1>${esc(title)}</h1>${play}</header>` + (done ? `<p class="done">${esc(done)}</p>` : "") +
     (photos.length ? `<main class="grid">${grid}</main>${boxes}` : `<p class="empty">No photos to show.</p>`) +
     `<footer>Shared from a family photo archive</footer>`));
 });
@@ -146,9 +185,15 @@ publicShares.get("/:token/img/:kind/:id", async (c) => {
   const state = (await checkEgress(db, [id], kind === "original" ? "download" : "share", { requested_by: s.created_by, share_id: s.id })).get(id);
   if (state !== "allowed") return notFound(c);
   const row = await db.prepare("SELECT ext FROM photos WHERE id = ?").bind(id).first<{ ext: string }>();
-  const obj = row && (await c.env.BUCKET.get(kind === "original" ? `originals/${id}.${row.ext}` : `${kind}/${id}.webp`));
+  if (row && kind === "original") {
+    // a copy with the photo's details embedded (#8)
+    const res = await originalResponse(c.env, id, row.ext, { "Content-Disposition": `attachment; filename="${id}.${row.ext}"` });
+    if (!res) return notFound(c);
+    await audit(db, `share:${s.id}`, "download", "photo", id, { share_id: s.id }).run();
+    return res;
+  }
+  const obj = row && (await c.env.BUCKET.get(`${kind}/${id}.webp`));
   if (!obj) return notFound(c);
-  if (kind === "original") await audit(db, `share:${s.id}`, "download", "photo", id, { share_id: s.id }).run();
   return new Response(obj.body, {
     headers: {
       "Content-Type": kind === "original" ? EXT_TYPES[row!.ext] : "image/webp",
@@ -156,6 +201,74 @@ publicShares.get("/:token/img/:kind/:id", async (c) => {
       ...(kind === "original" ? { "Content-Disposition": `attachment; filename="${id}.${row!.ext}"` } : {}),
     },
   });
+});
+
+// #35 slideshow of what this link shows, oldest to newest: full screen, auto-advance, pause, swipe
+publicShares.get("/:token/play", async (c) => {
+  const s = await open(c);
+  if (s instanceof Response) return s;
+  if (!s) return notFound(c);
+  const db = c.env.DB;
+  const photos = await shownPhotos(db, s);
+  if (!photos?.length) return notFound(c);
+  const years = await photoYears(db, photos.map((p) => p.id));
+  const mid = (id: string) => { const y = years.get(id); return y?.year_lo == null ? Infinity : (y.year_lo + (y.year_hi ?? y.year_lo)) / 2; };
+  const sorted = photos.map((p, i) => [p, i] as const).sort(([a, i], [b, j]) => mid(a.id) - mid(b.id) || i - j).map(([p]) => p);
+  const token = esc(c.req.param("token"));
+  const title = (await targetTitle(db, s.target_type, s.target_id)) ?? "Photos";
+  const nonce = crypto.randomUUID().replace(/-/g, "");
+  const figs = sorted.map((p, i) =>
+    `<figure class="${rot(p.rotation).trim()}"${i ? " hidden" : ""}><img data-src="/s/${token}/img/web/${p.id}" alt="${esc(p.caption ?? "Photo")}">` +
+    `<figcaption>${esc(p.caption ?? "")}${p.date_label ? `<small>${esc(p.date_label)}</small>` : ""}<small>${i + 1} / ${sorted.length}</small></figcaption></figure>`).join("");
+  const script = `const f=[...document.querySelectorAll(".ss figure")],pb=document.getElementById("pp");let i=0,t=0,on=true,x=null;
+function show(n){i=(n+f.length)%f.length;f.forEach((e,k)=>e.hidden=k!==i);for(const k of [i,(i+1)%f.length]){const m=f[k].querySelector("img");if(!m.src)m.src=m.dataset.src}}
+function tick(){clearTimeout(t);if(on)t=setTimeout(()=>{show(i+1);tick()},5000)}
+function go(d){show(i+d);tick()}
+function pause(v){on=v;pb.textContent=on?"Pause":"Play";tick()}
+document.getElementById("pv").onclick=()=>go(-1);document.getElementById("nx").onclick=()=>go(1);pb.onclick=()=>pause(!on);
+document.getElementById("fs").onclick=()=>{const d=document.documentElement;document.fullscreenElement?document.exitFullscreen():d.requestFullscreen&&d.requestFullscreen()};
+addEventListener("keydown",e=>{if(e.key==="ArrowLeft")go(-1);else if(e.key==="ArrowRight")go(1);else if(e.key===" "){e.preventDefault();pause(!on)}});
+addEventListener("touchstart",e=>{x=e.touches[0].clientX},{passive:true});
+addEventListener("touchend",e=>{if(x===null)return;const d=e.changedTouches[0].clientX-x;x=null;if(Math.abs(d)>40)go(d<0?1:-1)});
+show(0);tick();`;
+  c.header("Content-Security-Policy", csp({ nonce }));
+  return c.html(page(`${title}: slideshow`,
+    `<div class="ss">${figs}<nav><button id="pv" aria-label="Previous">&#8249;</button><button id="pp">Pause</button>` +
+    `<button id="nx" aria-label="Next">&#8250;</button><button id="fs">Full screen</button><a href="/s/${token}">Close</a></nav></div>` +
+    `<script nonce="${nonce}">${script}</script>`));
+});
+
+/** A form post on a gallery link: the share and photo, when the photo is in the gallery now. */
+async function galleryPost(c: any): Promise<{ s: Share; photo: string; form: Record<string, unknown> } | Response> {
+  const s = await open(c);
+  if (s instanceof Response) return s;
+  if (!s || !isGallery(s)) return notFound(c);
+  const minute = Math.floor(Date.now() / 60_000);
+  if ((await hit(c.env.DB, await sha256Hex(`post|${c.req.header("CF-Connecting-IP") ?? ""}`), minute)) > POST_RATE_LIMIT)
+    return c.html(page("Please wait", `<header><h1>Please wait a minute</h1></header><p class="empty">Too many sent from here just now. Try again shortly.</p>`), 429, { "Retry-After": "60" });
+  const form = await c.req.parseBody().catch(() => ({}));
+  const photo = typeof form.photo_id === "string" ? form.photo_id : "";
+  if (!ID_RE.test(photo) || !(await inTarget(c.env.DB, s.target_type, s.target_id, photo))) return notFound(c);
+  return { s, photo, form };
+}
+
+publicShares.post("/:token/suggest", async (c) => {
+  const r = await galleryPost(c);
+  if (r instanceof Response) return r;
+  const text = typeof r.form.text === "string" ? r.form.text.trim().slice(0, MAX_SUGGESTION) : "";
+  if (text && (await openSuggestions(c.env.DB, r.s.target_id.slice(8))) >= MAX_OPEN_SUGGESTIONS)
+    return c.html(page("Thank you", `<header><h1>Thank you</h1></header><p class="empty">The family has many suggestions to look at already. Please try again in a few days.</p>`), 429);
+  if (text) await addSuggestion(c.env.DB, r.s.target_id.slice(8), r.photo, r.s.id, text);
+  return c.redirect(`/s/${c.req.param("token")}?done=suggested`, 303);
+});
+
+// anyone viewing can take a photo out at once; a member reviews it in the app
+publicShares.post("/:token/remove", async (c) => {
+  const r = await galleryPost(c);
+  if (r instanceof Response) return r;
+  const reason = typeof r.form.reason === "string" ? r.form.reason.trim().slice(0, 500) || null : null;
+  await requestTakedown(c.env.DB, r.s.target_id.slice(8), r.photo, r.s.id, reason);
+  return c.redirect(`/s/${c.req.param("token")}?done=removed`, 303);
 });
 
 publicShares.all("*", (c) => notFound(c));
