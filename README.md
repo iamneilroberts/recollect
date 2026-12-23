@@ -105,3 +105,7 @@ Sent scans move into an `Uploaded` subfolder, and files Recollect refuses (wrong
 - New ideas become GitHub issues. Neil sets the order they are built in.
 
 `CLAUDE.md` has the working rules for Claude Code sessions in this repo.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The bundled YuNet face detector is MIT-licensed (OpenCV Zoo); see `recollectd/models/README.md`.
