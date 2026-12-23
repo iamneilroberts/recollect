@@ -297,3 +297,25 @@ describe("lane J review fixes", () => {
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(JPEG);
   });
 });
+
+describe("hidden and sensitive photos (lane G flags)", () => {
+  it("sensitive: shown blurred in the app, never in a published gallery, slideshow, export or export image; hidden: nowhere", async () => {
+    const ok = await photo({ caption: "fair", year: ["1990", "1990"] });
+    const sens = await photo({ caption: "fair sens", year: ["1991", "1991"] });
+    const hid = await photo({ caption: "fair hid", year: ["1992", "1992"] });
+    await E.DB.prepare("UPDATE photos SET sensitive_at = 1, sensitive_by = 'x' WHERE id = ?").bind(sens).run();
+    await E.DB.prepare("UPDATE photos SET hidden_at = 1, hidden_by = 'x' WHERE id = ?").bind(hid).run();
+    const g = ((await (await send("POST", "/api/galleries", { title: "Fair", filters: { q: "fair" } })).json()) as any).gallery.id;
+    const inApp = await getJ(`/api/galleries/${g}`);
+    expect(inApp.photos.map((p: any) => [p.id, p.sensitive]).sort()).toEqual([[ok, false], [sens, true]].sort());
+    const s = await share(`gallery:${g}`);
+    expect(uniq(await thumbsOn(s.path))).toEqual([ok]);
+    expect((await call(`${s.path}/img/thumb/${sens}`)).status).toBe(404);
+    const al = await album([ok, sens]);
+    expect((await getJ(`/api/slideshow?album=${al}`)).photos.map((p: any) => p.id)).toEqual([ok]);
+    const ex = (await (await send("POST", "/api/exports", { album_id: al })).json()) as any;
+    expect([ex.photos.map((p: any) => p.id), ex.blocked]).toEqual([[ok], 1]);
+    for (const id of [sens, hid]) expect((await get(`/img/export/${id}`)).status).not.toBe(200);
+    expect((await getJ("/api/timeline")).photos.map((p: any) => p.id)).toEqual([ok, sens]);
+  });
+});

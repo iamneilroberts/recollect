@@ -4,14 +4,16 @@ import { useCallback, useEffect, useState } from "react";
 import { api, day, imgUrl, plural, setPhotoList, type Egress, type ImgInfo, type ListMeta } from "./api";
 import { ShareSheet } from "./Albums";
 import { TileBody } from "./Details";
+import { Blur } from "./Sensitive";
 
 type Filters = { q?: string; starred?: boolean; unnamed?: boolean; person?: string; decade?: string };
-type GalleryRow = { id: string; title: string; filters: Filters; photo_count: number; cover: ImgInfo | null; open_suggestions: number; pending_takedowns: number };
+type Thumb = ImgInfo & { sensitive?: boolean | number };
+type GalleryRow = { id: string; title: string; filters: Filters; photo_count: number; cover: Thumb | null; open_suggestions: number; pending_takedowns: number };
 type Detail = {
   gallery: { id: string; title: string; filters: Filters; created_by: string };
   photos: (ImgInfo & ListMeta & { egress: Egress })[];
-  takedowns: { id: string; reason: string | null; status: "pending" | "kept"; requested_at: number; photo: ImgInfo }[];
-  suggestions: { id: string; text: string; created_at: number; photo: ImgInfo }[];
+  takedowns: { id: string; reason: string | null; status: "pending" | "kept"; requested_at: number; photo: Thumb }[];
+  suggestions: { id: string; text: string; created_at: number; photo: Thumb }[];
 };
 
 /** "beach · ★ Starred · 1980s": what a gallery searches for. */
@@ -45,7 +47,7 @@ export function GalleryList() {
         {rows?.map((g) => (
           <li key={g.id}>
             <a href={`#/galleries/${g.id}`}>
-              <span className="cthumb">{g.cover && <img src={imgUrl("thumb", g.cover)} style={{ transform: `rotate(${g.cover.rotation}deg)` }} alt="" loading="lazy" />}</span>
+              <span className="cthumb">{g.cover && <Blur on={!!g.cover.sensitive}><img src={imgUrl("thumb", g.cover)} style={{ transform: `rotate(${g.cover.rotation}deg)` }} alt="" loading="lazy" /></Blur>}</span>
               <span>
                 <strong>{g.title}</strong>
                 <span className="sub">
@@ -103,7 +105,7 @@ export function GalleryPage({ id }: { id: string }) {
           <ul className="list reviewlist">
             {d.takedowns.map((t) => (
               <li key={t.id}>
-                <a href={`#/photo/${t.photo.id}`}><img className="rthumb" src={imgUrl("thumb", t.photo)} style={{ transform: `rotate(${t.photo.rotation}deg)` }} alt="" /></a>
+                <a href={`#/photo/${t.photo.id}`}><Blur on={!!t.photo.sensitive} box><img className="rthumb" src={imgUrl("thumb", t.photo)} style={{ transform: `rotate(${t.photo.rotation}deg)` }} alt="" /></Blur></a>
                 <div>
                   <span className="sub">{day(t.requested_at)}{t.reason ? `: "${t.reason}"` : ""}{t.status === "kept" ? " · kept out" : ""}</span>
                   <div className="row">
@@ -124,7 +126,7 @@ export function GalleryPage({ id }: { id: string }) {
           <ul className="list reviewlist">
             {d.suggestions.map((s) => (
               <li key={s.id}>
-                <a href={`#/photo/${s.photo.id}`}><img className="rthumb" src={imgUrl("thumb", s.photo)} style={{ transform: `rotate(${s.photo.rotation}deg)` }} alt="" /></a>
+                <a href={`#/photo/${s.photo.id}`}><Blur on={!!s.photo.sensitive} box><img className="rthumb" src={imgUrl("thumb", s.photo)} style={{ transform: `rotate(${s.photo.rotation}deg)` }} alt="" /></Blur></a>
                 <div>
                   <p>"{s.text}"</p>
                   <span className="sub">{day(s.created_at)}</span>

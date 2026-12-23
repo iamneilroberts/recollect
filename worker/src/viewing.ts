@@ -10,6 +10,7 @@ import { photoYears } from "./faces";
 import { shownLinks } from "./records";
 import { shownValues, withListFields } from "./shown";
 import { buildXmp, withXmp, type XmpMeta } from "./xmp";
+import { isSensitive, notFlagged } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff" };
@@ -95,7 +96,7 @@ viewingApi.get("/map", async (c) => {
   for (const p of results) {
     const ids = links.get(p.id) ?? [];
     if (!ids.length && p.lat === null) continue;
-    const cover = ids.length ? await db.prepare("SELECT id, copies_v, rotation FROM photos WHERE id = ?").bind(ids[0]).first() : null;
+    const cover = ids.length ? await db.prepare(`SELECT id, copies_v, rotation, ${isSensitive("photos")} AS sensitive FROM photos WHERE id = ?`).bind(ids[0]).first() : null;
     places.push({ ...p, photo_count: ids.length, cover });
   }
   return c.json({ places });
@@ -161,7 +162,7 @@ export const exportImg = new Hono<HEnv>();
 async function mayLeave(c: any): Promise<{ id: string; ext: string } | Response> {
   const id = c.req.param("id");
   const row = ID_RE.test(id)
-    ? await c.env.DB.prepare("SELECT id, ext FROM photos WHERE id = ? AND status = 'ready' AND back_of IS NULL").bind(id).first()
+    ? await c.env.DB.prepare(`SELECT id, ext FROM photos p WHERE id = ? AND status = 'ready' AND back_of IS NULL AND ${notFlagged("p")}`).bind(id).first()
     : null;
   if (!row) return c.json({ error: "not found" }, 404);
   const state = (await checkEgress(c.env.DB, [id], "download", { requested_by: c.get("email") })).get(id);

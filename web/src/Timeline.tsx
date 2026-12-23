@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, imgUrl, placeName, plural, setPhotoList, type ImgInfo, type ListMeta } from "./api";
 import { TileBody } from "./Details";
+import { Blur } from "./Sensitive";
 
 type TPhoto = ImgInfo & ListMeta & { year_lo: number; year_hi: number };
 
@@ -58,7 +59,7 @@ export function Timeline() {
   );
 }
 
-type MapPlace = { id: string; name: string | null; city: string | null; state: string | null; country: string | null; lat: number | null; lon: number | null; photo_count: number; cover: ImgInfo | null };
+type MapPlace = { id: string; name: string | null; city: string | null; state: string | null; country: string | null; lat: number | null; lon: number | null; photo_count: number; cover: (ImgInfo & { sensitive?: boolean | number }) | null };
 
 /** "30.55, -88.17" (or with a space) as numbers; null when it doesn't read as a position. */
 function parsePos(s: string): { lat: number; lon: number } | null {
@@ -138,7 +139,7 @@ export function PlaceMap() {
             <div className="card">
               <strong><a href={`#/places/${picked.id}`}>{placeName(picked)}</a></strong>
               <p className="sub">{plural(picked.photo_count, "photo")}</p>
-              {picked.cover && <a href={`#/places/${picked.id}`}><img className="mapcover" src={imgUrl("thumb", picked.cover)} alt="" style={{ transform: `rotate(${picked.cover.rotation}deg)` }} /></a>}
+              {picked.cover && <a href={`#/places/${picked.id}`}><Blur on={!!picked.cover.sensitive} box><img className="mapcover" src={imgUrl("thumb", picked.cover)} alt="" style={{ transform: `rotate(${picked.cover.rotation}deg)` }} /></Blur></a>}
               {editor(picked)}
             </div>
           )}

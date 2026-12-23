@@ -9,6 +9,7 @@ import { audit, egressStates } from "./egress";
 import { findPhotos, parseFilters, type Filters } from "./search";
 import { withListFields } from "./shown";
 import { newId } from "./ulid";
+import { isSensitive, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const MAX_GALLERY = 2000;
@@ -76,7 +77,7 @@ galleriesApi.get("/", async (c) => {
   const list = [];
   for (const g of results) {
     const ids = (await galleryPhotoIds(db, g.id)) ?? [];
-    const cover = ids.length ? await db.prepare("SELECT id, copies_v, rotation FROM photos WHERE id = ?").bind(ids[0]).first() : null;
+    const cover = ids.length ? await db.prepare(`SELECT id, copies_v, rotation, ${isSensitive("photos")} AS sensitive FROM photos WHERE id = ?`).bind(ids[0]).first() : null;
     list.push({ ...out(g), photo_count: ids.length, cover, ...(await counts(db, g.id)) });
   }
   return c.json({ galleries: list });
@@ -104,14 +105,14 @@ galleriesApi.get("/:id", async (c) => {
   const states = await egressStates(db, ids);
   const photos = (await withListFields(db, ids.map((i) => byId.get(i)).filter(Boolean))).map((p) => ({ ...p, egress: states.get(p.id) }));
   const { results: takedowns } = await db.prepare(
-    `SELECT t.id, t.photo_id, t.reason, t.status, t.requested_at, p.copies_v, p.rotation FROM gallery_takedowns t JOIN photos p ON p.id = t.photo_id
-     WHERE t.gallery_id = ? AND t.status != 'restored' ORDER BY t.requested_at DESC`,
+    `SELECT t.id, t.photo_id, t.reason, t.status, t.requested_at, p.copies_v, p.rotation, ${isSensitive("p")} AS sensitive FROM gallery_takedowns t JOIN photos p ON p.id = t.photo_id
+     WHERE t.gallery_id = ? AND t.status != 'restored' AND ${notHidden("p")} ORDER BY t.requested_at DESC`,
   ).bind(g.id).all<any>();
   const { results: suggestions } = await db.prepare(
-    `SELECT s.id, s.photo_id, s.text, s.created_at, p.copies_v, p.rotation FROM viewer_suggestions s JOIN photos p ON p.id = s.photo_id
-     WHERE s.gallery_id = ? AND s.status = 'open' ORDER BY s.created_at DESC`,
+    `SELECT s.id, s.photo_id, s.text, s.created_at, p.copies_v, p.rotation, ${isSensitive("p")} AS sensitive FROM viewer_suggestions s JOIN photos p ON p.id = s.photo_id
+     WHERE s.gallery_id = ? AND s.status = 'open' AND ${notHidden("p")} ORDER BY s.created_at DESC`,
   ).bind(g.id).all<any>();
-  const photo = (r: any) => ({ id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation });
+  const photo = (r: any) => ({ id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation, sensitive: !!r.sensitive });
   return c.json({
     gallery: out(g), photos,
     takedowns: takedowns.map((t) => ({ id: t.id, reason: t.reason, status: t.status, requested_at: t.requested_at, photo: photo(t) })),
