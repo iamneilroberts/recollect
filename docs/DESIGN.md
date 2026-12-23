@@ -134,6 +134,10 @@ Results are written as assertions (section 4.2). The Worker recomputes the curre
 | `stars` | per-user favourite: email, photo (0014, #37). Private to that user; feeds the Starred search filter |
 | `hygiene_dismissed` | place or person pairs a member marked "Not the same" (#38), so they are not suggested again |
 | `notify_prefs`, `notify_outbox` | per-user email choices (share_request, question, new_photo_of_me) and the digests built for sending (0016, #18) |
+| `galleries` | smart galleries (0018, #30): title, saved search filters (JSON), maker. Published as a `shares` row with target `album` / `gallery:<id>` |
+| `gallery_takedowns` | a viewer took a photo out of a published gallery; `pending`/`kept` keep it out, `restored` lets it back |
+| `viewer_suggestions` | a correction a gallery viewer suggested, open until a member marks it done |
+| `places.lat`, `places.lon` | a place's map position (0018, #14), typed in by a person |
 
 Face and image embeddings stay in the homelab SQLite file. They can be recomputed from the originals and the stored face boxes.
 
@@ -191,6 +195,8 @@ if nothing blocked or pending -> ALLOWED
 - **Uploads** require sign-in, or an upload key on `/u/*` (the folder uploader; Access bypass for that path only). A key can only add files to its one batch, as its maker; it is stored hashed, can be turned off, and dies with its maker's `users` row. The Worker accepts only JPEG, PNG and TIFF, checks the file signature and caps each file at 95 MB, because a Worker request body is capped at 100 MB and the homelab later puts the original back through the Worker in one request. The homelab treats uploaded files as untrusted input when decoding them.
 - **Third parties.** Jev receives a 1024 px copy of each photo. Claude receives 1024 px copies and the names, birth years and relationships of the relevant people. Nothing else leaves the homelab and Cloudflare. Family members should be told this.
 - **Audit.** Tag changes, preference changes, share creation and downloads are logged.
+- **Viewing and exports (lane J).** One check, `egressStates`/`checkEgress` in `worker/src/egress.ts`, guards every path: the in-app slideshow leaves out blocked photos; album exports (collage, contact sheet, PDF, built in the browser) get only allowed photos through `/img/export/:id` (re-checked per image), and pending ones are asked for, not included; gallery links never allow downloads. A downloaded original (in the app or through a link) is a copy with XMP embedded (JPEG APP1, PNG iTXt): caption, date, place (no GPS), confirmed or auto-tagged people whose egress allows it, keywords, provenance. TIFF downloads stay untouched; their details come from `/img/xmp/:id` as a sidecar. Originals in R2 are never rewritten.
+- **Map.** No geocoding service and no map tiles: a family address sent to a geocoder, or tile requests around the family's places, would tell a third party where the family lives. Positions are typed in (copied from any maps app) and drawn as dots on a plain SVG; places without a position are listed.
 
 - **Hidden photos (#17, migration 0016 `photos.hidden_by/hidden_at`).** Someone who decides for a person tagged in the photo (linked user or steward), or an admin, can hide it. A hidden photo is left out of every list, search, album, count, face queue and share target for everyone, and every `/api/photos/:id/*` route and `/img` answers 404 except to the one who hid it and admins, who find it on the Hidden photos page. Only they can unhide it. Hiding needs a tag someone else confirmed, so tagging yourself and then hiding does not work.
 - **Sensitive photos (#20, `photos.sensitive_by/sensitive_at`).** Any member can flag one; only an admin clears it. It stays listed (list items carry `sensitive: true` and the app blurs the thumbnail until tapped).

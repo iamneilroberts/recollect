@@ -65,7 +65,7 @@ export function mockApi(): Plugin {
   const faceGroup = new Map<string, string>([["f2", "ga"], ["f8", "ga"], ["f14", "ga"], ["f16", "ga"], ["f7", "gb"], ["f15", "gb"]]);
   // ---- M5 records (declared early: shown values read through them) ----
   type Rec = { id: string; name: string | null; aliases: string[]; notes: string | null; status: string; created_by: string; created_at: number; updated_at: number };
-  type Pl = Rec & { address: string | null; city: string | null; state: string | null; country: string | null };
+  type Pl = Rec & { address: string | null; city: string | null; state: string | null; country: string | null; lat?: number | null; lon?: number | null };
   type Ev = Rec & { name: string; date_earliest: string | null; date_latest: string | null; place_id: string | null };
   const places: Pl[] = [];
   const events: Ev[] = [];
@@ -254,11 +254,13 @@ export function mockApi(): Plugin {
   const fronts = () => photos.filter((p) => !p.discarded && !p.back_of && !hid.has(p.id));
   const albumPhotos = (id: string): P[] | null => {
     if (id.startsWith("batch:")) return batches.some((b) => b.id === id.slice(6)) ? fronts().filter((p) => p.batch_id === id.slice(6)).sort((a, b) => a.seq - b.seq) : null;
+    if (id.startsWith("gallery:")) { const g = galleries.find((x) => x.id === id.slice(8)); return g ? galleryIds(g).map((pid) => photos.find((p) => p.id === pid)!) : null; }
     const a = albums.find((x) => x.id === id);
     return a ? a.photo_ids.map((pid) => photos.find((p) => p.id === pid)!).filter((p) => p && !p.discarded) : null;
   };
   const albumHead = (id: string) => {
     if (id.startsWith("batch:")) { const b = batches.find((x) => x.id === id.slice(6))!; return { id, title: b.title, kind: "batch", batch_id: b.id }; }
+    if (id.startsWith("gallery:")) return { id, title: galleries.find((x) => x.id === id.slice(8))!.title, kind: "gallery", batch_id: null };
     const a = albums.find((x) => x.id === id)!;
     return { id, title: a.title, kind: "manual", batch_id: null };
   };
@@ -289,6 +291,36 @@ export function mockApi(): Plugin {
   };
 
   const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p), caption: best(p, "caption")?.value ?? null, date_label: dateLabel(p), enrich_status: p.enrich_status ?? null, sensitive: sens.has(p.id) });
+  /** dev only: word match on caption, date label, note and tagged names, like the Worker's search; null with no filters */
+  const mockSearch = (sp: URLSearchParams) => {
+    const words = (sp.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : null;
+    if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null) return null;
+    return fronts()
+      .filter((p) => (sp.get("starred") !== "1" || stars.has(p.id)) && (decade === null || (p.year !== null && p.year >= decade && p.year <= decade + 9))
+        && (!person || faces.some((f) => f.photo_id === p.id && f.person_id === person && (f.status === "confirmed" || f.status === "auto"))))
+      .map(pub).filter((v) => (sp.get("unnamed") !== "1" || v.unidentified_count > 0)).filter((v) => {
+        const names = faces.filter((f) => f.photo_id === v.id && f.person_id && f.status !== "ignored").map((f) => pname(f.person_id) ?? "");
+        const text = [v.caption ?? "", v.date_label ?? "", v.note ?? "", ...names].join(" ").toLowerCase();
+        return words.every((w) => text.includes(w));
+      }).sort((a, b) => b.ready_at - a.ready_at);
+  };
+  // ---- lane J: smart galleries (#30), timeline (#14), slideshow (#35) ----
+  type Gl = { id: string; title: string; filters: Record<string, any>; created_by: string; created_at: number; updated_at: number;
+    takedowns: { id: string; photo_id: string; reason: string | null; status: string; requested_at: number }[];
+    suggestions: { id: string; photo_id: string; text: string; status: string; created_at: number }[] };
+  const galleries: Gl[] = [];
+  galleries.push({ id: "g1", title: "The 1990s", filters: { decade: "1990" }, created_by: "neil@example.com", created_at: 1, updated_at: 1,
+    takedowns: [{ id: "t1", photo_id: "p2", reason: "I'd rather this one stayed private", status: "pending", requested_at: Date.now() - 3600_000 }],
+    suggestions: [{ id: "sg1", photo_id: "p1", text: "This is Aunt Rita's porch, not Grandma's. Summer 1995.", status: "open", created_at: Date.now() - 7200_000 }] });
+  const galleryIds = (g: Gl) => {
+    const sp = new URLSearchParams(Object.entries(g.filters).map(([k, v]) => [k, v === true ? "1" : String(v)]));
+    const out = new Set(g.takedowns.filter((t) => t.status !== "restored").map((t) => t.photo_id));
+    return (mockSearch(sp) ?? []).map((v) => v.id).filter((id) => !out.has(id));
+  };
+  const years = (p: P) => { const l = dateLabel(p); if (!l) return null; const [lo, hi = lo] = l.split("–").map(Number); return { year_lo: lo, year_hi: hi }; };
+  const byDate = (ps: P[]) => ps.filter((p) => years(p)).map((p) => ({ ...pub(p), ...years(p)! })).sort((a, b) => (a.year_lo + a.year_hi) - (b.year_lo + b.year_hi))
+    .concat(ps.filter((p) => !years(p)).map((p) => ({ ...pub(p), year_lo: null as any, year_hi: null as any })));
   const bview = (b: Bt) => ({ ...b, active: active === b.id, priors: b.priors });
   const parse = (b: Bt) => {
     b.priors_status = "parsing";
@@ -765,7 +797,7 @@ export function mockApi(): Plugin {
         }
         if (path === "/api/shares" && m === "POST") {
           if (!(body.target_type === "album" ? albumPhotos(String(body.target_id)) : body.target_type === "photo" && fronts().some((p) => p.id === body.target_id))) return send({ error: "unknown target" }, 400);
-          const s: Sh = { id: `sh${shares.length + 1}`, target_type: body.target_type, target_id: body.target_id, allow_download: !!body.allow_download, expires_at: Date.now() + (body.expires_days ?? 30) * 86400000, revoked_at: null, created_by: ME, created_at: Date.now(), view_count: 0, last_viewed_at: null };
+          const s: Sh = { id: `sh${shares.length + 1}`, target_type: body.target_type, target_id: body.target_id, allow_download: !!body.allow_download && !String(body.target_id).startsWith("gallery:"), expires_at: Date.now() + (body.expires_days ?? 30) * 86400000, revoked_at: null, created_by: ME, created_at: Date.now(), view_count: 0, last_viewed_at: null };
           shares.push(s);
           // the mock has no public page, so creating a link stands in for its first view: pending photos ask their people
           for (const p of s.target_type === "album" ? albumPhotos(s.target_id) ?? [] : photos.filter((x) => x.id === s.target_id)) egress(p.id, { share_id: s.id, purpose: "share", by: ME });
@@ -1020,20 +1052,69 @@ export function mockApi(): Plugin {
           }
           return send({ changed });
         }
+        // ---- lane J routes ----
+        if ((r = path.match(/^\/img\/export\/(\w+)$/))) {
+          const p = photos.find((x) => x.id === r![1]);
+          if (!p) return send({ error: "not found" }, 404);
+          if (egress(p.id) !== "allowed") return send({ error: "someone in this photo does not allow it to leave" }, 403);
+          res.setHeader("content-type", "image/svg+xml");
+          return res.end(svg(p, "web"));
+        }
+        if (path === "/api/timeline") {
+          const all = fronts();
+          return send({ photos: byDate(all.filter((p) => years(p))), undated: all.filter((p) => !years(p)).length });
+        }
+        if (path === "/api/map") {
+          const home = places.find((x) => x.city === "Thornton");
+          if (home && home.lat === undefined) { home.lat = 30.548; home.lon = -88.175; }
+          return send({ places: places.map((pl) => { const ps = linkedTo("place", pl.id); return { id: pl.id, name: pl.name, city: pl.city, state: pl.state, country: pl.country, lat: pl.lat ?? null, lon: pl.lon ?? null, photo_count: ps.length, cover: ps[0] ? img(ps[0]) : null }; })
+            .filter((x) => x.photo_count > 0 || x.lat !== null) });
+        }
+        if ((r = path.match(/^\/api\/places\/(\w+)\/position$/)) && m === "PUT") {
+          const pl = places.find((x) => x.id === r![1]);
+          if (!pl) return send({ error: "not found" }, 404);
+          pl.lat = body.lat; pl.lon = body.lon;
+          return send({ ok: true, lat: body.lat, lon: body.lon });
+        }
+        if (path === "/api/slideshow") {
+          const al = url.searchParams.get("album"), pe = url.searchParams.get("person");
+          const ps = al ? albumPhotos(al) : pe ? fronts().filter((p) => faces.some((f) => f.photo_id === p.id && f.person_id === pe && ["confirmed", "auto"].includes(f.status))) : null;
+          if (!ps) return send({ error: "not found" }, 404);
+          const ok = ps.filter((p) => egress(p.id) !== "blocked");
+          return send({ title: al ? albumHead(al).title : pname(pe), photos: byDate(ok), left_out: ps.length - ok.length });
+        }
+        if (path === "/api/exports" && m === "POST") {
+          const ps = albumPhotos(String(body.album_id));
+          if (!ps) return send({ error: "not found" }, 404);
+          const st = ps.map((p) => egress(p.id, { share_id: null, purpose: "download", by: ME }));
+          return send({ title: albumHead(body.album_id).title, photos: ps.filter((_, i) => st[i] === "allowed").map(pub), blocked: st.filter((x) => x === "blocked").length, pending: st.filter((x) => x === "pending").length });
+        }
+        if (path === "/api/galleries" && m === "GET")
+          return send({ galleries: galleries.map((g) => { const ids = galleryIds(g); const c = photos.find((p) => p.id === ids[0]); return { ...g, takedowns: undefined, suggestions: undefined, photo_count: ids.length, cover: c ? img(c) : null, open_suggestions: g.suggestions.filter((x) => x.status === "open").length, pending_takedowns: g.takedowns.filter((x) => x.status === "pending").length }; }) });
+        if (path === "/api/galleries" && m === "POST") {
+          const f = Object.fromEntries(Object.entries(body.filters ?? {}).filter(([, v]) => v));
+          if (!body.title?.trim() || !Object.keys(f).length) return send({ error: "invalid body" }, 400);
+          const g: Gl = { id: `g${galleries.length + 1}`, title: body.title.trim(), filters: f, created_by: ME, created_at: Date.now(), updated_at: Date.now(), takedowns: [], suggestions: [] };
+          galleries.unshift(g);
+          return send({ gallery: g });
+        }
+        if ((r = path.match(/^\/api\/galleries\/(\w+)(?:\/(takedowns|suggestions)\/(\w+)(\/done)?)?$/))) {
+          const g = galleries.find((x) => x.id === r![1]);
+          if (!g) return send({ error: "not found" }, 404);
+          if (r[2] === "takedowns") { const t = g.takedowns.find((x) => x.id === r![3])!; t.status = body.decision === "keep" ? "kept" : "restored"; return send({ ok: true }); }
+          if (r[2] === "suggestions") { g.suggestions.find((x) => x.id === r![3])!.status = "done"; return send({ ok: true }); }
+          if (m === "PATCH") { g.title = body.title?.trim() || g.title; return send({ gallery: g }); }
+          if (m === "DELETE") { galleries.splice(galleries.indexOf(g), 1); return send({ ok: true }); }
+          const ph = (id: string) => { const p = photos.find((x) => x.id === id)!; return img(p); };
+          return send({
+            gallery: g, photos: galleryIds(g).map((id) => photos.find((p) => p.id === id)!).map((p) => ({ ...pub(p), egress: egress(p.id) })),
+            takedowns: g.takedowns.filter((t) => t.status !== "restored").map((t) => ({ ...t, photo: ph(t.photo_id) })),
+            suggestions: g.suggestions.filter((x) => x.status === "open").map((x) => ({ ...x, photo: ph(x.photo_id) })),
+          });
+        }
         if (path === "/api/search") {
-          // dev only: word match on caption, date label, note and tagged names, like the Worker's /api/search
-          const words = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-          const sp = url.searchParams, person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : null;
-          if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null) return send({ photos: [], total: 0 });
-          const hits = fronts()
-            .filter((p) => (sp.get("starred") !== "1" || stars.has(p.id)) && (decade === null || (p.year !== null && p.year >= decade && p.year <= decade + 9))
-              && (!person || faces.some((f) => f.photo_id === p.id && f.person_id === person && (f.status === "confirmed" || f.status === "auto"))))
-            .map(pub).filter((v) => (sp.get("unnamed") !== "1" || v.unidentified_count > 0)).filter((v) => {
-            const names = faces.filter((f) => f.photo_id === v.id && f.person_id && f.status !== "ignored").map((f) => pname(f.person_id) ?? "");
-            const text = [v.caption ?? "", v.date_label ?? "", v.note ?? "", ...names].join(" ").toLowerCase();
-            return words.every((w) => text.includes(w));
-          }).sort((a, b) => b.ready_at - a.ready_at);
-          return send({ photos: hits, total: hits.length });
+          const hits = mockSearch(url.searchParams);
+          return send({ photos: hits ?? [], total: hits?.length ?? 0 });
         }
         if (path === "/api/photos") return send({ photos: fronts().map(pub).sort((a, b) => b.ready_at - a.ready_at), next: null });
         if (path === "/api/batches" && m === "GET")

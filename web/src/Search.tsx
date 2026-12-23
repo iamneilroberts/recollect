@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type ImgInfo, type ListMeta, type PersonRow } from "./api";
+import { saveGallery } from "./Galleries";
 
 export type Hit = ImgInfo & ListMeta & { ready_at: number; unidentified_count?: number };
 
@@ -9,7 +10,8 @@ const DECADES = Array.from({ length: 11 }, (_, i) => 1920 + i * 10);
  * A search box with filter chips (Starred, Unnamed faces, a person, a decade). `hits` is null while the box is empty
  * and no chip is on, else the photos matching every word and every chip (newest first).
  */
-export function useSearch() {
+/** `browse`: the main Gallery, which also offers the Timeline and Map views and saving a search as a gallery (#14, #30). */
+export function useSearch({ browse = false } = {}) {
   const [q, setQ] = useState("");
   const [starred, setStarred] = useState(false);
   const [unnamed, setUnnamed] = useState(false);
@@ -75,6 +77,8 @@ export function useSearch() {
       </div>
       {open ? (
         <div className="chips fchips">
+          {browse && <a className="chip" href="#/timeline">Timeline</a>}
+          {browse && <a className="chip" href="#/map">Map</a>}
           <button className={"chip" + (starred ? " on" : "")} aria-pressed={starred} onClick={() => setStarred(!starred)}>★ Starred</button>
           <button className={"chip" + (unnamed ? " on" : "")} aria-pressed={unnamed} onClick={() => setUnnamed(!unnamed)}>Faces to name</button>
           {people.length > 0 && (
@@ -87,6 +91,11 @@ export function useSearch() {
             <option value="">Decade ▾</option>
             {DECADES.map((d) => <option key={d} value={d}>{d}s</option>)}
           </select>
+          {browse && hits !== null && (
+            <button className="chip" onClick={() => saveGallery({ q: q.trim() || undefined, starred: starred || undefined, unnamed: unnamed || undefined, person: person || undefined, decade: decade || undefined }, setError)}>
+              Save as gallery
+            </button>
+          )}
         </div>
       ) : active.length > 0 && (
         <div className="chips fchips">

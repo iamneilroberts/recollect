@@ -4,6 +4,8 @@ import { TileBody } from "./Details";
 import { useSelection } from "./Move";
 import { useSearch } from "./Search";
 import { Blur } from "./Sensitive";
+import { SlideshowButton } from "./Slideshow";
+import { GalleryList } from "./Galleries";
 
 export function Albums() {
   const [albums, setAlbums] = useState<AlbumRow[] | null>(null);
@@ -55,6 +57,7 @@ export function Albums() {
           </li>
         ))}
       </ul>
+      <GalleryList />
     </main>
   );
 }
@@ -130,6 +133,8 @@ export function Album({ id }: { id: string }) {
       {!sel.on ? (
         <div className="tools">
           <button className="big primary" disabled={!d.photos.length} onClick={() => setSharing(true)}>Share</button>
+          {d.photos.length > 0 && <SlideshowButton source={{ album: d.album.id }} />}
+          {d.photos.length > 0 && <a className="big btnlink" href={`#/album/${id}/layouts`}>Print and collage</a>}
           {manual && <a className="big btnlink" href={`#/album/${id}/add`}>+ Add photos</a>}
           {manual && <button className="big" disabled={!d.photos.length} onClick={() => sel.setOn(true)}>Select</button>}
           {manual && <button className="big" onClick={() => setRenaming(d.album.title)}>Rename</button>}
@@ -216,7 +221,7 @@ export function AlbumBar({ ids, onDone }: { ids: string[]; onDone: (note: string
 const shareState = (s: Share) => (s.revoked_at ? "Revoked" : s.expires_at < Date.now() ? "Expired" : `Works until ${day(s.expires_at)}`);
 
 /** Make a link for an album or one photo, and list (and turn off) the links already made for it. */
-export function ShareSheet({ target_type, target_id, title, onClose }: { target_type: "album" | "photo"; target_id: string; title: string; onClose: () => void }) {
+export function ShareSheet({ target_type, target_id, title, onClose, readOnly = false }: { target_type: "album" | "photo"; target_id: string; title: string; onClose: () => void; readOnly?: boolean }) {
   const [days, setDays] = useState(30);
   const [download, setDownload] = useState(false);
   const [url, setUrl] = useState("");
@@ -276,7 +281,7 @@ export function ShareSheet({ target_type, target_id, title, onClose }: { target_
       <div className="sheet" role="dialog" aria-label="Share" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <div>
-            <strong>Share {target_type === "album" ? "this album" : "this photo"}</strong>
+            <strong>Share {readOnly ? "this gallery" : target_type === "album" ? "this album" : "this photo"}</strong>
             <p className="sub">{title}</p>
           </div>
           <button className="close-x" onClick={onClose} aria-label="Close">×</button>
@@ -290,7 +295,8 @@ export function ShareSheet({ target_type, target_id, title, onClose }: { target_
                 <button type="button" key={n} className={"chip" + (days === n ? " on" : "")} aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>
               ))}
             </div>
-            <label className="check"><input type="checkbox" checked={download} onChange={(e) => setDownload(e.target.checked)} /> Allow download of originals</label>
+            {readOnly ? <p className="sub">Viewers can look, suggest a correction, or take out a photo they're in. No downloads.</p>
+              : <label className="check"><input type="checkbox" checked={download} onChange={(e) => setDownload(e.target.checked)} /> Allow download of originals</label>}
             <p className="sub">Photos with someone who said never, or still waiting for an OK, are left out.</p>
             <button className="big primary" disabled={busy} onClick={create}>{busy ? "Making link…" : "Create link"}</button>
           </div>

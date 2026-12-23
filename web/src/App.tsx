@@ -16,6 +16,9 @@ import { Requests } from "./Sharing";
 import { Tidy } from "./Tidy";
 import { Home } from "./Home";
 import { Admin, Hidden, Settings } from "./Settings";
+import { GalleryPage } from "./Galleries";
+import { Layouts } from "./Layouts";
+import { PlaceMap, Timeline } from "./Timeline";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -39,7 +42,9 @@ export function App() {
   const ev = path.match(/^#\/events\/([^/]+)$/);
   const al = path.match(/^#\/album\/([^/]+)$/);
   const aladd = path.match(/^#\/album\/([^/]+)\/add$/);
-  const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : path.startsWith("#/photo") ? "gallery" : "home";
+  const allay = path.match(/^#\/album\/([^/]+)\/layouts$/);
+  const gal = path.match(/^#\/galleries\/([^/]+)$/);
+  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : /^#\/(photo|timeline|map)/.test(path) ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   // faces still to name, for the badge on Review (refreshed when you change tabs)
@@ -84,6 +89,14 @@ export function App() {
         <Places />
       ) : path.startsWith("#/events") ? (
         <Events />
+      ) : path.startsWith("#/timeline") ? (
+        <Timeline />
+      ) : path.startsWith("#/map") ? (
+        <PlaceMap />
+      ) : gal ? (
+        <GalleryPage key={gal[1]} id={decodeURIComponent(gal[1])} />
+      ) : allay ? (
+        <Layouts key={allay[1]} albumId={decodeURIComponent(allay[1])} />
       ) : aladd ? (
         <AddPhotos key={aladd[1]} albumId={decodeURIComponent(aladd[1])} />
       ) : al ? (
