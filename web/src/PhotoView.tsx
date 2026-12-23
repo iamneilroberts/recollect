@@ -31,6 +31,8 @@ function shown(f: Face, rot: number) {
 
 /** Face boxes stay hidden unless asked for; the choice holds while swiping between photos (until reload). */
 let facesOn = false;
+/** Phones: full screen holds while swiping between photos (each photo mounts its own PhotoView). */
+let fsOn = false;
 
 type M3 = { shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; fixes?: Fix[] };
 type Loaded = { photo: PhotoDetail; m3: M3 };
@@ -76,7 +78,20 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [sharing, setSharing] = useState(false);
   const [full, setFull] = useState(false); // phones: the details sheet pulled up over the photo
   const more = useRef<HTMLDetailsElement>(null);
-  const zoom = useZoom();
+  const [fs, setFsState] = useState(fsOn);
+  const [chrome, setChrome] = useState(false); // full screen: the exit and position, shown by a single tap
+  const setFs = (v: boolean) => { fsOn = v; setFsState(v); setChrome(false); };
+  const exitFs = () => { setFs(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  // the browser left full screen (Android back, Esc): leave the mode too; leaving the photo view leaves both
+  useEffect(() => {
+    const on = () => { if (!document.fullscreenElement) setFs(false); };
+    document.addEventListener("fullscreenchange", on);
+    return () => {
+      document.removeEventListener("fullscreenchange", on);
+      if (!location.hash.startsWith("#/photo/")) { fsOn = false; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+    };
+  }, []);
+  const zoom = useZoom(fs ? () => setChrome((c) => !c) : undefined);
   const [nat, setNatState] = useState<{ w: number; h: number } | null>(() => natural.get(id) ?? null);
   const setNat = (v: { w: number; h: number }) => { natural.set(id, v); setNatState(v); };
   const [area, setArea] = useState({ w: 0, h: 0 });
@@ -132,7 +147,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     if (to) goTo(to);
   };
   const touch = useRef<{ x: number; y: number } | null>(null);
-  useKeys({ ArrowRight: () => go(1), ArrowLeft: () => go(-1) }); // desktop: same as a swipe
+  useKeys({ ArrowRight: () => go(1), ArrowLeft: () => go(-1), ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
 
   useEffect(() => {
     const el = stage.current;
@@ -228,10 +243,12 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     setDraft(boxAt(draft.x + draft.w / 2, draft.y + draft.h / 2, draft.w * f, draft.h * f));
   };
   const stopPlacing = () => { setPlacing(false); setDraft(null); setDraftOpen(false); };
+  // iPhone Safari has no Fullscreen API: the in-page mode (black, the photo alone) works without it
+  const enterFs = () => { stopPlacing(); setFull(false); setFs(true); document.documentElement.requestFullscreen?.()?.catch(() => {}); };
   const shownCap = m3.shown.caption;
   const typedCaption = String(photo.assertions.find((a) => a.field === "caption" && a.source === "user")?.value ?? (shownCap?.source === "user" ? shownCap.value : ""));
   const aiCaption = !typedCaption && shownCap && shownCap.source !== "user" ? String(shownCap.value ?? "") : "";
-  const boxes = showFaces || review || placing; // the face review queue and tagging always show them
+  const boxes = !fs && (showFaces || review || placing); // the face review queue and tagging always show them; full screen never
   const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "auto" ? "auto" : f.status === "ignored" ? "ign" : "unk");
   const zb = zoom.bind(area.w, area.h, dw * s, dh * s);
   const mk = 96 / Math.max(dw, dh); // mini-map scale
@@ -239,7 +256,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     f.status === "confirmed" ? `${f.person_name} ✓` : f.status === "suggested" ? `${f.person_name ?? "Someone"}?` : f.status === "auto" ? `${f.person_name} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
 
   return (
-    <main className="page photo">
+    <main className={"page photo" + (fs ? " fs" : "")}>
       <p className="topline">
         <a href="#" onClick={(e) => { e.preventDefault(); back(); }}>← Back</a>
         {at >= 0 && list.length > 1 && <span className="sub"> · {at + 1} of {list.length} · swipe for more</span>}
@@ -250,6 +267,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           {review ? "Review" : "Photos"}
         </a>
         <span className="ppos">{at >= 0 && list.length > 1 ? `${at + 1} of ${list.length}` : ""}</span>
+        <button className="ptool" onClick={enterFs} aria-label="Full screen">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
+        </button>
         <button className="ptool" onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill={photo.starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z" /></svg>
         </button>
@@ -321,6 +341,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           <span className="zhint">{list.length > 1 && at >= 0 ? "Swipe for next · pinch to zoom" : "Pinch to zoom"}</span>
         )}
         <div className="stagetools">
+          <button className="tool fsgo" onClick={enterFs} aria-label="Full screen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg></button>
           <button className={"tool star" + (photo.starred ? " on" : "")} onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
             {photo.starred ? "★" : "☆"}
           </button>
@@ -339,6 +360,14 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         </div>
         </Blur>
       </div>
+      {fs && chrome && (
+        <div className="fsbar">
+          {at >= 0 && list.length > 1 && <span>{at + 1} / {list.length}</span>}
+          <button onClick={exitFs} aria-label="Exit full screen">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5" /></svg>
+          </button>
+        </div>
+      )}
       {origMsg && <p className="sub">{origMsg}</p>}
       {at >= 0 && list.length > 1 && (
         <nav className="pstrip" aria-label="Photos in this list">
