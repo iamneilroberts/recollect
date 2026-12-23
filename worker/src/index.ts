@@ -1,11 +1,15 @@
 import { Hono } from "hono";
+import { albums } from "./albums";
 import { safeEqual, verifyAccessJwt } from "./auth";
 import { batchContextStatements, batches } from "./batches";
+import { audit, checkEgress } from "./egress";
 import { dropPending, enrichAgent, enrichApi, enrichDetail } from "./enrich";
 import type { Env } from "./env";
 import { faceAgent, faceApi, photoYears, queueFaces } from "./faces";
 import { jobs } from "./jobs";
 import { MAX_NOTE, noteStatements } from "./notes";
+import { egressApi, sharesApi } from "./shares";
+import { publicShares } from "./sharepage";
 import { withListFields } from "./shown";
 import { newId } from "./ulid";
 
@@ -18,6 +22,8 @@ const ROTATIONS = [0, 90, 180, 270];
 const SHA_RE = /^[0-9a-f]{64}$/;
 
 // ---- auth ----
+// /api/*, /img/* and /agent/* each verify the Access JWT. /s/* (public share links) has no middleware: the link
+// token is its credential (sharepage.ts), and an Access bypass covers exactly that path.
 
 app.use("/api/*", userAuth);
 app.use("/img/*", userAuth);
@@ -51,6 +57,10 @@ app.route("/agent", faceAgent);
 app.route("/api", faceApi);
 app.route("/agent", enrichAgent);
 app.route("/api", enrichApi);
+app.route("/api/albums", albums);
+app.route("/api/shares", sharesApi);
+app.route("/api", egressApi);
+app.route("/s", publicShares);
 
 // ---- browser routes ----
 
@@ -85,9 +95,16 @@ app.get("/img/:kind/:id", async (c) => {
     .bind(id)
     .first<{ ext: string }>();
   if (!row) return c.notFound();
+  // an original leaves the vault, so it passes the egress check, for members too (members see thumb and web freely)
+  if (kind === "original") {
+    const state = (await checkEgress(c.env.DB, [id], "download", { requested_by: c.get("email") })).get(id);
+    if (state !== "allowed")
+      return c.json({ error: state === "blocked" ? "someone in this photo does not allow it to leave" : "waiting for someone in this photo to allow it", state }, 403);
+  }
   const key = kind === "original" ? `originals/${id}.${row.ext}` : `${kind}/${id}.webp`;
   const obj = await c.env.BUCKET.get(key);
   if (!obj) return c.notFound();
+  if (kind === "original") await audit(c.env.DB, c.get("email"), "download", "photo", id).run();
   return new Response(obj.body, {
     headers: {
       "Content-Type": kind === "original" ? EXT_TYPES[row.ext] : "image/webp",

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { audit, canDecide, egressFields, myRequests, personEgress } from "./egress";
 import { type AssertionRow, markStale, resolve } from "./shown";
 import { newId } from "./ulid";
 
@@ -227,8 +228,17 @@ faceApi.patch("/people/:id", async (c) => {
   const db = c.env.DB;
   const cur = ID_RE.test(id) ? await db.prepare("SELECT * FROM people WHERE id = ?").bind(id).first<any>() : null;
   if (!cur) return c.json({ error: "not found" }, 404);
-  const v = validatePerson(await c.req.json().catch(() => null), true);
-  if (!v.ok) return c.json({ error: "invalid body" }, 400);
+  const raw = await c.req.json().catch(() => null);
+  const v = validatePerson(raw, true);
+  const eg = egressFields(raw);
+  if (!v.ok || !eg) return c.json({ error: "invalid body" }, 400);
+  const email = c.get("email");
+  // the sharing preference and steward: only the linked user, the steward, or an admin
+  if (Object.keys(eg).length) {
+    if (!(await canDecide(db, id, email, c.get("role")))) return c.json({ error: "forbidden" }, 403);
+    if (eg.steward_email && !(await db.prepare("SELECT 1 AS x FROM users WHERE email = ?").bind(eg.steward_email).first()))
+      return c.json({ error: "steward must be a member" }, 400);
+  }
   const val = v.value as Record<string, unknown>;
   const birth = val.birth_year !== undefined ? val.birth_year : cur.birth_year;
   const death = val.death_year !== undefined ? val.death_year : cur.death_year;
@@ -241,9 +251,17 @@ faceApi.patch("/people/:id", async (c) => {
     if (birth !== cur.birth_year || death !== cur.death_year) stmts.push(queueMatch(db));
     if (birth !== cur.birth_year || death !== cur.death_year || (val.display_name !== undefined && val.display_name !== cur.display_name))
       stmts.push(markStale(db, "id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status = 'confirmed')", id));
-    await db.batch(stmts);
   }
-  return c.json(personOut(await db.prepare("SELECT * FROM people WHERE id = ?").bind(id).first()));
+  const egKeys = Object.keys(eg) as (keyof typeof eg)[];
+  if (egKeys.length) {
+    stmts.push(
+      db.prepare(`UPDATE people SET ${egKeys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).bind(...egKeys.map((k) => eg[k]), Date.now(), id),
+      audit(db, email, "egress_pref", "person", id, Object.fromEntries(egKeys.map((k) => [k, { from: cur[k], to: eg[k] }]))),
+    );
+  }
+  if (stmts.length) await db.batch(stmts);
+  const out = await db.prepare("SELECT * FROM people WHERE id = ?").bind(id).first<any>();
+  return c.json({ ...personOut(out), ...(await personEgress(db, out, email, c.get("role"))) });
 });
 
 faceApi.get("/people/:id", async (c) => {
@@ -268,7 +286,10 @@ faceApi.get("/people/:id", async (c) => {
   const open = (status: string) => withYears.filter((r) => r.status === status)
     .sort((a, b) => b.match_score - a.match_score || (a.face.face_id < b.face.face_id ? -1 : 1)).slice(0, 500)
     .map((r) => ({ ...r.face, match_score: r.match_score, match_basis: r.match_basis ? JSON.parse(r.match_basis) : null }));
-  return c.json({ ...personOut(person), confirmed, suggested: open("suggested"), auto: open("auto") });
+  return c.json({
+    ...personOut(person), ...(await personEgress(db, person, c.get("email"), c.get("role"))),
+    confirmed, suggested: open("suggested"), auto: open("auto"),
+  });
 });
 
 // ---- face actions ----
@@ -421,7 +442,8 @@ faceApi.get("/review", async (c) => {
        FROM photos WHERE ${where}`,
     ).first(),
   ]);
-  return c.json({ photos: list.results, totals });
+  const requests = (await myRequests(c.env.DB, c.get("email"), c.get("role"))).length;
+  return c.json({ photos: list.results, totals: { ...totals, requests } });
 });
 
 // ---- users ----

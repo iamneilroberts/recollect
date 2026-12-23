@@ -6,6 +6,8 @@ import migration from "../migrations/0003_m1.sql?raw";
 import migration4 from "../migrations/0004_m2.sql?raw";
 import migration8 from "../migrations/0008_enrich.sql?raw";
 import { validateEnrichResult } from "../src/enrich";
+import { sha256Hex as sha256Text } from "../src/priors";
+import { RATE_LIMIT } from "../src/sharepage";
 import { newId } from "../src/ulid";
 
 const TEAM = "https://test.cloudflareaccess.com";
@@ -27,7 +29,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await E.DB.exec("DELETE FROM face_rejections; DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted';");
+  await E.DB.exec("DELETE FROM face_rejections; DELETE FROM faces; DELETE FROM album_photos; DELETE FROM albums; DELETE FROM shares; DELETE FROM egress_overrides; DELETE FROM egress_requests; DELETE FROM audit_log; DELETE FROM share_hits; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted';");
   await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('neil@example.com', 'admin', 0)").run();
 });
 
@@ -768,7 +770,7 @@ describe("M2 face actions", () => {
     await call(`/api/photos/${gone}`, json(await asUser(), { discarded: true }, "PATCH"));
     const r = (await (await call("/api/review", { headers: await asUser() })).json()) as any;
     expect(r.photos.map((p: any) => [p.id, p.unidentified_count])).toEqual([[b, 3], [a, 1]]);
-    expect(r.totals).toEqual({ photos: 2, unidentified: 4, auto: 0 });
+    expect(r.totals).toEqual({ photos: 2, unidentified: 4, auto: 0, requests: 0 });
     const detail = (await (await call(`/api/photos/${b}`, { headers: await asUser() })).json()) as any;
     expect(detail.photo.unidentified_count).toBe(3);
     expect(detail.faces.length).toBe(3);
@@ -1461,5 +1463,222 @@ describe("M3 review fixes", () => {
     expect(await pendingFields(a)).toEqual([]);
     await enrichOnce([a], () => ({ category: F("portrait"), date_earliest: F("1970-01-01"), date_latest: F("1975-12-31") }));
     expect(await pendingFields(a)).toEqual([["category", "portrait"], ["date_earliest", "1970-01-01"], ["date_latest", "1975-12-31"]]);
+  });
+});
+
+// ---- M4 albums and sharing ----
+
+const mkUser = (email: string, role = "member", personId: string | null = null) =>
+  E.DB.prepare("INSERT INTO users (email, role, person_id, created_at) VALUES (?, ?, ?, 0)").bind(email, role, personId).run();
+async function mkAlbum(photoIds: string[], title = "Summer") {
+  return ((await (await call("/api/albums", json(await asUser(), { title, photo_ids: photoIds }))).json()) as any).album;
+}
+async function mkShare(body: Record<string, unknown>, email = "neil@example.com") {
+  const r = await call("/api/shares", json(await asUser(email), body));
+  const out = (await r.json()) as any;
+  return { ...out, http: r.status, path: out.url ? new URL(out.url).pathname : "", token: out.url?.split("/s/")[1] };
+}
+const pub = (path: string) => call(path);
+const shownOn = async (path: string) => [...(await (await pub(path)).text()).matchAll(/\/img\/thumb\/([0-9A-Z]{26})/g)].map((m) => m[1]);
+const setPref = async (personId: string, egress_pref: string | null, email = "neil@example.com") =>
+  call(`/api/people/${personId}`, json(await asUser(email), { egress_pref }, "PATCH"));
+const auditActions = async () => ((await E.DB.prepare("SELECT action FROM audit_log ORDER BY id").all()).results as any[]).map((r) => r.action);
+
+describe("M4 albums", () => {
+  it("batch albums are virtual and follow the batch; manual albums take photos in order; batch albums cannot be edited", async () => {
+    const a = await photo(); const b = await photo();
+    const u = await asUser();
+    const al = await mkAlbum([b, a]);
+    expect(al).toMatchObject({ title: "Summer", kind: "manual", batch_id: null });
+    const list = ((await (await call("/api/albums", { headers: u })).json()) as any).albums;
+    expect(list.map((x: any) => [x.id, x.kind, x.photo_count])).toEqual([[al.id, "manual", 2], ["batch:unsorted", "batch", 2]]);
+    expect(list[0].cover).toEqual({ id: b, copies_v: 1, rotation: 0 });
+    const got = (await (await call(`/api/albums/${al.id}`, { headers: u })).json()) as any;
+    expect(got.photos.map((p: any) => p.id)).toEqual([b, a]);
+    expect(got.photos[0]).toMatchObject({ copies_v: 1, rotation: 0, caption: null, date_label: null, egress: "allowed" });
+    expect(((await (await call("/api/albums/batch:unsorted", { headers: u })).json()) as any).photos.map((p: any) => p.id)).toEqual([a, b]);
+    expect(await (await call(`/api/albums/${al.id}/photos`, json(u, { photo_ids: [b], remove: true }))).json()).toEqual({ count: 1, photo_count: 1 });
+    expect((await call(`/api/albums/${al.id}/photos`, json(u, { photo_ids: [newId()] }))).status).toBe(400);
+    expect((await call("/api/albums/batch:unsorted", { method: "DELETE", headers: u })).status).toBe(400);
+    expect((await call("/api/albums/batch:unsorted/photos", json(u, { photo_ids: [a] }))).status).toBe(400);
+    expect((await call(`/api/albums/${al.id}`, { method: "DELETE", headers: u })).status).toBe(200);
+    expect((await call(`/api/albums/${al.id}`, { headers: u })).status).toBe(404);
+  });
+});
+
+describe("M4 share links", () => {
+  it("acceptance: a photo with a 'never' person does not appear through its album's link, and its images 404", async () => {
+    const ok = await photo(); const hidden = await photo();
+    const kat = await mkPerson("Kathleen");
+    await setPref(kat.id, "never");
+    await mkFace(hidden, { status: "confirmed", person_id: kat.id });
+    await call(`/api/photos/${ok}`, json(await asUser(), { caption: "<script>x</script> & co" }, "PATCH"));
+    const s = await mkShare({ target_type: "album", target_id: "batch:unsorted" });
+    expect(s.share).toMatchObject({ visible: 1, pending: 0, blocked: 1, allow_download: false, title: "Unsorted" });
+    const res = await pub(s.path);
+    const html = await res.text();
+    expect(res.status).toBe(200);
+    expect([...html.matchAll(/\/img\/thumb\/([0-9A-Z]{26})/g)].map((m) => m[1])).toEqual([ok]);
+    expect(html).not.toContain(hidden);
+    expect(html).not.toContain("Kathleen");
+    expect(html).not.toContain("<script>x");
+    expect(html).toContain("&lt;script&gt;x&lt;/script&gt; &amp; co");
+    expect((await pub(`${s.path}/img/thumb/${ok}`)).status).toBe(200);
+    expect((await pub(`${s.path}/img/web/${hidden}`)).status).toBe(404);
+  });
+
+  it("acceptance: an 'ask me' person sees a pending request and can deny or approve; approving shows the photo", async () => {
+    const tanya = await mkPerson("Tanya");
+    await mkUser("tanya@example.com", "member", tanya.id); // linked, so the default is 'ask'
+    const p1 = await photo(); const p2 = await photo();
+    for (const p of [p1, p2]) await mkFace(p, { status: "confirmed", person_id: tanya.id });
+    const al = await mkAlbum([p1, p2], "Beach");
+    const s = await mkShare({ target_type: "album", target_id: al.id });
+    expect(s.share).toMatchObject({ visible: 0, pending: 2, blocked: 0 });
+    expect(await shownOn(s.path)).toEqual([]);
+    expect(((await (await call("/api/review", { headers: await asUser("tanya@example.com") })).json()) as any).totals.requests).toBe(2);
+    const reqs = ((await (await call("/api/requests", { headers: await asUser("tanya@example.com") })).json()) as any).requests;
+    expect(reqs.length).toBe(2); // one per photo, reused on the page view above
+    expect(reqs[0]).toMatchObject({ person: { id: tanya.id, name: "Tanya" }, purpose: "share", share_title: "Beach", requested_by: "neil@example.com" });
+    const r1 = reqs.find((r: any) => r.photo.id === p1), r2 = reqs.find((r: any) => r.photo.id === p2);
+    const t = await asUser("tanya@example.com");
+    expect((await call(`/api/requests/${r1.id}`, json(t, { decision: "approve" }))).status).toBe(200);
+    expect((await call(`/api/requests/${r2.id}`, json(t, { decision: "deny" }))).status).toBe(200);
+    expect((await call(`/api/requests/${r2.id}`, json(t, { decision: "approve" }))).status).toBe(409);
+    expect(await shownOn(s.path)).toEqual([p1]);
+    expect((await pub(`${s.path}/img/web/${p1}`)).status).toBe(200);
+    const eg = (await (await call(`/api/photos/${p2}/egress`, { headers: t })).json()) as any;
+    expect(eg).toEqual({ state: "blocked", people: [{ person_id: tanya.id, name: "Tanya", pref: "ask", pref_is_default: true, override: "deny", decision: "deny", can_edit: true }] });
+    expect(((await (await call("/api/requests", { headers: t })).json()) as any).requests).toEqual([]);
+    expect(await auditActions()).toEqual(["share_create", "request_decision", "request_decision"]);
+  });
+
+  it("acceptance: revoking stops the page and images at once, with the same 404 as an unknown token", async () => {
+    const p = await photo();
+    const s = await mkShare({ target_type: "photo", target_id: p });
+    expect((await pub(s.path)).status).toBe(200);
+    expect((await call(`/api/shares/${s.share.id}/revoke`, { method: "POST", headers: await asUser() })).status).toBe(200);
+    const gone = await pub(s.path);
+    const unknown = await pub(`/s/${"A".repeat(22)}`);
+    expect([gone.status, unknown.status]).toEqual([404, 404]);
+    expect(await gone.text()).toBe(await unknown.text());
+    expect((await pub(`${s.path}/img/thumb/${p}`)).status).toBe(404);
+    expect(await auditActions()).toEqual(["share_create", "share_revoke"]);
+  });
+
+  it("suggested and auto faces block; unknown and ignored faces do not", async () => {
+    const kat = await mkPerson("Kat");
+    await setPref(kat.id, "never");
+    const sug = await photo(); const auto = await photo(); const plain = await photo();
+    await mkFace(sug, { status: "suggested", person_id: kat.id, match_score: 0.5 });
+    await mkFace(auto, { status: "auto", person_id: kat.id, match_score: 0.9 });
+    await mkFace(plain, { status: "unknown" });
+    await mkFace(plain, { x: 0.6, status: "ignored" });
+    const s = await mkShare({ target_type: "album", target_id: "batch:unsorted" });
+    expect(await shownOn(s.path)).toEqual([plain]);
+  });
+
+  it("a preference change applies to an existing link at once", async () => {
+    const kat = await mkPerson("Kat");
+    const p = await photo();
+    await mkFace(p, { status: "confirmed", person_id: kat.id });
+    const s = await mkShare({ target_type: "album", target_id: "batch:unsorted" });
+    expect(await shownOn(s.path)).toEqual([p]); // no account, so the default is 'allow'
+    await setPref(kat.id, "never");
+    expect(await shownOn(s.path)).toEqual([]);
+    expect((await pub(`${s.path}/img/thumb/${p}`)).status).toBe(404);
+    await setPref(kat.id, null);
+    expect(await shownOn(s.path)).toEqual([p]);
+  });
+
+  it("expired links 404; expiry is 1..365 days, default 30", async () => {
+    const p = await photo();
+    const s = await mkShare({ target_type: "photo", target_id: p });
+    expect(s.share.expires_at - s.share.created_at).toBe(30 * 86_400_000);
+    for (const expires_days of [0, 366, 1.5]) expect((await mkShare({ target_type: "photo", target_id: p, expires_days })).http).toBe(400);
+    await E.DB.prepare("UPDATE shares SET expires_at = ? WHERE id = ?").bind(Date.now() - 1, s.share.id).run();
+    expect((await pub(s.path)).status).toBe(404);
+  });
+
+  it("the token is not stored in plain text, only its SHA-256", async () => {
+    const p = await photo();
+    const s = await mkShare({ target_type: "photo", target_id: p });
+    expect(s.token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    const row = await E.DB.prepare("SELECT * FROM shares WHERE id = ?").bind(s.share.id).first();
+    expect(row.token_hash).toBe(await sha(new TextEncoder().encode(s.token)));
+    expect(JSON.stringify(row)).not.toContain(s.token);
+    expect(JSON.stringify(((await (await call("/api/shares", { headers: await asUser() })).json()) as any).shares)).not.toContain(s.token);
+  });
+
+  it("/s/ works without Access headers and is never cached, while /api/shares still refuses; views are counted", async () => {
+    const p = await photo();
+    const s = await mkShare({ target_type: "photo", target_id: p });
+    const r = await pub(s.path);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("Cache-Control")).toBe("private, no-store");
+    expect((await pub(`/s/${"A".repeat(22)}`)).headers.get("Cache-Control")).toBe("private, no-store");
+    expect((await pub(`${s.path}/img/web/${p}`)).headers.get("Cache-Control")).toBe("private, no-store");
+    expect((await call("/api/shares")).status).toBe(401);
+    expect((await call("/api/shares", json({}, { target_type: "photo", target_id: p }))).status).toBe(401);
+    expect(await E.DB.prepare("SELECT view_count FROM shares WHERE id = ?").bind(s.share.id).first()).toEqual({ view_count: 1 });
+  });
+
+  it("a token over the rate limit gets 429", async () => {
+    const p = await photo();
+    const s = await mkShare({ target_type: "photo", target_id: p });
+    const key = await sha256Text(`${await sha256Text(s.token)}|`);
+    await E.DB.prepare("INSERT INTO share_hits (key, minute, count) VALUES (?, ?, ?)").bind(key, Math.floor(Date.now() / 60_000), RATE_LIMIT).run();
+    expect((await pub(s.path)).status).toBe(429);
+  });
+
+  it("originals are gated by egress for members and need allow_download on a link", async () => {
+    const tanya = await mkPerson("Tanya");
+    await mkUser("tanya@example.com", "member", tanya.id);
+    const p = await photo();
+    const u = await asUser();
+    expect((await call(`/img/original/${p}`, { headers: u })).status).toBe(200);
+    await mkFace(p, { status: "confirmed", person_id: tanya.id });
+    const pending = await call(`/img/original/${p}`, { headers: u });
+    expect(pending.status).toBe(403);
+    expect(((await pending.json()) as any).state).toBe("pending");
+    expect(await E.DB.prepare("SELECT purpose, requested_by FROM egress_requests").all().then((r: any) => r.results)).toEqual([{ purpose: "download", requested_by: "neil@example.com" }]);
+    await setPref(tanya.id, "never", "tanya@example.com");
+    expect(((await (await call(`/img/original/${p}`, { headers: u })).json()) as any).state).toBe("blocked");
+    await call(`/api/photos/${p}/egress`, json(await asUser("tanya@example.com"), { person_id: tanya.id, decision: "allow" }, "PUT"));
+    expect((await call(`/img/original/${p}`, { headers: u })).status).toBe(200);
+    const noDl = await mkShare({ target_type: "photo", target_id: p });
+    expect((await pub(`${noDl.path}/img/original/${p}`)).status).toBe(404);
+    const dl = await mkShare({ target_type: "photo", target_id: p, allow_download: true });
+    expect((await pub(dl.path)).status).toBe(200);
+    expect((await pub(`${dl.path}/img/original/${p}`)).status).toBe(200);
+    expect(await auditActions()).toEqual(["download", "egress_pref", "egress_override", "download", "share_create", "share_create", "download"]);
+  });
+
+  it("only the linked user, the steward or an admin can set a preference, an override or decide; only the creator or an admin revokes", async () => {
+    const tanya = await mkPerson("Tanya"); const gran = await mkPerson("Gran");
+    await mkUser("tanya@example.com", "member", tanya.id);
+    await mkUser("milo@example.com");
+    const [t, m] = [await asUser("tanya@example.com"), await asUser("milo@example.com")];
+    expect((await setPref(tanya.id, "never", "milo@example.com")).status).toBe(403);
+    expect((await call(`/api/people/${tanya.id}`, json(m, { notes: "still fine" }, "PATCH"))).status).toBe(200);
+    expect((await setPref(tanya.id, "allow", "tanya@example.com")).status).toBe(200);
+    expect((await setPref(gran.id, "ask", "milo@example.com")).status).toBe(403);
+    expect((await call(`/api/people/${gran.id}`, json(await asUser(), { steward_email: "Milo@Example.com" }, "PATCH"))).status).toBe(200);
+    const g = (await (await call(`/api/people/${gran.id}`, { headers: m })).json()) as any;
+    expect(g).toMatchObject({ egress_pref: null, effective_pref: "allow", steward_email: "milo@example.com", can_edit_egress: true });
+    expect((await setPref(gran.id, "ask", "milo@example.com")).status).toBe(200);
+    expect((await call(`/api/people/${gran.id}`, json(await asUser(), { steward_email: "nobody@example.com" }, "PATCH"))).status).toBe(400);
+    const p = await photo();
+    await mkFace(p, { status: "confirmed", person_id: gran.id });
+    expect((await call(`/api/photos/${p}/egress`, json(t, { person_id: gran.id, decision: "allow" }, "PUT"))).status).toBe(403);
+    const s = await mkShare({ target_type: "photo", target_id: p }, "tanya@example.com");
+    const req = (await E.DB.prepare("SELECT id FROM egress_requests").first()) as any;
+    expect((await call(`/api/requests/${req.id}`, json(t, { decision: "approve" }))).status).toBe(403);
+    expect(((await (await call("/api/requests", { headers: t })).json()) as any).requests).toEqual([]);
+    expect((await call(`/api/shares/${s.share.id}/revoke`, { method: "POST", headers: m })).status).toBe(403);
+    expect(((await (await call("/api/shares", { headers: m })).json()) as any).shares).toEqual([]);
+    expect(((await (await call("/api/shares", { headers: await asUser() })).json()) as any).shares.length).toBe(1);
+    expect((await call(`/api/requests/${req.id}`, json(m, { decision: "approve" }))).status).toBe(200);
+    expect((await call(`/api/shares/${s.share.id}/revoke`, { method: "POST", headers: t })).status).toBe(200);
   });
 });

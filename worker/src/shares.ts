@@ -1,0 +1,178 @@
+// Share links (/api/shares) and the people side of egress (/api/photos/:id/egress, /api/requests).
+import { Hono } from "hono";
+import { targetPhotoIds, targetTitle } from "./albums";
+import type { HEnv } from "./batches";
+import { audit, canDecide, checkEgress, decidable, egressPeople, egressStates, myRequests, stateOf } from "./egress";
+import { sha256Hex } from "./priors";
+import { newId } from "./ulid";
+
+const ID_RE = /^[0-9A-Z]{26}$/;
+const DAY = 86_400_000;
+
+/** 128 random bits, base64url (22 chars). Only its SHA-256 is stored. */
+export function newToken(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+type ShareRow = {
+  id: string; target_type: string; target_id: string; allow_download: number; expires_at: number; revoked_at: number | null;
+  created_by: string; created_at: number; view_count: number; last_viewed_at: number | null;
+};
+const SHARE_COLS = "id, target_type, target_id, allow_download, expires_at, revoked_at, created_by, created_at, view_count, last_viewed_at";
+
+/** A share as the app sees it, with how many of its photos would show, wait, or stay hidden right now. */
+async function shareOut(db: D1Database, s: ShareRow) {
+  const ids = (await targetPhotoIds(db, s.target_type, s.target_id)) ?? [];
+  const states = [...(await egressStates(db, ids)).values()];
+  const n = (st: string) => states.filter((x) => x === st).length;
+  return {
+    ...s, allow_download: !!s.allow_download, title: await targetTitle(db, s.target_type, s.target_id),
+    visible: n("allowed"), pending: n("pending"), blocked: n("blocked"),
+  };
+}
+
+export const sharesApi = new Hono<HEnv>();
+
+sharesApi.post("/", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  const days = b?.expires_days ?? 30;
+  if (!b || !["album", "photo"].includes(b.target_type) || typeof b.target_id !== "string" || b.target_id.length > 100 ||
+      !(Number.isInteger(days) && days >= 1 && days <= 365) || !(b.allow_download === undefined || typeof b.allow_download === "boolean"))
+    return c.json({ error: "invalid body" }, 400);
+  const db = c.env.DB;
+  const ids = await targetPhotoIds(db, b.target_type, b.target_id);
+  if (!ids) return c.json({ error: "unknown target" }, 400);
+  const token = newToken();
+  const id = newId();
+  const now = Date.now();
+  const email = c.get("email");
+  const expires = now + days * DAY;
+  await db.batch([
+    db.prepare(
+      `INSERT INTO shares (id, token_hash, target_type, target_id, allow_download, expires_at, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, await sha256Hex(token), b.target_type, b.target_id, b.allow_download ? 1 : 0, expires, email, now),
+    audit(db, email, "share_create", "share", id, { target_type: b.target_type, target_id: b.target_id, expires_at: expires, allow_download: !!b.allow_download }),
+  ]);
+  // the people a photo waits on are asked now, before anyone opens the link
+  await checkEgress(db, ids, "share", { requested_by: email, share_id: id });
+  const row = await db.prepare(`SELECT ${SHARE_COLS} FROM shares WHERE id = ?`).bind(id).first<ShareRow>();
+  return c.json({ share: await shareOut(db, row!), url: `${new URL(c.req.url).origin}/s/${token}` });
+});
+
+sharesApi.get("/", async (c) => {
+  const where: string[] = [];
+  const args: string[] = [];
+  if (c.get("role") !== "admin") { where.push("created_by = ?"); args.push(c.get("email")); }
+  for (const k of ["target_type", "target_id"]) {
+    const v = c.req.query(k);
+    if (v) { where.push(`${k} = ?`); args.push(v); }
+  }
+  const { results } = await c.env.DB.prepare(
+    `SELECT ${SHARE_COLS} FROM shares ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT 200`,
+  ).bind(...args).all<ShareRow>();
+  const shares = [];
+  for (const s of results) shares.push(await shareOut(c.env.DB, s));
+  return c.json({ shares });
+});
+
+sharesApi.post("/:id/revoke", async (c) => {
+  const id = c.req.param("id");
+  const db = c.env.DB;
+  const s = ID_RE.test(id) ? await db.prepare("SELECT id, created_by, revoked_at FROM shares WHERE id = ?").bind(id).first<any>() : null;
+  if (!s) return c.json({ error: "not found" }, 404);
+  if (s.created_by !== c.get("email") && c.get("role") !== "admin") return c.json({ error: "forbidden" }, 403);
+  if (s.revoked_at === null)
+    await db.batch([
+      db.prepare("UPDATE shares SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), id),
+      audit(db, c.get("email"), "share_revoke", "share", id),
+    ]);
+  return c.json({ ok: true });
+});
+
+// ---- per-photo egress and requests (/api) ----
+
+export const egressApi = new Hono<HEnv>();
+
+async function photoEgress(db: D1Database, photoId: string, email: string, role: string) {
+  const people = (await egressPeople(db, [photoId])).get(photoId) ?? [];
+  const can = await decidable(db, people.map((p) => p.person_id), email, role);
+  return { state: stateOf(people), people: people.map((p) => ({ ...p, can_edit: can.has(p.person_id) })) };
+}
+
+const readyPhoto = (db: D1Database, id: string) =>
+  ID_RE.test(id) ? db.prepare("SELECT id FROM photos WHERE id = ? AND status = 'ready'").bind(id).first() : Promise.resolve(null);
+
+egressApi.get("/photos/:id/egress", async (c) => {
+  const id = c.req.param("id");
+  if (!(await readyPhoto(c.env.DB, id))) return c.json({ error: "not found" }, 404);
+  return c.json(await photoEgress(c.env.DB, id, c.get("email"), c.get("role")));
+});
+
+egressApi.put("/photos/:id/egress", async (c) => {
+  const id = c.req.param("id");
+  const db = c.env.DB;
+  if (!(await readyPhoto(db, id))) return c.json({ error: "not found" }, 404);
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || typeof b.person_id !== "string" || !ID_RE.test(b.person_id) || !(b.decision === null || ["allow", "deny"].includes(b.decision)))
+    return c.json({ error: "invalid body" }, 400);
+  if (!(await db.prepare("SELECT 1 AS x FROM people WHERE id = ?").bind(b.person_id).first())) return c.json({ error: "unknown person" }, 400);
+  const email = c.get("email");
+  if (!(await canDecide(db, b.person_id, email, c.get("role")))) return c.json({ error: "forbidden" }, 403);
+  const now = Date.now();
+  await db.batch([
+    b.decision === null
+      ? db.prepare("DELETE FROM egress_overrides WHERE photo_id = ? AND person_id = ?").bind(id, b.person_id)
+      : db.prepare(
+        `INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (photo_id, person_id) DO UPDATE SET decision = excluded.decision, decided_by = excluded.decided_by, decided_at = excluded.decided_at`,
+      ).bind(id, b.person_id, b.decision, email, now),
+    // a direct decision answers a request waiting on it
+    ...(b.decision === null ? [] : [db.prepare(
+      "UPDATE egress_requests SET status = ?, decided_by = ?, decided_at = ? WHERE photo_id = ? AND person_id = ? AND status = 'pending'",
+    ).bind(b.decision === "allow" ? "approved" : "denied", email, now, id, b.person_id)]),
+    audit(db, email, "egress_override", "photo", id, { person_id: b.person_id, decision: b.decision }),
+  ]);
+  return c.json(await photoEgress(db, id, email, c.get("role")));
+});
+
+egressApi.get("/requests", async (c) => {
+  const db = c.env.DB;
+  const rows = await myRequests(db, c.get("email"), c.get("role"));
+  const titles = new Map<string, string | null>();
+  for (const sid of new Set(rows.map((r) => r.share_id).filter(Boolean))) {
+    const s = await db.prepare("SELECT target_type, target_id FROM shares WHERE id = ?").bind(sid).first<any>();
+    titles.set(sid, s ? await targetTitle(db, s.target_type, s.target_id) : null);
+  }
+  return c.json({
+    requests: rows.map((r) => ({
+      id: r.id, photo: { id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation }, person: { id: r.person_id, name: r.name },
+      purpose: r.purpose, share_title: r.share_id ? titles.get(r.share_id) ?? null : null, requested_by: r.requested_by, created_at: r.created_at,
+    })),
+  });
+});
+
+egressApi.post("/requests/:id", async (c) => {
+  const id = c.req.param("id");
+  const db = c.env.DB;
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || !["approve", "deny"].includes(b.decision)) return c.json({ error: "invalid body" }, 400);
+  const r = ID_RE.test(id) ? await db.prepare("SELECT id, photo_id, person_id, status FROM egress_requests WHERE id = ?").bind(id).first<any>() : null;
+  if (!r) return c.json({ error: "not found" }, 404);
+  const email = c.get("email");
+  if (!(await canDecide(db, r.person_id, email, c.get("role")))) return c.json({ error: "forbidden" }, 403);
+  if (r.status !== "pending") return c.json({ error: "already decided" }, 409);
+  const now = Date.now();
+  const decision = b.decision === "approve" ? "allow" : "deny";
+  await db.batch([
+    db.prepare("UPDATE egress_requests SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?")
+      .bind(b.decision === "approve" ? "approved" : "denied", email, now, id),
+    db.prepare(
+      `INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (photo_id, person_id) DO UPDATE SET decision = excluded.decision, decided_by = excluded.decided_by, decided_at = excluded.decided_at`,
+    ).bind(r.photo_id, r.person_id, decision, email, now),
+    audit(db, email, "request_decision", "egress_request", id, { decision: b.decision, photo_id: r.photo_id, person_id: r.person_id }),
+  ]);
+  return c.json({ ok: true });
+});
