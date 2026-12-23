@@ -51,7 +51,7 @@ export function Review() {
         {photos?.map((p) => (
           <a key={p.id} className="cell" href={`#/photo/${p.id}?review=1`} aria-label="Open photo">
             <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
-            <span className="badge">{p.unidentified_count} to name{p.identified_count ? ` · ${p.identified_count} named` : ""}</span>
+            <span className="badge">{p.unidentified_count} to name</span>
           </a>
         ))}
       </div>

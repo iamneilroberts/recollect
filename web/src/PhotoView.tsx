@@ -22,9 +22,31 @@ function shown(f: Face, rot: number) {
 /** Face boxes stay hidden unless asked for; the choice holds while swiping between photos (until reload). */
 let facesOn = false;
 
+type M3 = { shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich };
+type Loaded = { photo: PhotoDetail; m3: M3 };
+// Photos already fetched (and the natural size of their web image), so a swipe shows the next photo at once
+// instead of a blank "Loading…" page; neighbours are fetched ahead.
+const loaded = new Map<string, Loaded>();
+const natural = new Map<string, { w: number; h: number }>();
+async function fetchPhoto(id: string): Promise<Loaded> {
+  // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
+  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich }>("GET", `/api/photos/${id}`);
+  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich } };
+  loaded.set(id, v);
+  return v;
+}
+function prefetch(id: string) {
+  if (loaded.has(id)) return;
+  fetchPhoto(id).then((v) => {
+    const im = new Image();
+    im.onload = () => natural.set(id, { w: im.naturalWidth, h: im.naturalHeight });
+    im.src = imgUrl("web", v.photo);
+  }).catch(() => {});
+}
+
 export function PhotoView({ id, review }: { id: string; review: boolean }) {
-  const [photo, setPhoto] = useState<PhotoDetail | null>(null);
-  const [m3, setM3] = useState<{ shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich }>({ shown: {}, pending: [] });
+  const [photo, setPhoto] = useState<PhotoDetail | null>(() => loaded.get(id)?.photo ?? null);
+  const [m3, setM3] = useState<M3>(() => loaded.get(id)?.m3 ?? { shown: {}, pending: [] });
   const [error, setError] = useState("");
   const [sheetId, setSheetId] = useState<string | null>(null);
   // a face placed by hand where none was detected: tap to place (tap again to move), resize, then name it
@@ -36,16 +58,16 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const setShowFaces = (v: boolean) => { facesOn = v; setShowFacesState(v); };
   const [note, setNote] = useState("");
   const [sharing, setSharing] = useState(false);
-  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const [nat, setNatState] = useState<{ w: number; h: number } | null>(() => natural.get(id) ?? null);
+  const setNat = (v: { w: number; h: number }) => { natural.set(id, v); setNatState(v); };
   const [area, setArea] = useState({ w: 0, h: 0 });
   const stage = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
-      // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-      const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich }>("GET", `/api/photos/${id}`);
-      setPhoto({ ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi });
-      setM3({ shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich });
+      const v = await fetchPhoto(id);
+      setPhoto(v.photo);
+      setM3(v.m3);
       setError("");
     } catch (e) {
       setError(`Could not load this photo (${(e as Error).message})`);
@@ -59,6 +81,10 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [, relist] = useState(0);
   const list = review ? reviewQueue : photoList;
   const at = list.indexOf(id);
+  useEffect(() => {
+    if (!photo || at < 0) return;
+    for (const n of [list[at + 1], list[at - 1]]) if (n) prefetch(n);
+  }, [photo, at, list]);
   // opened directly (a reload, a link, or a screen that keeps no list): swipe through the review queue, or this photo's batch
   const batchId = photo ? ((photo as { batch_id?: string | null }).batch_id ?? "unsorted") : null;
   useEffect(() => {

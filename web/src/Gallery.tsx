@@ -57,8 +57,10 @@ export function Gallery() {
   return (
     <>
       {error && <p className="error">{error}</p>}
-      {s.box}
-      {s.searching && <p className="sub">{s.total === 1 ? "1 photo matches" : `${s.total} photos match`}{s.total > list.length ? ` (showing ${list.length})` : ""}</p>}
+      <div className="gsearch">
+        {s.box}
+        {s.searching && <p className="sub">{s.total === 1 ? "1 photo matches" : `${s.total} photos match`}{s.total > list.length ? ` (showing ${list.length})` : ""}</p>}
+      </div>
       <SelectTools sel={sel} allIds={list.map((p) => p.id)} onMoved={setNote} />
       {note && <p className="note">{note}</p>}
       <main className="grid">

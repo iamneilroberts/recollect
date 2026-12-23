@@ -204,3 +204,4 @@ a.btnlink { display:inline-flex; align-items:center; min-height:3rem; text-decor
 .searchbox { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.5rem 0; }
 .searchbox input { flex:1; min-width:0; font:inherit; min-height:3rem; padding:.5rem .9rem; border:1px solid var(--muted); border-radius:999px; background:var(--bg); color:var(--fg); }
 .searchbox .error { flex-basis:100%; }
+.gsearch { padding:0 1rem; }
