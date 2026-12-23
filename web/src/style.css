@@ -160,7 +160,7 @@ input[type=range] { padding:0; border:0; background:none; }
 .dedit select, select.pick { display:block; width:100%; font:inherit; min-height:3rem; padding:.5rem; margin-top:.25rem; border:1px solid var(--muted); border-radius:8px; background:var(--bg); color:var(--fg); }
 .dedit .sub { margin:.25rem 0; font-size:.85rem; }
 .pending { margin:.25rem 0 .75rem; }
-.pending h4 { margin:.5rem 0; color:#c8793a; }
+.pending h4 { margin:.5rem 0; color:var(--fg); }
 .change { display:flex; gap:.75rem; background:var(--bg); border-radius:10px; padding:.75rem; margin-bottom:.6rem; }
 .changes .change { background:var(--card); }
 .cbody { flex:1; min-width:0; overflow-wrap:anywhere; }
