@@ -389,3 +389,7 @@ details.more { margin:.5rem 0; }
 @media (max-width:480px) { .actions .latest { width:min(11rem, 100%); margin:.25rem 0 .5rem; } }
 .card > :first-child { margin-top:0; }
 .card > :last-child { margin-bottom:0; }
+/* select bar: tighter, and room under the grid for its three rows (count, then 2×2 actions) */
+.selbar { gap:.3rem; padding:.4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); }
+.selbar .row { gap:.3rem; }
+body:has(.selbar) { padding-bottom:calc(10.5rem + env(safe-area-inset-bottom)); }
