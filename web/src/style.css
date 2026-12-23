@@ -393,3 +393,6 @@ details.more { margin:.5rem 0; }
 .selbar { gap:.3rem; padding:.4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); }
 .selbar .row { gap:.3rem; }
 body:has(.selbar) { padding-bottom:calc(10.5rem + env(safe-area-inset-bottom)); }
+/* photo view: the stage takes the photo's own shape at full width (aspect-ratio set inline from the known size and
+   rotation), capped so tall photos still leave room below; no letterbox above and below landscape photos */
+.page.photo .stage { height:auto; max-height:70dvh; min-height:9rem; }
