@@ -102,6 +102,15 @@ Each stage is cheaper than the next, and later stages only get what earlier ones
 - **Models.** Sonnet for chunk and reconcile sessions. Haiku for transcription-only photos. The `Agent` tool is enabled only for reconcile and re-pass sessions, with subagents pinned to sonnet or haiku.
 - **Limits.** A usage-limit hit requeues the job and pauses the runner until the reset time.
 
+### 3.4a Media kinds, digital photos, backs, imports (lane K: #4, #5, #6, #32)
+
+- **What a batch holds** (`batches.media`) picks how stage 0 makes the copies; the original is always the file as received. `print` and `document`: crop by columns and the scanner colour fix, as before. `digital`: no crop and no fixes; the EXIF turn flag is applied to the copies, and the camera's clock, camera and GPS are read. `negative` / `negative_bw`: inverted (colour: each channel divided by the film base, the orange mask, then stretched on its own), then the levels fix without the scanner cast. `slide`: cropped to the picture window inside the mount (the mount's brightness read from the outer ring), then the levels fix. The daemon asks `/agent/batches/active?at=` for an inbox scan; a remote upload's `/agent/uploads/:id` carries the batch's media. Changing a batch's media applies to files added afterwards (copies already made are not remade).
+- **Camera date.** EXIF DateTimeOriginal (from 1980 on) becomes `date_earliest`/`date_latest`/`date_precision` assertions with source `rule`, confidence 0.9, evidence "camera clock (EXIF)". `rule` ranks under a person and the batch context and above the AI, and, like an AI value, it shows instead of the batch's range when it falls inside it. It is `rule`, not a new `exif` source, because the `assertions.source` CHECK would need a table rebuild. GPS is stored on the photo and shown to members; it is not sent to the AI and not written into XMP. A downloaded digital original still carries its own EXIF, GPS included (originals are never rewritten).
+- **Documents** get no face search; enrichment is told to transcribe and leave scene, setting, occasion and tags empty.
+- **Backs.** Stage 0 scores a print scan 0 to 1 for looking like a back (bright, plain, grey paper; `backs.py`, calibrated on the 20 acceptance scans). When a photo becomes ready, the Worker compares it with the scan just before it in the batch: a back after its front, or a back just before it. Print outlines must match within 4% (8% to ask), either way round. Score 0.9 or more: `back_of` is set with `back_auto = 1` (the front's page offers "Not its back"); 0.6 or more: `back_suggest` asks on the batch page and the back's page, and the back is not enriched while it waits. Any person's change clears both.
+- **Imports.** `recollectd.importer` (CLI, or a daemon thread with `RECOLLECT_IMPORT_DIR`/`_BATCH`) walks a folder (subfolders and .zip files too), records what it sent in `imports.sqlite`, and posts each file with `batch_id`. HEIC is decoded with the system `heif-convert`; the original stays HEIC (in-app "Original" falls back to the enhanced copy where a browser cannot show it). Shared iCloud / Google Photos albums are imported from their downloaded .zip: reading them directly means scraping (iCloud) or a Google OAuth app (Google Photos' 2025 API change).
+- **Video: not built.** R2 can serve byte ranges, so in-app playback behind Access is possible, but: an original goes back through the Worker in one request (100 MB cap; home videos are larger, so a multipart upload route is needed), a poster frame needs ffmpeg on the homelab, and there is no face detection on video, so a "never" person in a video would not block it from leaving. Until frames are searched for faces (or every video is treated as blocked from leaving), videos stay out.
+
 ### 3.5 Stage 4: commit
 
 Results are written as assertions (section 4.2). The Worker recomputes the current best value per field, updates the face counts and review status, and rewrites the photo's sidecar JSON in R2.
@@ -156,6 +165,9 @@ A person picks fixes on one photo (More, Restore); the Worker queues a `restore`
 | `pets`, `photo_pets` | pets and the photos they are tagged on (0021, #13) |
 | `comments`, `reactions` | per-photo comments and emoji reactions (0021, #16), in the vault only |
 | `restorations` | restoration requests (0020, #7): photo, fixes asked for, status (working, ready, failed, keeping, kept, dropped), settings for making it again, size, job. `photos.restoration_id` is the kept one; `photos.view_copy` marks a viewable copy of a TIFF original |
+| `batches.media` | what a batch holds (0019, #5 #6): print, digital, negative, negative_bw, slide, document |
+| `photos.media`, `taken_at`, `camera`, `gps_lat`, `gps_lon` | how the homelab treated the file, and a digital photo's EXIF clock time, camera and GPS (0019) |
+| `photos.back_score`, `back_suggest`, `back_auto` | how much a print scan looks like a back, the front it may belong to (waiting for a person), and whether `back_of` was set automatically (0019, #4) |
 
 Face and image embeddings stay in the homelab SQLite file. They can be recomputed from the originals and the stored face boxes.
 

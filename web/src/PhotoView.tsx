@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BackBox, CameraLine } from "./Ingest";
 import { api, basisText, imgUrl, photoList, setPhotoList, usePoll, type Enrich, type Face, type Fix, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
 import { FixedOvernight } from "./Overnight";
 import { DetailsCard } from "./Details";
@@ -37,8 +38,8 @@ const loaded = new Map<string, Loaded>();
 const natural = new Map<string, { w: number; h: number }>();
 async function fetchPhoto(id: string): Promise<Loaded> {
   // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich; auto_fixes?: Fix[] }>("GET", `/api/photos/${id}`);
-  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich, fixes: r.auto_fixes ?? [] } };
+  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich; auto_fixes?: Fix[]; back?: PhotoDetail["back"]; suggested_front?: PhotoDetail["suggested_front"] }>("GET", `/api/photos/${id}`);
+  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy, back: r.back, suggested_front: r.suggested_front }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich, fixes: r.auto_fixes ?? [] } };
   loaded.set(id, v);
   return v;
 }
@@ -331,7 +332,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
       {!!m3.fixes?.length && <FixedOvernight id={photo.id} fixes={m3.fixes} onDone={load} />}
       <Comments photoId={photo.id} onNoted={load} />
+      <BackBox id={photo.id} suggestedFront={photo.suggested_front} autoBack={photo.back?.back_auto ? photo.back : null} onChanged={load} />
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
+      <CameraLine p={photo} />
       <PrivacyBadges privacy={photo.privacy} />
       <AskFamily id={photo.id} onAnswered={load} />
       <details className="card more">

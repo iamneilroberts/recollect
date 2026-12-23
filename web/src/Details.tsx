@@ -57,6 +57,7 @@ export function fmt(field: string, v: unknown): string {
 function src(s: { source: string; locked?: boolean }) {
   if (s.source === "user") return s.locked === false ? "note" : "you";
   if (s.source === "batch_context") return "batch";
+  if (s.source === "rule") return "camera"; // a digital photo's EXIF date (#6)
   return "AI";
 }
 const isAI = (s: { source: string }) => src(s) === "AI";

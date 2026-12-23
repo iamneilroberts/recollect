@@ -7,6 +7,7 @@ import { RememberBox } from "./Remember";
 import { UploadBox } from "./Upload";
 import { Blur } from "./Sensitive";
 import { appendText, MicButton } from "./Dictation";
+import { MediaSelect, SuggestedBacks } from "./Ingest";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -17,6 +18,7 @@ export function Batch({ id }: { id: string }) {
   const [title, setTitle] = useState("");
   const [context, setContext] = useState("");
   const [source, setSource] = useState("");
+  const [media, setMedia] = useState("print");
   const [priors, setPriors] = useState<Priors>(emptyPriors);
   const [dirty, setDirty] = useState(false);
   const [photos, setPhotos] = useState<BatchPhoto[]>([]);
@@ -39,6 +41,7 @@ export function Batch({ id }: { id: string }) {
           setTitle(b.title);
           setContext(b.context);
           setSource(b.physical_source ?? "");
+          setMedia(b.media ?? "print");
         }
         setPriors((old) => (force || !dirty ? (b.priors ?? emptyPriors) : old));
         if (force) setDirty(false);
@@ -75,7 +78,7 @@ export function Batch({ id }: { id: string }) {
 
   async function saveDetails() {
     try {
-      await api("PATCH", `/api/batches/${id}`, { title: title.trim(), context, physical_source: nn(source) });
+      await api("PATCH", `/api/batches/${id}`, { title: title.trim(), context, physical_source: nn(source), media });
       setMsg("Saved.");
       await load(false);
     } catch (e) {
@@ -198,7 +201,7 @@ export function Batch({ id }: { id: string }) {
                   ↻ Rotate
                 </button>
                 {newest.back_of ? (
-                  <button className="big" onClick={() => patchPhoto(newest.id, { back_of: null })}>
+                  <button className="big" onClick={() => patchPhoto(newest.id, { back_of: null })} title={newest.back_auto ? "It looked like the back of the scan before it, so they were paired" : undefined}>
                     Not a back
                   </button>
                 ) : (
@@ -257,6 +260,7 @@ export function Batch({ id }: { id: string }) {
             )}
           </SelectTools>
           {note && <p className="note">{note}</p>}
+          <SuggestedBacks photos={photos} onChanged={loadPhotos} />
           <div className="grid strip">
             {shown.map((p) =>
               sel.on ? (
@@ -318,6 +322,7 @@ export function Batch({ id }: { id: string }) {
               Where the prints are kept
               <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="Mom's blue album, box 3" />
             </label>
+            <MediaSelect value={media} onChange={setMedia} note={photos.length ? "A change applies to photos added from now on." : undefined} />
             <button className="big" onClick={saveDetails} disabled={!title.trim()}>
               Save
             </button>
