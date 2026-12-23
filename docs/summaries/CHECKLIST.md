@@ -17,7 +17,7 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 ## Wave 3
 - [x] G Admin and privacy — deployed 157533e, migration 0016, Worker b565b2ab (Neil: email config, backup timer). Follow-up: /changes stale count includes hidden photos
 - [x] J Viewing and sharing — deployed 81c168c, migration 0018, Worker 2eee70ab
-- [ ] F Automation: #39, #12, #15, #31 — reviewed, rebasing onto G (automation, 0015)
+- [x] F Automation: #39, #12, #15, #31 — deployed 810040d, migration 0015, Worker 3fa0fb04, recollectd restarted (look-alike thresholds need tuning on real scans)
 
 ## Wave 4: hardware and long tail
 - [ ] K ingest (#6, #32, #4, #5), L restoration (#7), M family extras (#11, #13, #16, #25) — building
