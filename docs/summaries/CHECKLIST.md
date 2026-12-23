@@ -1,6 +1,6 @@
 # Checklist: MVP status
 
-_Updated: 2026-12-22 — main; M3 and M4 deployed_
+_Updated: 2026-12-22 — main; M3 and M4 deployed, M5 building_
 
 ## Built, acceptance to confirm (Neil)
 - [ ] M1 acceptance: the Thornton context ("me and my siblings at the house we lived in from 1972 to 1975 in Thornton, Arizona") gives the right people, place and dates, and every photo in the batch starts with them
@@ -14,7 +14,11 @@ _Updated: 2026-12-22 — main; M3 and M4 deployed_
 - [ ] M4 albums and sharing (plan `docs/summaries/m4-plan.md`, approved 2026-12-22)
   - [x] Built, security-reviewed (5 findings fixed), deployed 2026-12-22: Worker 256aa054, migration 0009, Access bypass app 'recollect share links' for recollect.family/s/* only
   - [ ] Acceptance (Neil): never person hidden from album link; ask-me request approve/deny; revoke stops access
-- [ ] M5 re-pass notes on batch, person, place or event -> proposed changes (per-photo notes already done)
+- [ ] M5 re-pass (plan `docs/summaries/m5-plan.md`, approved 2026-12-22: place + event records, no Claude cap)
+  - [ ] Builder A: Worker + homelab (m5-server)
+  - [ ] Builder B: web (m5-web), after A
+  - [ ] Review, deploy (backup, migration 0010 + backfill, Worker, recollectd restart)
+  - [ ] Acceptance: Thornton address shows on every linked photo; neighbor kid tagged once -> suggestions in same place/period; changed photos reported
 - [ ] MR remote upload from a family member's computer
 - [ ] MVP success test (SPEC §8)
 
