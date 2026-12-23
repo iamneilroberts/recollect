@@ -4,6 +4,7 @@ import { groupChanges } from "./Details";
 
 /** The order of the last Review list, so "Next photo" can follow it. */
 export let reviewQueue: string[] = [];
+export const setReviewQueue = (ids: string[]) => { reviewQueue = ids; };
 
 export function Review() {
   const [photos, setPhotos] = useState<ReviewPhoto[] | null>(null);

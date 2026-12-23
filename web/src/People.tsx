@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ageLabel, api, basisText, yearLabel, type FaceTile, type PersonRecord, type PersonRow } from "./api";
+import { ageLabel, api, basisText, setPhotoList, yearLabel, type FaceTile, type PersonRecord, type PersonRow } from "./api";
 import { FaceCrop } from "./Faces";
 
 export function People() {
@@ -138,7 +138,7 @@ export function Person({ id }: { id: string }) {
             <p className="hint">Oldest to newest, so you can see {name} grow up.</p>
             <div className="timeline">
               {d.confirmed.map((t) => (
-                <a key={t.face_id} href={`#/photo/${t.photo_id}`}>
+                <a key={t.face_id} href={`#/photo/${t.photo_id}`} onClick={() => setPhotoList(d.confirmed.map((x) => x.photo_id))}>
                   <FaceCrop crop={t} className="big" />
                   <span className="sub">{yearLabel(t.year_lo, t.year_hi)}{ageLabel(t.year_lo, t.year_hi, birth) && ` · ${ageLabel(t.year_lo, t.year_hi, birth)}`}</span>
                 </a>
@@ -164,7 +164,7 @@ export function Person({ id }: { id: string }) {
                   <FaceCrop crop={t} className="fill" />
                 </button>
                 <span className="sub">{basisText(t.match_basis)}</span>
-                <a href={`#/photo/${t.photo_id}`}>View photo</a>
+                <a href={`#/photo/${t.photo_id}`} onClick={() => setPhotoList(d.suggested.map((x) => x.photo_id))}>View photo</a>
               </div>
             ))}
           </div>

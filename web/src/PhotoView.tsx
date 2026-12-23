@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, basisText, imgUrl, photoList, usePoll, type Enrich, type Face, type Pending, type PersonRow, type PhotoDetail, type Shown } from "./api";
+import { api, basisText, imgUrl, photoList, setPhotoList, usePoll, type Enrich, type Face, type Pending, type PersonRow, type PhotoDetail, type Shown } from "./api";
 import { DetailsCard } from "./Details";
 import { FaceCrop } from "./Faces";
 import { MoveBar } from "./Move";
 import { CaptionBox, NoteBox } from "./Note";
-import { reviewQueue } from "./Review";
+import { reviewQueue, setReviewQueue } from "./Review";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -53,8 +53,23 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   usePoll(load, 5000, m3.enrich?.status === "queued" || m3.enrich?.status === "running");
 
   // swipe left / right: next / previous photo of the list this one was opened from
+  const [, relist] = useState(0);
   const list = review ? reviewQueue : photoList;
   const at = list.indexOf(id);
+  // opened directly (a reload, a link, or a screen that keeps no list): swipe through the review queue, or this photo's batch
+  const batchId = photo ? ((photo as { batch_id?: string | null }).batch_id ?? "unsorted") : null;
+  useEffect(() => {
+    if (at >= 0 || (!review && !batchId)) return;
+    const url = review ? "/api/review" : `/api/batches/${batchId}/photos`;
+    api<{ photos: { id: string; back_of?: string | null }[] }>("GET", url)
+      .then((r) => {
+        const ids = r.photos.filter((p) => !p.back_of).map((p) => p.id);
+        if (!ids.includes(id)) return;
+        if (review) setReviewQueue(ids); else setPhotoList(ids);
+        relist((n) => n + 1);
+      })
+      .catch(() => {});
+  }, [id, review, batchId, at]);
   const go = (d: number) => {
     const to = at >= 0 ? list[at + d] : undefined;
     if (to) location.replace(`#/photo/${to}${review ? "?review=1" : ""}`);

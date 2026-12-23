@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, basisText, type Crop } from "./api";
+import { api, basisText, setPhotoList, type Crop } from "./api";
 import { FaceCrop } from "./Faces";
 
 type Tile = Crop & { face_id: string; match_score: number; match_basis: unknown };
@@ -108,7 +108,7 @@ export function AutoTags() {
                     <FaceCrop crop={t} className="fill" />
                   </button>
                   <span className="sub">{wrong.has(t.face_id) ? `Not ${g.display_name}` : basisText(t.match_basis)}</span>
-                  <a href={`#/photo/${t.photo_id}`}>View photo</a>
+                  <a href={`#/photo/${t.photo_id}`} onClick={() => setPhotoList(g.faces.map((x) => x.photo_id))}>View photo</a>
                 </div>
               ))}
             </div>

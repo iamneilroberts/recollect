@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Change } from "./api";
+import { api, setPhotoList, type Change } from "./api";
 import { ChangeItem, groupChanges } from "./Details";
 
 /** Review → Changes to check: values a re-check wants to change, each waiting for Accept or Keep. */
@@ -56,7 +56,7 @@ export function Changes() {
         <button className="big primary" disabled={busy} onClick={acceptAll}>{busy ? "Accepting…" : `Accept all ${rows.length} shown`}</button>
       )}
       {list && rows.length === 0 && <p className="empty">Nothing to check.</p>}
-      <div className="changes">
+      <div className="changes" onClickCapture={() => setPhotoList(rows.flatMap((c) => (c.photo ? [c.photo.id] : [])))}>
         {rows.map((c) => <ChangeItem key={c.key} c={c} onDone={load} />)}
       </div>
     </main>

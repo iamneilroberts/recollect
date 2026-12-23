@@ -43,8 +43,12 @@ export type NoteInfo = { note?: string | null; note_status?: "parsing" | "parsed
 export type Assertion = { field: string; value: unknown; source: string; locked: boolean };
 
 /** The photos of the list a photo was last opened from, in order, so the photo view can swipe through them. */
-export let photoList: string[] = [];
-export const setPhotoList = (ids: string[]) => { photoList = ids; };
+// Kept in sessionStorage so a reload (or a new app version) doesn't lose it.
+export let photoList: string[] = (() => { try { return JSON.parse(sessionStorage.getItem("photoList") ?? "[]"); } catch { return []; } })();
+export const setPhotoList = (ids: string[]) => {
+  photoList = [...new Set(ids)];
+  try { sessionStorage.setItem("photoList", JSON.stringify(photoList)); } catch { /* private mode: memory only */ }
+};
 
 export type BatchPhoto = ImgInfo & Counts & NoteInfo & ListMeta & { seq: number; back_of: string | null; width?: number; height?: number };
 
