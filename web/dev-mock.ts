@@ -42,7 +42,7 @@ export function mockApi(): Plugin {
     faces.push({ id: `f${++fn}`, photo_id: pid, x, y, w, h, ux, uy, uw, uh, status, person_id, match_score: status === "suggested" ? 0.5 + (fn % 5) * 0.03 : null, match_basis: basis, rejected: new Set() });
   };
   const basis = (year: number, age: number | null) => ({ sample_face_id: "f1", sample_year: year, age_then: age, similarity: 0.6 });
-  people.push({ id: "kat", display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife", birth_year: 1968, death_year: null, notes: null });
+  people.push({ id: "kat", display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife", birth_year: 1968, death_year: null, notes: "She grew up on Lake Morton" });
   people.push({ id: "sal", display_name: "Sal", full_name: null, nicknames: [], relation_to_me: "son", birth_year: 1992, death_year: null, notes: null });
   people.push({ id: "ruby", display_name: "Ruby", full_name: null, nicknames: [], relation_to_me: "grandmother", birth_year: 1931, death_year: null, notes: null, egress_pref: "never" });
   addPhoto("unsorted", 800, 1100, false, 0, 1994); // portrait
@@ -242,6 +242,10 @@ export function mockApi(): Plugin {
     queue(p6, 12000);
     // M5 backfill: every place and event value links to a record
     put("p5", "event", "Christmas 1974", "batch_context");
+    // issue #1 step 4: a place, an event and tags for the search suggestions to find ("lak")
+    for (const id of ["p7", "p9", "p11"]) put(id, "place", { name: "Lake Morton", city: "Thornton", state: "Arizona", country: "US" }, "user", { locked: true });
+    for (const id of ["p7", "p9"]) put(id, "event", "Lake Morton picnic", "user", { locked: true });
+    for (const id of ["p1", "p6", "p7", "p9", "p11"]) put(id, "tags", id === "p1" ? ["Lakeside"] : ["lake", "dock"], "user"); // p6 is hidden: never counted
     for (const a of asr) {
       const status = a.source === "claude" ? "proposed" : "confirmed";
       if (a.field === "place") a.ref = linkPlace(a.value, status);
@@ -251,6 +255,7 @@ export function mockApi(): Plugin {
     b1priors.place = { ...b1priors.place, place_id: gma.id } as any;
     Object.assign(events.find((x) => x.name === "Christmas 1974")!, { date_earliest: "1974-12-25", date_latest: "1974-12-25", place_id: gma.id });
     Object.assign(events.find((x) => x.name === "Sal's 2nd birthday")!, { date_earliest: "1994-06-01", date_latest: "1994-06-30" });
+    Object.assign(events.find((x) => x.name === "Lake Morton picnic")!, { date_earliest: "1971-07-04", date_latest: "1971-07-04" });
   }
   const counts = (p: P) => {
     const fs = faces.filter((f) => f.photo_id === p.id);
@@ -425,9 +430,12 @@ export function mockApi(): Plugin {
   const mockSearch = (sp: URLSearchParams) => {
     const u = mockUnderstood(sp), words = u.words;
     const person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : u.decade;
-    if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null) return null;
+    const place = sp.get("place"), event = sp.get("event"), tag = sp.get("tag");
+    if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null && !place && !event && !tag) return null;
     return fronts()
-      .filter((p) => (sp.get("starred") !== "1" || stars.has(p.id)) && (decade === null || (p.year !== null && p.year >= decade && p.year <= decade + 9))
+      .filter((p) => (!place || best(p, "place")?.ref === place) && (!event || best(p, "event")?.ref === event)
+        && (!tag || (best(p, "tags")?.value ?? []).some((t: string) => t.toLowerCase() === tag))
+        && (sp.get("starred") !== "1" || stars.has(p.id)) && (decade === null || (p.year !== null && p.year >= decade && p.year <= decade + 9))
         && (!person || faces.some((f) => f.photo_id === p.id && f.person_id === person && (f.status === "confirmed" || f.status === "auto"))))
       .map(pub).filter((v) => (sp.get("unnamed") !== "1" || v.unidentified_count > 0)).filter((v) => {
         const names = faces.filter((f) => f.photo_id === v.id && f.person_id && f.status !== "ignored").map((f) => pname(f.person_id) ?? "");
@@ -1609,6 +1617,29 @@ export function mockApi(): Plugin {
             takedowns: g.takedowns.filter((t) => t.status !== "restored").map((t) => ({ ...t, photo: ph(t.photo_id) })),
             suggestions: g.suggestions.filter((x) => x.status === "open").map((x) => ({ ...x, photo: ph(x.photo_id) })),
           });
+        }
+        if (path === "/api/search/suggest") {
+          // like the Worker: word starts in the label, then inside it, then in other text; then by photos. Counts come from mockSearch.
+          const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+          if (q.length < 2) return send({ suggestions: [] });
+          const at = (t: string | null | undefined) => (t ?? "").toLowerCase().indexOf(q);
+          const start = (t: string, i: number) => (i === 0 || !/[\p{L}\p{N}]/u.test(t[i - 1]) ? 0 : 1);
+          const count = (f: Record<string, string>) => mockSearch(new URLSearchParams(f))?.length ?? 0;
+          const out: any[] = [];
+          const add = (kind: string, id: string, label: string, other: (string | null)[], f: Record<string, string>) => {
+            const t = at(label) >= 0 ? null : other.find((x) => at(x) >= 0);
+            if (t === undefined) return;
+            out.push({ kind, id, label, match: t ?? undefined, count: count(f), r: t ? 2 + start(t, at(t)) : start(label, at(label)) });
+          };
+          for (const p of places) add("place", p.id, (p.name ?? p.city)!, [...p.aliases, p.name ? p.city : null], { place: p.id });
+          for (const e of events) {
+            const y = e.date_earliest?.slice(0, 4);
+            add("event", e.id, y && !e.name.includes(y) ? `${e.name}, ${y}` : e.name, e.aliases, { event: e.id });
+          }
+          for (const p of people) add("person", p.id, p.display_name, [p.full_name, ...p.nicknames, p.relation_to_me, p.notes], { person: p.id });
+          for (const t of new Set(fronts().flatMap((p) => (best(p, "tags")?.value ?? []).map((x: string) => x.toLowerCase()))))
+            if (t.includes(q)) out.push({ kind: "tag", label: t, count: count({ tag: t }), r: start(t, t.indexOf(q)) });
+          return send({ suggestions: out.filter((x) => x.count > 0).sort((a, b) => a.r - b.r || b.count - a.count || a.label.localeCompare(b.label)).slice(0, 6).map(({ r, ...x }) => x) });
         }
         if (path === "/api/search") {
           const hits = mockSearch(url.searchParams);
