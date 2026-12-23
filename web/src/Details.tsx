@@ -232,7 +232,10 @@ export function DetailsCard({ id, shown, pending, enrich, note, noteDirty, onCha
       else { await patch("date_earliest", { value: lo }); await patch("date_latest", { value: hi }); }
     });
 
-  const rows = ROWS.filter((r) => r.always || fmt(r.key, view(r.key)?.value));
+  // empty fields fold into one "Add place · event · …" row; the one being edited opens in place
+  const isEmpty = (r: Row) => r.kind !== "read" && !fmt(r.key, view(r.key)?.value) && editing !== r.key;
+  const rows = ROWS.filter((r) => (r.always || fmt(r.key, view(r.key)?.value)) && !isEmpty(r));
+  const empty = ROWS.filter((r) => r.always && isEmpty(r));
   const changes = groupChanges(pending.map((p) => ({ ...p, photo_id: id })));
 
   return (
@@ -278,6 +281,17 @@ export function DetailsCard({ id, shown, pending, enrich, note, noteDirty, onCha
           </div>
         );
       })}
+      {empty.length > 0 && (
+        <div className="drow addrow">
+          <span className="dlabel">Add</span>
+          {empty.map((r, i) => (
+            <span key={r.key}>
+              {i > 0 && " · "}
+              <button className="linkbtn" onClick={() => setEditing(r.key)}>{r.label.toLowerCase()}</button>
+            </span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

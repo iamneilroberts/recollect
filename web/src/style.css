@@ -262,3 +262,24 @@ label.check.prop.off { opacity:.55; }
 .questions .question { margin:.35rem 0 .75rem; }
 .questions .question p { margin:.15rem 0 .4rem; }
 .questions textarea { width:100%; box-sizing:border-box; }
+/* viewer polish: photo-corner tools, people chips, folded empty details, More, search filter chips */
+.stage { position:relative; }
+.stagetools { position:absolute; top:.5rem; right:.5rem; display:flex; gap:.4rem; }
+.stagetools .tool { min-width:2.75rem; height:2.75rem; padding:0 .6rem; border-radius:999px; border:0; background:rgba(0,0,0,.6); color:#fff; font:inherit; font-size:1.2rem; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.stagetools .tool.wide { font-size:.9rem; font-weight:600; }
+.stagetools .tool.on { background:var(--primary); }
+.stagetools .tool:disabled { opacity:.7; }
+.pchips { margin:.75rem 0; }
+.pchips button.chip.ok { border-color:#3fbf6b; }
+.pchips button.chip.maybe, .pchips button.chip.unk { border-color:#f2b134; }
+.pchips button.chip.auto { border-color:#4da3ff; }
+.pchips button.chip.ign { border-style:dashed; color:var(--muted); }
+.addrow { flex-wrap:wrap; gap:.25rem; padding:.55rem 0; min-height:3rem; }
+.addrow .dlabel { flex-basis:100%; }
+.linkbtn { background:none; border:0; color:var(--fg); text-decoration:underline; font:inherit; padding:.3rem 0; cursor:pointer; }
+details.more { margin:.75rem 0; }
+details.more > summary { cursor:pointer; font-weight:600; padding:.6rem 0; }
+.fchips { flex-basis:100%; }
+select.chip { position:static; appearance:none; -webkit-appearance:none; font:inherit; font-size:.9rem; padding:.45rem .8rem; border-radius:999px; border:1px solid var(--muted); background:none; color:var(--fg); min-height:2.5rem; max-width:11rem; }
+select.chip.on { background:var(--primary); color:#fff; }
+select.chip option { color:initial; background:initial; }
