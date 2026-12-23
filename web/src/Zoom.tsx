@@ -4,11 +4,12 @@ import { useRef, useState } from "react";
  * Pinch-zoom and pan for a box centred in a viewport (the photo stage). Two fingers pinch, one finger pans while
  * zoomed, a double tap toggles 1x / 2x; zoom stays within 1x-4x and the box never leaves the viewport edges.
  * Pointer Events on the viewport (spread `handlers` on it); the box gets the `style` that `bind` returns.
+ * `onTap` (optional) runs for a single tap: once the double-tap window passes, and never after a pan, pinch or swipe.
  */
 type V = { z: number; x: number; y: number }; // scale, and the box centre's offset from the viewport centre (px)
 const MAX = 4;
 
-export function useZoom() {
+export function useZoom(onTap?: () => void) {
   const [v, setState] = useState<V>({ z: 1, x: 0, y: 0 });
   const cur = useRef(v);
   const dims = useRef({ vw: 0, vh: 0, cw: 0, ch: 0 }); // viewport and unzoomed box size
@@ -16,6 +17,10 @@ export function useZoom() {
   const start = useRef<{ v: V; d: number; mx: number; my: number } | null>(null);
   const moved = useRef(false);
   const tap = useRef<{ t: number; x: number; y: number } | null>(null);
+  const down = useRef({ x: 0, y: 0 });
+  const single = useRef(0);
+  const tapCb = useRef(onTap);
+  tapCb.current = onTap;
 
   const clamp = (n: V): V => {
     const { vw, vh, cw, ch } = dims.current;
@@ -46,7 +51,7 @@ export function useZoom() {
 
   const handlers = {
     onPointerDown: (e: React.PointerEvent) => {
-      if (pts.current.size === 0) moved.current = false;
+      if (pts.current.size === 0) { moved.current = false; down.current = { x: e.clientX, y: e.clientY }; }
       pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.current.size >= 2) moved.current = true; // a pinch: no tap, no click
       restart();
@@ -75,13 +80,15 @@ export function useZoom() {
     if (!pts.current.delete(e.pointerId)) return;
     restart();
     if (pts.current.size || e.type !== "pointerup" || e.pointerType !== "touch" || moved.current) return;
+    if (Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) > 12) return; // a swipe
     const last = tap.current;
     tap.current = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+    clearTimeout(single.current);
     if (last && e.timeStamp - last.t < 300 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 30) {
       tap.current = null;
       if (cur.current.z > 1) reset();
       else zoomFrom(cur.current, 2, rel(e.currentTarget, e.clientX, e.clientY));
-    }
+    } else if (tapCb.current && !(e.target as Element).closest("button")) single.current = setTimeout(() => tapCb.current?.(), 300);
   };
   const reset = () => set({ z: 1, x: 0, y: 0 });
 
