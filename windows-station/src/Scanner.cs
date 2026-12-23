@@ -151,8 +151,9 @@ namespace RecollectScan
         {
             dynamic item = device.Items[1];
             TrySet(item.Properties, CurrentIntent, IntentColor);
-            TrySet(item.Properties, HorizontalResolution, c.Dpi);
-            TrySet(item.Properties, VerticalResolution, c.Dpi);
+            var dpi = c.Dpi == 300 ? 300 : 600;  // the Z300's own resolutions
+            TrySet(item.Properties, HorizontalResolution, dpi);
+            TrySet(item.Properties, VerticalResolution, dpi);
             var tmp = Path.Combine(Path.GetTempPath(), "recollect-scan-" + Guid.NewGuid().ToString("N") + ".bmp");
             try
             {

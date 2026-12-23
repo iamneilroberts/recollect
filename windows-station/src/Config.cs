@@ -23,7 +23,7 @@ namespace RecollectScan
         [DataMember] public string KeyProtected;   // base64 of the DPAPI-encrypted key
         [DataMember] public bool UseFolder;        // send every photo saved into the folder (ePhoto, copied archives)
         [DataMember] public bool LiveScan;         // this app runs the scanner itself
-        [DataMember] public int Dpi;               // 300, 600 or 1200
+        [DataMember] public int Dpi;               // 300 or 600 (the Z300 scans at up to 600)
         [DataMember] public string Format;         // "tif" or "jpg"
         [DataMember] public bool ExistingDecided;  // the "upload the photos already here?" question was answered for Folder
         [DataMember] public bool Paused;

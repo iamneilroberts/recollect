@@ -5,28 +5,39 @@ using System.Security.Cryptography;
 
 namespace RecollectScan
 {
-    /// <summary>SHA-256 of every file already sent (or set aside), so a moved or renamed copy is not sent twice.</summary>
+    /// <summary>A set of lines kept in a file under %APPDATA%\Recollect Scan. Two are used: sent.txt, the SHA-256 of
+    /// every photo sent (so a moved or renamed copy is not sent twice), and set-aside.txt, the photos that were already
+    /// in the folder when she chose not to upload them (path|size|time; left where they are, never sent).</summary>
     public class Ledger
     {
-        static readonly string FilePath = Path.Combine(Config.Dir, "sent.txt");
-        readonly HashSet<string> hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly string filePath;
+        readonly HashSet<string> lines = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        public Ledger()
+        public Ledger(string fileName)
         {
-            if (File.Exists(FilePath)) foreach (var l in File.ReadAllLines(FilePath)) if (l.Length == 64) hashes.Add(l);
+            filePath = Path.Combine(Config.Dir, fileName);
+            if (File.Exists(filePath)) foreach (var l in File.ReadAllLines(filePath)) if (l.Length > 0) lines.Add(l);
         }
 
-        public bool Has(string hash) { lock (hashes) return hashes.Contains(hash); }
+        public bool Has(string line) { lock (lines) return lines.Contains(line); }
 
-        public void Add(string hash)
+        public void Add(string line)
         {
-            lock (hashes)
+            lock (lines)
             {
-                if (!hashes.Add(hash)) return;
+                if (!lines.Add(line)) return;
                 Directory.CreateDirectory(Config.Dir);
-                File.AppendAllText(FilePath, hash + Environment.NewLine);
+                // a file cut off mid-line (power loss) must not glue two entries together
+                var lead = "";
+                if (File.Exists(filePath))
+                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        if (fs.Length > 0) { fs.Seek(-1, SeekOrigin.End); if (fs.ReadByte() != '\n') lead = Environment.NewLine; }
+                File.AppendAllText(filePath, lead + line + Environment.NewLine);
             }
         }
+
+        /// <summary>Who the file is right now, for set-aside.txt.</summary>
+        public static string Signature(FileInfo f) { return f.FullName + "|" + f.Length + "|" + f.LastWriteTimeUtc.Ticks; }
 
         public static string Hash(string path)
         {

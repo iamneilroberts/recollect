@@ -17,7 +17,7 @@ namespace RecollectScan
         readonly ComboBox dpi = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
         readonly ComboBox format = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
         readonly TextBox key = new TextBox { Width = 330 };
-        static readonly int[] Dpis = { 300, 600, 1200 };
+        static readonly int[] Dpis = { 300, 600 };  // the Z300 scans at up to 600 dpi
 
         public SettingsForm(Config c)
         {
@@ -56,8 +56,8 @@ namespace RecollectScan
             add(live);
 
             add(label("Scan quality (when this app runs the scanner)"));
-            dpi.Items.AddRange(new object[] { "300 dpi", "600 dpi (recommended)", "1200 dpi (very large files)" });
-            dpi.SelectedIndex = Math.Max(0, Array.IndexOf(Dpis, c.Dpi));
+            dpi.Items.AddRange(new object[] { "300 dpi", "600 dpi (recommended)" });
+            dpi.SelectedIndex = c.Dpi == 300 ? 0 : 1;
             add(dpi);
             format.Items.AddRange(new object[] { "TIFF (best, larger files)", "JPEG (smaller files)" });
             format.SelectedIndex = c.Format == "jpg" ? 1 : 0;

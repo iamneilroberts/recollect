@@ -34,7 +34,7 @@ On recollect.family (phone or computer), open **Settings**, find **Scan station 
    - **Station key.** Paste the key. The installer checks it with Recollect right away.
 4. Finish. Recollect Scan starts, and it starts again each time you sign in to Windows.
 
-If the scan folder already has photos in it, Recollect Scan asks: **"Upload the N photos already here?"** Choose **Yes** to send your existing scans too, or **No** to send only new ones.
+If the scan folder already has photos in it, Recollect Scan asks: **"Upload the N photos already here?"** Choose **Yes** to send your existing scans too, or **No** to send only new ones (the ones already there are left exactly where they are).
 
 ### 4. If you scan with ePhoto: point it at the scan folder
 
@@ -51,7 +51,7 @@ On recollect.family, open the batch these photos belong to (for example "Grandma
 - **Scan folder:** scan with ePhoto as usual.
 - **Live scans:** feed a photo into the scanner, face down. It scans by itself. Feed the next one when it's done.
 
-Each photo that is sent moves into an **Uploaded** folder inside your scan folder. A file Recollect can't take (too big, not a photo) moves into **Not uploaded**.
+Each photo that is sent moves into an **Uploaded** folder inside your scan folder. A file Recollect can't take (not a photo it understands) moves into **Not uploaded**. A file over 95 MB stays where it is, and the icon menu says it is too big.
 
 ## The icon next to the clock
 
@@ -60,7 +60,7 @@ Right-click the Recollect icon (you may need to click the ^ arrow next to the cl
 - what it is doing ("Up to date", "Sending ...", "Scanner ready, feed a photo", "Scanning...")
 - the last photo sent
 - which batch scans go into
-- **Settings...**: change the folder, how you scan, the scan quality (300, 600 or 1200 dpi; TIFF or JPEG), or the key
+- **Settings...**: change the folder, how you scan, the scan quality (300 or 600 dpi; TIFF or JPEG), or the key
 - **Get Plustek scanner software**
 - **Pause sending** / **Resume sending**
 
@@ -78,7 +78,7 @@ A warning sign on the icon means something needs you. The menu says what:
 
 - Photos are sent as they are. JPEG, PNG and TIFF are sent unchanged; BMP files are sent as PNG (no loss). iPhone HEIC photos can't be sent from here yet; they go into **Not uploaded**.
 - A photo is never sent twice from this computer, even if you rename or move it.
-- One photo can be up to 95 MB. At 1200 dpi, choose JPEG for large prints.
+- One photo can be up to 95 MB. If a large print is too big as TIFF, scan it as JPEG.
 - Your station key is stored encrypted for your Windows user (Windows DPAPI). It is never written anywhere in plain text, and it can only add photos to Recollect. It can't see or change anything else.
 - Uninstall from Windows Settings, Apps, **Recollect Scan**. This removes the app, its settings and its key. Your scan folder and your photos stay.
 

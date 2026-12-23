@@ -14,6 +14,7 @@ namespace RecollectScan
     public class Uploader
     {
         public const string SentDir = "Uploaded", NotSentDir = "Not uploaded";
+        public const long MaxBytes = 95_000_000;   // what Recollect takes in one file
         public const string ScanPrefix = "Recollect scan ";  // the app's own scans, sent even when UseFolder is off
         static readonly HashSet<string> Exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".bmp" };
 
@@ -25,7 +26,9 @@ namespace RecollectScan
         public string BatchTitle { get; private set; }
 
         readonly Func<Config> config;
-        readonly Ledger ledger = new Ledger();
+        readonly Ledger ledger = new Ledger("sent.txt");
+        readonly Ledger setAside = new Ledger("set-aside.txt");
+        readonly Dictionary<string, string> tooBig = new Dictionary<string, string>();  // path -> signature; kept in place until it changes
         readonly Dictionary<string, string> seen = new Dictionary<string, string>();   // path -> size|time; sent once it stops changing
         readonly Dictionary<string, int> fails = new Dictionary<string, int>();
         readonly Dictionary<string, DateTime> notBefore = new Dictionary<string, DateTime>();
@@ -111,9 +114,11 @@ namespace RecollectScan
                 var here = new HashSet<string>(files.Select(f => f.FullName));
                 foreach (var gone in notBefore.Keys.Where(p => !here.Contains(p)).ToList()) { notBefore.Remove(gone); fails.Remove(gone); }
             }
+            foreach (var gone in tooBig.Keys.Where(p => !files.Any(f => f.FullName == p && Ledger.Signature(f) == tooBig[p])).ToList()) tooBig.Remove(gone);
             foreach (var f in files)
             {
                 if (stop || config().Paused) return;
+                if (tooBig.ContainsKey(f.FullName) || setAside.Has(Ledger.Signature(f))) continue;  // left where they are
                 var sig = f.Length + "|" + f.LastWriteTimeUtc.Ticks;
                 string last;
                 if (!seen.TryGetValue(f.FullName, out last) || last != sig) { seen[f.FullName] = sig; waiting++; continue; }  // new, or still being written
@@ -125,7 +130,7 @@ namespace RecollectScan
             // "pick a batch" stays up until Recollect has a batch (RefreshBatch) or a photo goes through
             int retrying;
             lock (notBefore) retrying = notBefore.Count;
-            if (waiting == 0 && retrying == 0 && Now != State.NeedsBatch)
+            if (waiting == 0 && retrying == 0 && tooBig.Count == 0 && Now != State.NeedsBatch)
                 Set(State.Idle, BatchTitle != null ? "Up to date. Scans go into \"" + BatchTitle + "\"" : "Up to date");
         }
 
@@ -143,6 +148,7 @@ namespace RecollectScan
                 Log.Write("Not sent (HEIC phone photos can't be sent from the scan station yet): " + f.Name);
                 return true;
             }
+            if (f.Length > MaxBytes) { TooBig(f); return true; }
             var hash = Ledger.Hash(f.FullName);
             if (ledger.Has(hash))
             {
@@ -161,6 +167,7 @@ namespace RecollectScan
                     temp = Path.Combine(Path.GetTempPath(), "recollect-" + Guid.NewGuid().ToString("N") + ".png");
                     using (var img = Image.FromFile(f.FullName)) img.Save(temp, ImageFormat.Png);
                     name = Path.GetFileNameWithoutExtension(f.Name) + ".png";
+                    if (new FileInfo(temp).Length > MaxBytes) { TooBig(f); return true; }
                 }
                 var r = Api.Upload(key, temp ?? f.FullName, name, f.LastWriteTimeUtc);
                 return Handle(c, key, f, hash, r);
@@ -191,6 +198,8 @@ namespace RecollectScan
                     Set(State.NeedsBatch, r.Error ?? "Pick a batch to scan into on recollect.family");
                     return false;
                 case 413:
+                    TooBig(f);
+                    return true;
                 case 415:
                     MoveInto(c.Folder, f, NotSentDir);
                     Set(State.Problem, "Not sent: " + f.Name + " (" + r.Error + "). Moved to \"Not uploaded\".");
@@ -208,6 +217,13 @@ namespace RecollectScan
                     Set(State.Problem, "Not sent yet: " + r.Error + ". Trying again in " + wait + " seconds.");
                     return r.Code != 0 && !(r.Code >= 300 && r.Code < 400);  // offline or not set up: stop this round
             }
+        }
+
+        /// <summary>A file over Recollect's limit stays where it is, and the tray says so, until it changes.</summary>
+        void TooBig(FileInfo f)
+        {
+            tooBig[f.FullName] = Ledger.Signature(f);
+            Set(State.Problem, "Too big to send (over 95 MB): " + f.Name + ". It stays in the scan folder. Scan it again as JPEG or at a lower setting.");
         }
 
         /// <summary>Moves a file into Uploaded or Not uploaded, keeping its subfolder and adding (2), (3)... if the name is taken.</summary>
@@ -244,8 +260,7 @@ namespace RecollectScan
         /// <summary>"Don't upload the ones already here": remember them as sent so they are left alone.</summary>
         public void SetAsideExisting(string folder)
         {
-            foreach (var f in Candidates(folder, true).ToList())
-                try { ledger.Add(Ledger.Hash(f.FullName)); } catch { }
+            foreach (var f in Candidates(folder, true).ToList()) setAside.Add(Ledger.Signature(f));
         }
     }
 }
