@@ -53,6 +53,7 @@ export function Review() {
           ))}
         </ul>
       )}
+      <a className="card autolink" href="#/voice">Review by voice →</a>
       {note && <p className="note">{note}</p>}
       {photos && photos.length > 0 && (
         <>

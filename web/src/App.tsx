@@ -21,6 +21,9 @@ import { GalleryPage } from "./Galleries";
 import { Layouts } from "./Layouts";
 import { PlaceMap, Timeline } from "./Timeline";
 import { Overnight, Scenes } from "./Overnight";
+import { PetPage, PetsList } from "./Pets";
+import { GedcomImport } from "./Family";
+import { VoiceReview } from "./VoiceReview";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -45,9 +48,10 @@ export function App() {
   const al = path.match(/^#\/album\/([^/]+)$/);
   const aladd = path.match(/^#\/album\/([^/]+)\/add$/);
   const allay = path.match(/^#\/album\/([^/]+)\/layouts$/);
+  const pt = path.match(/^#\/pets\/([^/]+)$/);
   const gal = path.match(/^#\/galleries\/([^/]+)$/);
   const feed = path.match(/^#\/feed\/(\w+)$/);
-  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : /^#\/(photo|timeline|map)/.test(path) ? "gallery" : "home";
+  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map)/.test(path) ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   // faces still to name, for the badge on Review (refreshed when you change tabs)
@@ -82,6 +86,14 @@ export function App() {
         <PlacePage key={pl[1]} id={decodeURIComponent(pl[1])} />
       ) : ev ? (
         <EventPage key={ev[1]} id={decodeURIComponent(ev[1])} />
+      ) : pt ? (
+        <PetPage key={pt[1]} id={decodeURIComponent(pt[1])} />
+      ) : path === "#/pets" ? (
+        <PetsList />
+      ) : path === "#/family-tree/import" ? (
+        <GedcomImport />
+      ) : path === "#/voice" ? (
+        <VoiceReview key={query} batch={new URLSearchParams(query).get("batch") ?? undefined} />
       ) : path === "#/settings" ? (
         <Settings />
       ) : path === "#/hidden" ? (

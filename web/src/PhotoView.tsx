@@ -11,6 +11,8 @@ import { CaptionBox, NoteBox } from "./Note";
 import { PrivacyBadges, PrivacyControls } from "./Settings";
 import { reviewQueue, setReviewQueue } from "./Review";
 import { Blur } from "./Sensitive";
+import { Comments } from "./Comments";
+import { PhotoPets } from "./Pets";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -313,6 +315,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         )}
         {!placing && <button className="chip" onClick={() => { setShowOrig(false); setPlacing(true); }}>+ Tag someone missed</button>}
       </div>
+      <PhotoPets photoId={photo.id} />
       {placing && (
         <div className="card placebar">
           <p className="sub">{draft ? "Tap again to move the box. Size it to their face or head." : "Tap the person's face, or where it would be."}</p>
@@ -326,6 +329,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       )}
       <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
       {!!m3.fixes?.length && <FixedOvernight id={photo.id} fixes={m3.fixes} onDone={load} />}
+      <Comments photoId={photo.id} onNoted={load} />
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
       <PrivacyBadges privacy={photo.privacy} />
       <AskFamily id={photo.id} onAnswered={load} />

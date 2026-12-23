@@ -333,6 +333,12 @@ hygieneApi.post("/people/:id/merge", async (c) => {
     db.prepare("UPDATE notes SET target_id = ?1, updated_at = ?3 WHERE target_type = 'person' AND target_id = ?2").bind(into.id, from.id, t),
     db.prepare(`UPDATE notes SET people = replace(people, '"' || ?2 || '"', '"' || ?1 || '"') WHERE people LIKE '%' || ?2 || '%'`).bind(into.id, from.id),
     db.prepare("DELETE FROM hygiene_dismissed WHERE kind = 'person' AND (a = ?1 OR b = ?1)").bind(from.id),
+    // family links (#11) move to the merged person; a link between the two of them goes, and a spouse pair keeps its smaller id first
+    db.prepare("DELETE FROM relationships WHERE (person_a = ?1 AND person_b = ?2) OR (person_a = ?2 AND person_b = ?1)").bind(from.id, into.id),
+    db.prepare("UPDATE OR IGNORE relationships SET person_a = ?1 WHERE person_a = ?2").bind(into.id, from.id),
+    db.prepare("UPDATE OR IGNORE relationships SET person_b = ?1 WHERE person_b = ?2").bind(into.id, from.id),
+    db.prepare("UPDATE OR IGNORE relationships SET person_a = person_b, person_b = person_a WHERE type = 'spouse' AND person_a > person_b"),
+    db.prepare("DELETE FROM relationships WHERE person_a = ?1 OR person_b = ?1 OR (type = 'spouse' AND person_a > person_b)").bind(from.id),
     db.prepare("DELETE FROM people WHERE id = ?").bind(from.id),
     recountOfFaces(db, refused.map((r) => r.id)),
     markStale(db, "id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status = 'confirmed')", into.id),

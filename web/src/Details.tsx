@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, imgUrl, placeName, placeWhere, plural, recheck, setPhotoList, type Enrich, type Event, type ImgInfo, type Item, type ListMeta, type Pending, type Place, type Shown } from "./api";
 import { Blur } from "./Sensitive";
+import { appendText, MicButton } from "./Dictation";
 
 const CATEGORIES = ["candid people", "posed group", "portrait", "baby or child", "event", "scenery", "building", "vehicle", "pet or animal", "document or other"];
 const OCCASIONS = ["Christmas", "Easter", "Thanksgiving", "birthday", "wedding", "graduation", "vacation", "reunion", "funeral", "holiday other", "none"];
@@ -471,6 +472,7 @@ function Questions({ id, s, note, noteDirty, onSaved }: { id: string; s?: Shown;
             {open === q ? (
               <>
                 <textarea rows={2} maxLength={500} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Your answer" />
+                <MicButton onText={(t) => setText((c) => appendText(c, t))} />
                 <div className="row">
                   <button className="big primary" disabled={busy || !text.trim() || noteDirty} onClick={() => save(q)}>{busy ? "Saving…" : "Save answer"}</button>
                   <button className="big" disabled={busy} onClick={() => { setOpen(null); setText(""); setErr(""); }}>Cancel</button>

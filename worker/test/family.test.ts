@@ -1,0 +1,187 @@
+// Lane M: family tree and GEDCOM (#11), pets (#13), comments and reactions (#16), voice review (#25).
+import { env } from "cloudflare:workers";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
+import app from "../src/index";
+import { parseGedcom, yearOf } from "../src/gedcom";
+import { suggestMatches } from "../src/family";
+import { newId } from "../src/ulid";
+
+const TEAM = "https://test.cloudflareaccess.com";
+const E = env as any;
+let key: CryptoKeyPair;
+
+beforeAll(async () => {
+  key = (await generateKeyPair("RS256", { extractable: true })) as CryptoKeyPair;
+  const jwk: JWK = { ...(await exportJWK(key.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
+  const realFetch = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
+    if (url === `${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [jwk] });
+    return realFetch(input as any, init);
+  });
+});
+
+const ADMIN = "neil@example.com", MOM = "mom@example.com", KID = "kid@example.com";
+
+beforeEach(async () => {
+  await E.DB.exec("DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM relationships; DELETE FROM pets; DELETE FROM photo_pets; DELETE FROM comments; DELETE FROM reactions; DELETE FROM audit_log;");
+  await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES (?, 'admin', 0), (?, 'member', 0), (?, 'member', 0)").bind(ADMIN, MOM, KID).run();
+});
+
+const jwt = (claims: Record<string, unknown>) =>
+  new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(TEAM).setAudience("test-aud").setIssuedAt().setExpirationTime("5m").sign(key.privateKey);
+const call = (path: string, init: RequestInit = {}) => app.fetch(new Request(`https://x.test${path}`, init), E);
+const req = async (email: string, path: string, body?: unknown, method = body === undefined ? "GET" : "POST") =>
+  call(path, { method, headers: { "Cf-Access-Jwt-Assertion": await jwt({ email }), "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+const get = async (email: string, path: string) => (await (await req(email, path)).json()) as any;
+
+async function mkPhoto() {
+  const id = newId();
+  await E.DB.prepare(
+    `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, source_name, created_at, ready_at, batch_id, seq)
+     VALUES (?, ?, 'ready', 'png', 1, 10, 10, 'a.png', 0, ?, 'unsorted', (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = 'unsorted'))`,
+  ).bind(id, id.padEnd(64, "0"), Date.now()).run();
+  return id;
+}
+const hide = (id: string) => E.DB.prepare("UPDATE photos SET hidden_by = ?, hidden_at = 1 WHERE id = ?").bind(ADMIN, id).run();
+const flag = (id: string) => E.DB.prepare("UPDATE photos SET sensitive_by = ?, sensitive_at = 1 WHERE id = ?").bind(MOM, id).run();
+async function mkPerson(name: string, f: { full_name?: string; birth_year?: number; death_year?: number } = {}) {
+  const id = newId();
+  await E.DB.prepare("INSERT INTO people (id, display_name, full_name, birth_year, death_year, created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, 0, 0, ?)")
+    .bind(id, name, f.full_name ?? null, f.birth_year ?? null, f.death_year ?? null, ADMIN).run();
+  return id;
+}
+const assert = (photo: string, field: string, value: unknown) => E.DB.prepare(
+  "INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_at) VALUES ('photo', ?, ?, ?, 'claude', 0.8, '[]', 'proposed', 0, 0)",
+).bind(photo, field, JSON.stringify(value)).run();
+
+const GED = [
+  "0 HEAD", "1 CHAR UTF-8",
+  "0 @I1@ INDI", "1 NAME Ruby /Banks/", "1 SEX F", "1 BIRT", "2 DATE ABT 1931", "1 DEAT", "2 DATE 3 MAR 2004",
+  "0 @I2@ INDI", "1 NAME Kat Marie /Rollins/", "1 SEX F", "1 BIRT", "2 DATE 3 MAR 1968",
+  "0 @I3@ INDI", "1 NAME", "2 GIVN Warren", "2 SURN Banks", "1 SEX M", "1 BIRT", "2 DATE BET 1929 AND 1930",
+  "0 @F1@ FAM", "1 HUSB @I3@", "1 WIFE @I1@", "1 CHIL @I2@",
+  "0 TRLR",
+].join("\r\n");
+
+describe("GEDCOM (#11)", () => {
+  it("reads people, years and families from a small file", () => {
+    const g = parseGedcom(GED);
+    expect(g.individuals).toEqual([
+      { xref: "@I1@", name: "Ruby Banks", sex: "F", birth_year: 1931, death_year: 2004 },
+      { xref: "@I2@", name: "Kat Marie Rollins", sex: "F", birth_year: 1968, death_year: null },
+      { xref: "@I3@", name: "Warren Banks", sex: "M", birth_year: 1929, death_year: null },
+    ]);
+    expect(g.families).toEqual([{ xref: "@F1@", parents: ["@I3@", "@I1@"], children: ["@I2@"] }]);
+    expect([yearOf("ABT 1750/51"), yearOf("12 JAN 1950"), yearOf("unknown")]).toEqual([1750, 1950, null]);
+  });
+
+  it("suggests existing people by name and years, and rules out far-apart years", () => {
+    const kat = { id: "K", display_name: "Kat", full_name: "Kat Rollins", nicknames: null, birth_year: 1968, death_year: null, relation_to_me: "wife" };
+    const other = { ...kat, id: "O", birth_year: 1990 };
+    const m = suggestMatches({ name: "Kat Marie Rollins", birth_year: 1968, death_year: null }, [kat, other]);
+    expect(m.map((x) => x.person_id)).toEqual(["K"]);
+    expect(suggestMatches({ name: "Ruby Banks", birth_year: 1931, death_year: null }, [kat])).toEqual([]);
+  });
+
+  it("imports: links only what was picked, fills empty fields, never changes a person's value, adds relationships", async () => {
+    const kat = await mkPerson("Kat", { birth_year: 1969 }); // a person typed 1969; the file says 1968
+    const p = (await (await req(MOM, "/api/gedcom/preview", { text: GED })).json()) as any;
+    expect(p.individuals.find((i: any) => i.xref === "@I2@").matches[0]).toMatchObject({ person_id: kat });
+    const before = (await E.DB.prepare("SELECT COUNT(*) AS n FROM people").first()).n;
+    // nothing picked for the match: no merge happens on its own
+    await req(MOM, "/api/gedcom/import", { text: GED, choices: { "@I1@": "new", "@I3@": "skip" } });
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM people").first()).n).toBe(before + 1);
+    await E.DB.exec("DELETE FROM relationships; DELETE FROM people WHERE display_name = 'Ruby Banks';");
+    const r = (await (await req(MOM, "/api/gedcom/import", { text: GED, choices: { "@I1@": "new", "@I2@": { person_id: kat }, "@I3@": "new" } })).json()) as any;
+    expect(r).toMatchObject({ created: 2, linked: 1, relationships: 3, skipped: 0 });
+    const k = await E.DB.prepare("SELECT full_name, birth_year FROM people WHERE id = ?").bind(kat).first();
+    expect(k).toEqual({ full_name: "Kat Marie Rollins", birth_year: 1969 });
+    const fam = await get(KID, `/api/people/${kat}/family`);
+    expect(fam.parents.map((x: any) => [x.display_name, x.birth_year, x.source])).toEqual([["Warren Banks", 1929, "gedcom"], ["Ruby Banks", 1931, "gedcom"]]);
+    expect(fam.gedcom_fields).toEqual(["full_name"]);
+    const ruby = fam.parents[1].id;
+    expect((await get(KID, `/api/people/${ruby}/family`)).spouses.map((x: any) => x.display_name)).toEqual(["Warren Banks"]);
+    expect((await get(KID, `/api/people/${ruby}/family`)).gedcom_fields.sort()).toEqual(["birth_year", "death_year"]);
+  });
+
+  it("family links typed in the app: no loops, removable, and moved by a merge", async () => {
+    const [a, b, c] = [await mkPerson("Ann"), await mkPerson("Bob"), await mkPerson("Bobby")];
+    expect((await req(MOM, `/api/people/${a}/family`, { relation: "child", person_id: b })).status).toBe(200);
+    expect((await req(MOM, `/api/people/${a}/family`, { relation: "parent", person_id: b })).status).toBe(400);
+    expect((await req(MOM, `/api/people/${a}/family`, { relation: "parent", person_id: a })).status).toBe(400);
+    await req(MOM, `/api/people/${a}/family`, { relation: "spouse", person_id: c });
+    expect((await get(MOM, `/api/people/${b}/family`)).parents.map((x: any) => x.id)).toEqual([a]);
+    // merging Bobby into Bob moves Bobby's spouse link to Bob
+    expect((await req(ADMIN, `/api/people/${c}/merge`, { into: b })).status).toBe(200);
+    expect((await get(MOM, `/api/people/${a}/family`)).spouses.map((x: any) => x.id)).toEqual([b]);
+    await req(MOM, `/api/people/${a}/family/spouse/${b}`, undefined, "DELETE");
+    expect((await get(MOM, `/api/people/${a}/family`)).spouses).toEqual([]);
+  });
+});
+
+describe("pets (#13)", () => {
+  it("tags by hand, suggests from Claude's tags, and leaves hidden photos out of the pet's list", async () => {
+    const [p, q, h] = [await mkPhoto(), await mkPhoto(), await mkPhoto()];
+    const rr = await req(MOM, "/api/pets", { name: "Rex", species: "Dog" });
+    const rex = (await rr.json()) as any;
+    expect(rex.species).toBe("dog");
+    await assert(q, "tags", ["yard", "puppy"]);
+    expect((await get(KID, `/api/photos/${q}/pets`)).suggestion).toEqual({ animal: "dog", pets: [{ id: rex.id, name: "Rex", species: "dog" }] });
+    expect((await get(KID, `/api/photos/${p}/pets`)).suggestion).toBeNull();
+    for (const x of [p, h]) await req(KID, `/api/photos/${x}/pets/${rex.id}`, undefined, "PUT");
+    await hide(h);
+    await flag(p);
+    const page = await get(KID, `/api/pets/${rex.id}`);
+    expect(page.photos).toEqual([expect.objectContaining({ id: p, sensitive: true })]);
+    expect((await get(KID, "/api/pets")).pets[0]).toMatchObject({ photo_count: 1, cover: { id: p, sensitive: true } });
+    expect((await req(KID, `/api/photos/${h}/pets`)).status).toBe(404);
+  });
+});
+
+describe("comments and reactions (#16)", () => {
+  it("members comment and react; only the writer or an admin deletes; a hidden photo has none to show", async () => {
+    const p = await mkPhoto();
+    const c = (await (await req(MOM, `/api/photos/${p}/comments`, { text: "That's Grandpa's Buick!" })).json()) as any;
+    expect((await req(KID, `/api/photos/${p}/comments/${c.id}`, undefined, "DELETE")).status).toBe(403);
+    await req(KID, `/api/photos/${p}/reactions`, { emoji: "❤️" });
+    await req(MOM, `/api/photos/${p}/reactions`, { emoji: "❤️" });
+    await req(MOM, `/api/photos/${p}/reactions`, { emoji: "❤️" }); // a second tap takes it back
+    expect((await req(MOM, `/api/photos/${p}/reactions`, { emoji: "💩" })).status).toBe(400);
+    const got = await get(KID, `/api/photos/${p}/comments`);
+    expect(got.comments).toEqual([expect.objectContaining({ id: c.id, mine: false, noted: false })]);
+    expect(got.reactions).toEqual([{ emoji: "❤️", count: 1, mine: true, names: [KID] }]);
+    await hide(p);
+    expect((await req(KID, `/api/photos/${p}/comments`)).status).toBe(404);
+    expect((await req(ADMIN, `/api/photos/${p}/comments/${c.id}`, undefined, "DELETE")).status).toBe(200);
+  });
+
+  it("a comment changes no field; turning it into a note feeds the note reader", async () => {
+    const p = await mkPhoto();
+    const c = (await (await req(MOM, `/api/photos/${p}/comments`, { text: "Taken at Lake Morton, 1975" })).json()) as any;
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM assertions WHERE subject_id = ?").bind(p).first()).n).toBe(0);
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'parse_priors'").first()).n).toBe(0);
+    const r = (await (await req(KID, `/api/photos/${p}/comments/${c.id}/note`, {})).json()) as any;
+    expect(r).toEqual({ note: `${MOM} said: Taken at Lake Morton, 1975`, note_status: "parsing" });
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'parse_priors'").first()).n).toBe(1);
+    expect((await req(KID, `/api/photos/${p}/comments/${c.id}/note`, {})).status).toBe(409);
+  });
+});
+
+describe("voice review (#25)", () => {
+  it("lists photos with caption and an unanswered question, leaves hidden ones out, and adds answers to the note", async () => {
+    const [p, h, s] = [await mkPhoto(), await mkPhoto(), await mkPhoto()];
+    await assert(p, "caption", "A family at a lake");
+    await assert(p, "open_questions", ["Which lake is this?"]);
+    await hide(h);
+    await flag(s);
+    const list = (await get(KID, "/api/voice-review")).photos;
+    expect(list.map((x: any) => x.id).sort()).toEqual([p, s].sort());
+    expect(list.find((x: any) => x.id === p)).toMatchObject({ caption: "A family at a lake", question: "Which lake is this?", sensitive: false });
+    expect(list.find((x: any) => x.id === s).sensitive).toBe(true);
+    await req(KID, `/api/photos/${p}/note/append`, { text: "Q: Which lake is this? A: Lake Morton" });
+    expect((await get(KID, "/api/voice-review")).photos.find((x: any) => x.id === p).question).toBeNull();
+    expect((await req(KID, `/api/photos/${h}/note/append`, { text: "x" })).status).toBe(404);
+  });
+});

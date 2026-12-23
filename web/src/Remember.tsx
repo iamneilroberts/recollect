@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, day, placeName, plural, usePoll, type Event, type Note, type NoteDetail, type Place, type Proposal, type RecordType } from "./api";
 import { dateText, PhotoGrid } from "./Details";
+import { appendText, MicButton } from "./Dictation";
 
 const PLACEHOLDER: Record<RecordType, string> = {
   batch: "“These were all at the Oak St house. Bobby Smith from next door is in a few.”",
@@ -47,6 +48,7 @@ export function RememberBox({ target_type, target_id, name, onApplied }: { targe
         <>
           <p className="sub">Write what you know about {name}. You'll see what it would change before anything is saved.</p>
           <textarea rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} aria-label="What you remembered" placeholder={PLACEHOLDER[target_type]} />
+          <MicButton onText={(t) => setText((c) => appendText(c, t))} />
           <button className="big primary" disabled={busy || !text.trim()} onClick={() => save(text)}>{busy ? "Saving…" : "Save note"}</button>
           {err && <p className="error">{err}</p>}
         </>

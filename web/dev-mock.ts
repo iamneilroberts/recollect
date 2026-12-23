@@ -62,6 +62,48 @@ export function mockApi(): Plugin {
   addFace("p2", 0.5, 0.18, 0.14); // f14
   addFace("p5", 0.2, 0.55, 0.15); // f15
   addFace("p6", 0.5, 0.85, 0.12); // f16
+  // ---- family extras state ----
+  type Pt = { id: string; name: string; species: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
+  const pets: Pt[] = [{ id: "pt1", name: "Rex", species: "dog", birth_year: 2004, death_year: 2016, notes: "Chased every car." }];
+  const petTags: { photo: string; pet: string }[] = [{ photo: "p1", pet: "pt1" }];
+  const petOut = (x: Pt) => {
+    const ts = petTags.filter((t) => t.pet === x.id);
+    const c = ts.length ? photos.find((p) => p.id === ts[0].photo)! : null;
+    return { ...x, photo_count: ts.length, cover: c ? { id: c.id, copies_v: c.copies_v, rotation: c.rotation, sensitive: sens.has(c.id) } : null };
+  };
+  const links: { kind: "parent" | "spouse"; a: string; b: string; source: "user" | "gedcom" }[] = [{ kind: "parent", a: "kat", b: "sal", source: "user" }, { kind: "parent", a: "ruby", b: "kat", source: "gedcom" }];
+  const familyOf = (id: string) => {
+    const rel = (pid: string, source: "user" | "gedcom" | null) => { const x = people.find((q) => q.id === pid)!; return { id: x.id, display_name: x.display_name, birth_year: x.birth_year, death_year: x.death_year, source }; };
+    const parentsOf = (x: string) => links.filter((l) => l.kind === "parent" && l.b === x);
+    const childrenOf = (x: string) => links.filter((l) => l.kind === "parent" && l.a === x);
+    const ps = parentsOf(id);
+    const sib = new Map<string, any>();
+    for (const l of ps) for (const c of childrenOf(l.a)) if (c.b !== id) sib.set(c.b, rel(c.b, null));
+    return {
+      parents: ps.map((l) => rel(l.a, l.source)),
+      spouses: links.filter((l) => l.kind === "spouse" && (l.a === id || l.b === id)).map((l) => rel(l.a === id ? l.b : l.a, l.source)),
+      children: childrenOf(id).map((l) => rel(l.b, l.source)),
+      siblings: [...sib.values()],
+      grandparents: ps.flatMap((l) => parentsOf(l.a)).map((l) => rel(l.a, null)),
+      grandchildren: childrenOf(id).flatMap((l) => childrenOf(l.b)).map((l) => rel(l.b, null)),
+      gedcom_fields: id === "kat" ? ["birth_year"] : [],
+    };
+  };
+  type Cm = { id: string; photo: string; author: string; author_name: string | null; text: string; created_at: number; noted: boolean };
+  const EMOJIS = ["❤️", "😂", "😍", "😢", "👍"];
+  let cn = 2;
+  const comments: Cm[] = [
+    { id: "c1", photo: "p1", author: "milo@example.com", author_name: "Milo", text: "I remember this couch! Grandma never let us eat on it.", created_at: Date.now() - 86400000 * 2, noted: false },
+    { id: "c2", photo: "p1", author: "neil@example.com", author_name: "Neil", text: "Taken at Christmas, I think 1994.", created_at: Date.now() - 3600000, noted: true },
+  ];
+  const reactions: { photo: string; emoji: string; who: string; name: string }[] = [
+    { photo: "p1", emoji: "❤️", who: "milo@example.com", name: "Milo" }, { photo: "p1", emoji: "❤️", who: "neil@example.com", name: "Neil" }, { photo: "p1", emoji: "😂", who: "milo@example.com", name: "Milo" },
+  ];
+  /** Save a photo note and let the "homelab" read it after 2 s (same as the PATCH route). */
+  const setNote = (p: P, text: string) => {
+    p.note = text; p.note_status = "parsing"; p.facts = [];
+    setTimeout(() => { p.note_status = "parsed"; }, 2000);
+  };
   const faceGroup = new Map<string, string>([["f2", "ga"], ["f8", "ga"], ["f14", "ga"], ["f16", "ga"], ["f7", "gb"], ["f15", "gb"]]);
   // ---- M5 records (declared early: shown values read through them) ----
   type Rec = { id: string; name: string | null; aliases: string[]; notes: string | null; status: string; created_by: string; created_at: number; updated_at: number };
@@ -173,6 +215,7 @@ export function mockApi(): Plugin {
     applyAI(p3, "place", { name: "Brightwater Gardens", city: "Monroe", state: "Arizona", country: "US" }, ["The sign behind them reads BRIGHTWATER"]);
     p4.stale = true; // new info since it was checked
     put("p5", "place", b1priors.place, "batch_context", { confidence: 0.9 });
+    applyAI(p5, "tags", ["dog", "yard"]); // so the pet suggestion shows on p5
     put("p5", "date_earliest", b1priors.date_earliest, "batch_context");
     put("p5", "date_latest", b1priors.date_latest, "batch_context");
     p5.enrich_status = null;
@@ -754,6 +797,122 @@ export function mockApi(): Plugin {
           if (!Array.isArray(body.photo_ids) || !body.photo_ids.length) return send({ error: "invalid body" }, 400);
           if ((body.date_earliest || body.date_latest) && !(body.date_earliest && body.date_latest && body.date_earliest <= body.date_latest)) return send({ error: "a date range needs date_earliest and date_latest, in order" }, 400);
           return send(bulkApply(body));
+        }
+        // ---- family extras: pets, family tree, comments, voice review ----
+        if (path === "/api/pets" && m === "GET") return send({ pets: pets.map(petOut) });
+        if (path === "/api/pets" && m === "POST") {
+          if (!String(body.name ?? "").trim()) return send({ error: "invalid body" }, 400);
+          const x = { id: `pt${pets.length + 1}`, name: body.name.trim(), species: body.species ?? null, birth_year: body.birth_year ?? null, death_year: body.death_year ?? null, notes: body.notes ?? null };
+          pets.push(x);
+          return send(petOut(x));
+        }
+        if ((r = path.match(/^\/api\/pets\/(\w+)$/))) {
+          const x = pets.find((q) => q.id === r![1]);
+          if (!x) return send({ error: "not found" }, 404);
+          if (m === "GET") return send({ pet: petOut(x), photos: petTags.filter((t) => t.pet === x.id).map((t) => photos.find((p) => p.id === t.photo)!).map((p) => ({ id: p.id, copies_v: p.copies_v, rotation: p.rotation, sensitive: sens.has(p.id) })) });
+          if (m === "PATCH") { for (const k of ["name", "species", "birth_year", "death_year", "notes"] as const) if (body[k] !== undefined) (x as any)[k] = body[k] === "" ? null : body[k]; return send(petOut(x)); }
+          if (m === "DELETE") { pets.splice(pets.indexOf(x), 1); for (let i = petTags.length - 1; i >= 0; i--) if (petTags[i].pet === x.id) petTags.splice(i, 1); return send({ ok: true }); }
+        }
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/pets(?:\/(\w+))?$/))) {
+          const p = photos.find((q) => q.id === r![1]);
+          if (!p) return send({ error: "not found" }, 404);
+          const mini = (x: { id: string; name: string; species: string | null }) => ({ id: x.id, name: x.name, species: x.species });
+          const tagged = () => petTags.filter((t) => t.photo === p.id).map((t) => mini(pets.find((q) => q.id === t.pet)!));
+          if (r[2] && m === "PUT") { if (!pets.some((q) => q.id === r![2])) return send({ error: "not found" }, 404); if (!petTags.some((t) => t.photo === p.id && t.pet === r![2])) petTags.push({ photo: p.id, pet: r[2] }); return send({ pets: tagged() }); }
+          if (r[2] && m === "DELETE") { const i = petTags.findIndex((t) => t.photo === p.id && t.pet === r![2]); if (i >= 0) petTags.splice(i, 1); return send({ pets: tagged() }); }
+          if (!r[2] && m === "GET") {
+            const now = tagged();
+            const tags: string[] = (best(p, "tags")?.value ?? []).map((x: string) => x.toLowerCase());
+            const animal = ["dog", "cat"].find((a) => tags.includes(a));
+            let suggestion: any = null;
+            if (animal && !now.length) { const same = pets.filter((q) => q.species === animal); suggestion = { animal, pets: (same.length ? same : pets).map(mini) }; }
+            return send({ pets: now, suggestion });
+          }
+        }
+        if ((r = path.match(/^\/api\/people\/(\w+)\/family(?:\/(parent|child|spouse)\/(\w+))?$/))) {
+          const id = r[1];
+          if (!people.some((q) => q.id === id)) return send({ error: "not found" }, 404);
+          if (r[2] && m === "DELETE") {
+            const [a, b] = r[2] === "parent" ? [r[3], id] : r[2] === "child" ? [id, r[3]] : [id, r[3]];
+            const i = links.findIndex((l) => l.kind === (r![2] === "spouse" ? "spouse" : "parent") && ((l.a === a && l.b === b) || (r![2] === "spouse" && l.a === b && l.b === a)));
+            if (i >= 0) links.splice(i, 1);
+          }
+          if (!r[2] && m === "POST") {
+            if (!["parent", "child", "spouse"].includes(body.relation) || !people.some((q) => q.id === body.person_id) || body.person_id === id) return send({ error: "invalid body" }, 400);
+            const [a, b] = body.relation === "parent" ? [body.person_id, id] : body.relation === "child" ? [id, body.person_id] : [id, body.person_id];
+            if (!links.some((l) => l.kind === (body.relation === "spouse" ? "spouse" : "parent") && l.a === a && l.b === b)) links.push({ kind: body.relation === "spouse" ? "spouse" : "parent", a, b, source: "user" });
+          }
+          if (m === "GET" || m === "POST" || m === "DELETE") return send(familyOf(id));
+        }
+        if (path === "/api/gedcom/preview" && m === "POST") {
+          if (typeof body.text !== "string" || !body.text.trim()) return send({ error: "that does not look like a family tree file" }, 400);
+          const kat = people.find((q) => q.id === "kat")!;
+          return send({
+            families: 2, warnings: ["One date could not be read and was left out."],
+            individuals: [
+              { xref: "@I1@", name: "Kathleen Anne Smith", sex: "F", birth_year: 1968, death_year: null, matches: [{ person_id: kat.id, display_name: kat.display_name, full_name: kat.full_name, birth_year: kat.birth_year, death_year: null, reasons: ["same first name", "same birth year"] }] },
+              { xref: "@I2@", name: "Harold Smith", sex: "M", birth_year: 1940, death_year: 2011, matches: [] },
+              { xref: "@I3@", name: "Dorothy Smith", sex: "F", birth_year: 1943, death_year: null, matches: [] },
+            ],
+          });
+        }
+        if (path === "/api/gedcom/import" && m === "POST") {
+          const c = body.choices ?? {};
+          const vals = Object.values(c) as any[];
+          return send({ created: vals.filter((v) => v === "new").length, linked: vals.filter((v) => v && typeof v === "object").length, relationships: 2, skipped: vals.filter((v) => v === "skip").length });
+        }
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/comments(?:\/(\w+)(\/note)?)?$/))) {
+          const p = photos.find((q) => q.id === r![1]);
+          if (!p) return send({ error: "not found" }, 404);
+          const out = (c: Cm) => ({ id: c.id, author: c.author, author_name: c.author_name, text: c.text, created_at: c.created_at, noted: c.noted, mine: c.author === ME });
+          if (!r[2] && m === "GET") {
+            const rs = reactions.filter((x) => x.photo === p.id);
+            return send({ comments: comments.filter((c) => c.photo === p.id).map(out), emojis: EMOJIS, reactions: EMOJIS.map((e) => ({ emoji: e, list: rs.filter((x) => x.emoji === e) })).filter((x) => x.list.length).map((x) => ({ emoji: x.emoji, count: x.list.length, mine: x.list.some((y) => y.who === ME), names: x.list.map((y) => y.name) })) });
+          }
+          if (!r[2] && m === "POST") {
+            const t = String(body.text ?? "").trim();
+            if (!t || t.length > 1000) return send({ error: "invalid body" }, 400);
+            const c: Cm = { id: `c${++cn}`, photo: p.id, author: ME, author_name: "Neil", text: t, created_at: Date.now(), noted: false };
+            comments.push(c);
+            return send(out(c));
+          }
+          const c = comments.find((x) => x.id === r![2] && x.photo === p.id);
+          if (r[2] && !c) return send({ error: "not found" }, 404);
+          if (c && !r[3] && m === "DELETE") { comments.splice(comments.indexOf(c), 1); return send({ ok: true }); }
+          if (c && r[3] && m === "POST") {
+            const line = `${c.author_name ?? c.author} said: ${c.text}`;
+            const next = p.note ? `${p.note}\n${line}` : line;
+            if (next.length > 2000) return send({ error: "the note would be too long" }, 409);
+            c.noted = true;
+            setNote(p, next);
+            return send({ note: p.note, note_status: p.note_status });
+          }
+        }
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/reactions$/)) && m === "POST") {
+          const p = photos.find((q) => q.id === r![1]);
+          if (!p) return send({ error: "not found" }, 404);
+          if (!EMOJIS.includes(body.emoji)) return send({ error: "invalid body" }, 400);
+          const i = reactions.findIndex((x) => x.photo === p.id && x.emoji === body.emoji && x.who === ME);
+          if (i >= 0) reactions.splice(i, 1); else reactions.push({ photo: p.id, emoji: body.emoji, who: ME, name: "Neil" });
+          return send({ reactions: reactions.filter((x) => x.photo === p.id).length });
+        }
+        if (path === "/api/voice-review" && m === "GET") {
+          const b = url.searchParams.get("batch");
+          const list = fronts().filter((p) => !b || p.batch_id === b).slice(0, 40).map((p) => {
+            const q = ((best(p, "open_questions")?.value ?? []) as string[]).find((x) => !(p.note ?? "").includes(`Q: ${x}`)) ?? null;
+            return { id: p.id, copies_v: p.copies_v, rotation: p.rotation, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, sensitive: sens.has(p.id), caption: best(p, "caption")?.value ?? null, question: q, note: p.note ?? null };
+          });
+          return send({ photos: list.sort((x, y) => Number(!!y.question) - Number(!!x.question)) });
+        }
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/note\/append$/)) && m === "POST") {
+          const p = photos.find((q) => q.id === r![1]);
+          if (!p) return send({ error: "not found" }, 404);
+          const t = String(body.text ?? "").trim();
+          if (!t || t.length > 1000) return send({ error: "invalid body" }, 400);
+          const next = p.note ? `${p.note}\n${t}` : t;
+          if (next.length > 2000) return send({ error: "the note is full" }, 409);
+          setNote(p, next);
+          return send({ note: p.note, note_status: p.note_status });
         }
         // ---- M5 routes ----
         if (path === "/api/places" && m === "GET")
