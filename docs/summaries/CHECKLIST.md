@@ -10,7 +10,7 @@ _Updated: 2026-12-22 — main; MVP lock ended; Neil authorized push+deploy witho
 - [ ] Review, merge, deploy wave 1
 
 ## Wave 2: home and navigation
-- [ ] #40 landing page (signed-in, default tab), UI #4 tab bar, UI #5 Review to-do, #28, #10, #33
+- [ ] Branding "Album Corners" (Neil picked) + #40 landing page (signed-in, default tab), UI #4 tab bar, UI #5 Review to-do, #28, #10, #33
 
 ## Wave 3
 - [ ] Admin and privacy: #29, #17, #20, #18, #19

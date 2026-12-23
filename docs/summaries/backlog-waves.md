@@ -11,7 +11,7 @@ Landing page (#40): signed-in only, the new default tab (Neil).
 | D viewer | UI review top-5 #1 (eye toggle + name chips) and #2 (view order, More section, folded empty fields); #34 original/enhanced toggle; #37 star + filter chips | `viewer-polish` | 0014 |
 
 ## Wave 2: home and navigation (depends on wave 1)
-#40 landing page, UI #4 bottom tab bar, UI #5 Review as one to-do list, #28 needs-attention queue, #10 ask-the-family queue, #33 bored-scrolling feed
+Apply branding "Album Corners" (Neil chose it 2026-12-22; spec + file-change list in docs/summaries/branding-2026-12-22.md), #40 landing page, UI #4 bottom tab bar, UI #5 Review as one to-do list, #28 needs-attention queue, #10 ask-the-family queue, #33 bored-scrolling feed
 
 ## Wave 3: parallel lanes
 - Admin and privacy: #29 admin page, #17 hide-in-vault, #20 sensitive flag, #18 email notifications, #19 second backup
