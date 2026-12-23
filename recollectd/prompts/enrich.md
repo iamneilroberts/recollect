@@ -11,7 +11,7 @@ Fields (output only these; a field you have no opinion on gets value null):
 - description: 2 to 4 sentences, usable as alt text.
 - date_earliest, date_latest: ISO YYYY-MM-DD range. Always give a range with evidence. Use dates written on the photo or its back, the batch's dates, people's ages, and the neighbours' dates; when nothing else, estimate from era clues (clothing, hairstyles, print format and border, film colour, cars). A wide range with low confidence is right when unsure; null only for a document with no clues. A year is YYYY-01-01 to YYYY-12-31.
 - date_precision: day, month, season, year, range or decade, matching how sure the range is.
-- place: {name, city, state, country}, unknown parts null. Use the batch's place unless the photo contradicts it.
+- place: {name, city, state, country}, unknown parts null. A place is a real location with a name: a named house or building, a town, a park, a church, an address. Use the batch's place unless the photo contradicts it, or a place read from the back, a sign or a caption. Never put a kind of setting in place ("beach", "porch", "living room", "home", "backyard"): that belongs in scene. If no real location is known, place is null.
 - event, occasion, setting (indoor or outdoor), scene (a few words: "living room", "beach").
 - tags: short lowercase subject words.
 - visible_text: text visible on the front (date stamps, signs, captions), exactly as written.
