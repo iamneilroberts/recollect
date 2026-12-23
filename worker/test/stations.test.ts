@@ -35,8 +35,10 @@ const asUser = async (email = "kat@example.com") => ({ "Cf-Access-Jwt-Assertion"
 const json = (h: Record<string, string>, body: unknown, method = "POST") => ({ method, headers: { ...h, "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5]);
-const send = (key: string, name = "scan.png") =>
-  call(`/u/upload?name=${name}`, { method: "PUT", body: PNG, headers: { ...bearer(key), "Content-Length": String(PNG.length) } });
+const send = (key: string, name = "scan.png", body = PNG) =>
+  call(`/u/upload?name=${name}`, { method: "PUT", body, headers: { ...bearer(key), "Content-Length": String(body.length) } });
+// an iPhone HEIC starts with an 'ftyp' box: size, "ftyp", brand
+const HEIC = new Uint8Array([0, 0, 0, 0x18, ...new TextEncoder().encode("ftypheic"), 0, 0, 0, 0, 1, 2, 3]);
 
 async function newBatch(title: string, h?: Record<string, string>) {
   const r = await call("/api/batches", json(h ?? (await asUser()), { title }));
@@ -132,5 +134,18 @@ describe("scan station keys", () => {
        SELECT 'X' || i, ?, 'a.png', 'png', 1, 'ingested', 'kat@example.com', 'key', ?, ?, 0 FROM n`,
     ).bind(KEY_DAILY_CAP, a, k.id, Date.now()).run();
     expect((await send(k.key)).status).toBe(429);
+  });
+
+  it("takes HEIC photos (stored as heic, served to the homelab as image/heic); a .heic that isn't one is refused", async () => {
+    const a = await newBatch("Box A");
+    const k = await makeKey();
+    await scanInto(a);
+    const r = await send(k.key, "IMG_0001.HEIC", HEIC);
+    expect(r.status).toBe(200);
+    const id = ((await r.json()) as any).id;
+    expect(await E.DB.prepare("SELECT ext FROM uploads WHERE id = ?").bind(id).first()).toEqual({ ext: "heic" });
+    expect((await send(k.key, "b.heif", HEIC)).status).toBe(200);
+    expect((await send(k.key, "fake.heic", PNG)).status).toBe(415);
+    expect((await send(k.key, "fake.png", HEIC)).status).toBe(415);
   });
 });

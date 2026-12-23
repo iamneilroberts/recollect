@@ -76,7 +76,7 @@ A warning sign on the icon means something needs you. The menu says what:
 
 ## Good to know
 
-- Photos are sent as they are. JPEG, PNG and TIFF are sent unchanged; BMP files are sent as PNG (no loss). iPhone HEIC photos can't be sent from here yet; they go into **Not uploaded**.
+- Photos are sent as they are. JPEG, PNG, TIFF and iPhone HEIC photos are sent unchanged; BMP files are sent as PNG (no loss).
 - A photo is never sent twice from this computer, even if you rename or move it.
 - One photo can be up to 95 MB. If a large print is too big as TIFF, scan it as JPEG.
 - Your station key is stored encrypted for your Windows user (Windows DPAPI). It is never written anywhere in plain text, and it can only add photos to Recollect. It can't see or change anything else.

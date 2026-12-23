@@ -16,7 +16,7 @@ namespace RecollectScan
         public const string SentDir = "Uploaded", NotSentDir = "Not uploaded";
         public const long MaxBytes = 95_000_000;   // what Recollect takes in one file
         public const string ScanPrefix = "Recollect scan ";  // the app's own scans, sent even when UseFolder is off
-        static readonly HashSet<string> Exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".bmp" };
+        static readonly HashSet<string> Exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".heif", ".bmp" };
 
         public enum State { Idle, Working, NeedsBatch, KeyBroken, Problem }
         public event Action Changed;
@@ -142,12 +142,6 @@ namespace RecollectScan
             catch (IOException) { return true; }
             catch (UnauthorizedAccessException) { return true; }
 
-            if (f.Extension.Equals(".heic", StringComparison.OrdinalIgnoreCase))
-            {
-                MoveInto(c.Folder, f, NotSentDir);
-                Log.Write("Not sent (HEIC phone photos can't be sent from the scan station yet): " + f.Name);
-                return true;
-            }
             if (f.Length > MaxBytes) { TooBig(f); return true; }
             var hash = Ledger.Hash(f.FullName);
             if (ledger.Has(hash))
@@ -163,7 +157,7 @@ namespace RecollectScan
             {
                 if (f.Extension.Equals(".bmp", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Recollect takes JPEG, PNG and TIFF; PNG keeps every pixel of a BMP
+                    // Recollect takes JPEG, PNG, TIFF and HEIC; PNG keeps every pixel of a BMP
                     temp = Path.Combine(Path.GetTempPath(), "recollect-" + Guid.NewGuid().ToString("N") + ".png");
                     using (var img = Image.FromFile(f.FullName)) img.Save(temp, ImageFormat.Png);
                     name = Path.GetFileNameWithoutExtension(f.Name) + ".png";

@@ -8,7 +8,7 @@ from PIL import Image
 from recollectd.stage0 import prepare
 from recollectd.uploader import UploadError, Uploader
 
-SUFFIX = {"jpg": ".jpg", "png": ".png", "tif": ".tif"}
+SUFFIX = {"jpg": ".jpg", "png": ".png", "tif": ".tif", "heic": ".heic"}
 
 
 class Unreadable(Exception):

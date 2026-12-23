@@ -43,7 +43,7 @@ import { scannerAgent, scannerApi } from "./scanner";
 type Vars = { email: string; role: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
-// heic: iPhone photos brought in by the homelab's folder import (#6); browser uploads stay JPEG, PNG and TIFF
+// heic: iPhone photos brought in by the homelab's folder import (#6) or sent by the Windows scan station
 const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff", heic: "image/heic" };
 const ID_RE = /^[0-9A-Z]{26}$/;
 const ROTATIONS = [0, 90, 180, 270];

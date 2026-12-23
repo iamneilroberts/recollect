@@ -146,7 +146,7 @@ A person picks fixes on one photo (More, Restore); the Worker queues a `restore`
 | `person_places` | person, place, relation (lived, worked, school, visited), date range |
 | `events` | name, type, date range, place, notes |
 | `batches` | title, context text, parsed priors, physical source, status, created by |
-| `uploads` | remote uploads (slice MR): batch, uploader, file name, size, file time, status (received, ingested, failed), its `ingest_upload` job, the photo it became. The file waits at `incoming/{id}.{ext}`. |
+| `uploads` | remote uploads (slice MR): batch, uploader, file name, type (jpg, png, tif; heic since 0024, which rebuilt the table for that CHECK), size, file time, status (received, ingested, failed), its `ingest_upload` job, the photo it became. The file waits at `incoming/{id}.{ext}`. |
 | `upload_keys` | folder-uploader keys (issue 24): hashed key, maker, the one batch it uploads into, label, last used, revoked |
 | `station_keys` | scan station keys (Windows app, `windows-station/`): hashed key (`rs_` prefix), member, label, last used, revoked. Not tied to a batch. Dead once its member leaves `users`, and stays dead if they are added back later (the member must predate the key). |
 | `scan_targets` | the one batch each member scans into with a station key (set by "Scan into this batch"). None, or a batch that is gone: `/u/upload` answers 409 "Pick a batch to scan into on recollect.family". |
