@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { api, recheck } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, imgUrl, recheck, type ImgInfo } from "./api";
 import { AlbumBar } from "./Albums";
 import { BulkSheet } from "./Bulk";
+import { Blur } from "./Sensitive";
 
 /** Pick a batch and move the given photos into it. A back always moves with its front (the server does that). */
 export function MoveBar({ ids, exclude, onDone }: { ids: string[]; exclude?: string; onDone: (note: string) => void }) {
@@ -48,7 +49,20 @@ export function MoveBar({ ids, exclude, onDone }: { ids: string[]; exclude?: str
   );
 }
 
-const TITLES = { details: ["Add details", "Add details to all of them"], album: ["Add to album", "Add to an album"], move: ["Move to batch", "Move to another batch"] };
+const TITLES = {
+  details: ["Add details", "Add details to all of them"], album: ["Add to album", "Add to an album"], move: ["Move to batch", "Move to another batch"],
+  person: ["Tag people", "Someone in all of them"], date: ["Set date", "Set the date for all of them"], more: ["More", "More for these photos"],
+};
+const PHONE = "(max-width: 699px)"; // the phone layout (style.css), as in PhotoView
+
+/** Swallow the click that ends a long press, so it neither toggles the tile again nor opens the photo. */
+function eatClick() {
+  const eat = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  const off = () => setTimeout(() => removeEventListener("click", eat, true), 400);
+  addEventListener("click", eat, { capture: true, once: true });
+  addEventListener("pointerup", off, { once: true });
+  addEventListener("pointercancel", off, { once: true });
+}
 
 export function useSelection() {
   const [on, setOn] = useState(false);
@@ -64,15 +78,32 @@ export function useSelection() {
     setOn(false);
     setPicked(new Set());
   };
-  return { on, setOn, picked, setPicked, toggle, stop };
+  const press = useRef<{ x: number; y: number; t: number } | null>(null);
+  const end = () => { if (press.current) clearTimeout(press.current.t); press.current = null; };
+  /** Props for a tile: on phones, holding it ~500 ms starts selecting with it picked; moving over 10 px (a scroll) cancels. */
+  const hold = (id: string) => on ? {} : {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (!matchMedia(PHONE).matches) return;
+      end();
+      const t = window.setTimeout(() => { press.current = null; setOn(true); setPicked(new Set([id])); eatClick(); }, 500);
+      press.current = { x: e.clientX, y: e.clientY, t };
+    },
+    onPointerMove: (e: React.PointerEvent) => { if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 10) end(); },
+    onPointerUp: end, onPointerLeave: end, onPointerCancel: end,
+    onContextMenu: (e: React.MouseEvent) => { if (matchMedia(PHONE).matches) e.preventDefault(); },
+  };
+  return { on, setOn, picked, setPicked, toggle, stop, hold };
 }
 
 /** The Select button, and while selecting: a bar fixed at the bottom with the count, Select all, Cancel, and
- * Add details / Add to album / Move to batch (each opens a small sheet) / Re-check. */
+ * Add details / Add to album / Move to batch (each opens a small sheet) / Re-check. On phones (CSS) the button reads
+ * Done and a dark tray takes the bar's place: count, Clear, thumbnails of the picked photos, and icon actions. */
 export function SelectTools({
-  sel, allIds, exclude, onMoved, children,
-}: { sel: ReturnType<typeof useSelection>; allIds: string[]; exclude?: string; onMoved: (note: string) => void; children?: React.ReactNode }) {
-  const [sheet, setSheet] = useState<"details" | "album" | "move" | null>(null);
+  sel, photos, exclude, onMoved, children,
+}: { sel: ReturnType<typeof useSelection>; photos: ImgInfo[]; exclude?: string; onMoved: (note: string) => void; children?: React.ReactNode }) {
+  const [sheet, setSheet] = useState<keyof typeof TITLES | null>(null);
+  const allIds = photos.map((p) => p.id);
+  const byId = new Map(photos.map((p) => [p.id, p]));
   if (!sel.on)
     return (
       <div className="tools">
@@ -93,6 +124,7 @@ export function SelectTools({
     <>
       <div className="tools">
         <p className="hint">Tap photos to select them.</p>
+        <button className="big primary done" aria-pressed="true" onClick={() => { setSheet(null); sel.stop(); }}>Done</button>
       </div>
       <div className="selbar">
         <div className="row">
@@ -107,6 +139,32 @@ export function SelectTools({
           <button className="big" disabled={!n} onClick={async () => { sel.stop(); onMoved(await recheck({ photo_ids: ids })); }}>Re-check</button>
         </div>
       </div>
+      <section className="tray" aria-label="Selected photos">
+        <span className="grab" aria-hidden="true" />
+        <div className="trayhead">
+          <strong>{n} selected</strong>
+          <button onClick={() => sel.setPicked(new Set())}>Clear</button>
+        </div>
+        <ul className="traythumbs">
+          {ids.map((id) => byId.get(id)).filter((p) => !!p).map((p) => (
+            <li key={p.id}><Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" /></Blur></li>
+          ))}
+        </ul>
+        <div className="trayacts">
+          <button className="on" disabled={!n} onClick={() => setSheet("album")}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 3h12a2 2 0 0 1 2 2v16l-8-4-8 4V5a2 2 0 0 1 2-2z" /></svg>Add to album
+          </button>
+          <button disabled={!n} onClick={() => setSheet("person")}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21v-1a8 8 0 0 1 16 0v1" /></svg>Tag people
+          </button>
+          <button disabled={!n} onClick={() => setSheet("date")}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></svg>Set date
+          </button>
+          <button onClick={() => setSheet("more")}>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>More
+          </button>
+        </div>
+      </section>
       {sheet && (
         <div className="backdrop" onClick={() => setSheet(null)}>
           <div className="sheet" role="dialog" aria-label={TITLES[sheet][0]} onClick={(e) => e.stopPropagation()}>
@@ -117,7 +175,17 @@ export function SelectTools({
               </div>
               <button className="close-x" onClick={() => setSheet(null)} aria-label="Close">×</button>
             </div>
-            {sheet === "details" ? <BulkSheet ids={ids} onDone={done} /> : sheet === "album" ? <AlbumBar ids={ids} onDone={done} /> : <MoveBar ids={ids} exclude={exclude} onDone={done} />}
+            {sheet === "details" || sheet === "person" || sheet === "date" ? <BulkSheet ids={ids} onDone={done} only={sheet === "details" ? undefined : sheet} />
+              : sheet === "album" ? <AlbumBar ids={ids} onDone={done} />
+              : sheet === "move" ? <MoveBar ids={ids} exclude={exclude} onDone={done} />
+              : (
+                <div className="stack">
+                  <button className="big" disabled={!n} onClick={() => setSheet("details")}>Add details</button>
+                  <button className="big" disabled={!n} onClick={() => setSheet("move")}>Move to batch</button>
+                  <button className="big" disabled={!n} onClick={async () => { setSheet(null); sel.stop(); onMoved(await recheck({ photo_ids: ids })); }}>Re-check</button>
+                  <button className="big" onClick={() => { sel.setPicked(new Set(allIds)); setSheet(null); }}>Select all</button>
+                </div>
+              )}
           </div>
         </div>
       )}

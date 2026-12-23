@@ -18,7 +18,7 @@ function summary(r: Result, who: string | null) {
  * replaces empty or AI values. A photo where someone already confirmed a different value is listed: use the new
  * value there, or skip it.
  */
-export function BulkSheet({ ids, onDone }: { ids: string[]; onDone: (note: string) => void }) {
+export function BulkSheet({ ids, onDone, only }: { ids: string[]; onDone: (note: string) => void; only?: "person" | "date" }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [pl, setPl] = useState({ name: "", city: "", state: "" });
@@ -130,11 +130,11 @@ export function BulkSheet({ ids, onDone }: { ids: string[]; onDone: (note: strin
   return (
     <form className="stack" onSubmit={apply}>
       <p className="sub">Fill in only what is true for all of them. It replaces empty and AI-made values; you choose for photos a person already set.</p>
-      <div className="row">
+      {(!only || only === "date") && <div className="row">
         <label>Date from<input value={from} onChange={(e) => setFrom(e.target.value)} placeholder="1994" inputMode="numeric" /></label>
         <label>To<input value={to} onChange={(e) => setTo(e.target.value)} placeholder="same" inputMode="numeric" /></label>
-      </div>
-      {placeId ? (
+      </div>}
+      {only ? null : placeId ? (
         <p>Place: <strong>{placeId.label}</strong> <button type="button" className="big" onClick={() => setPlaceId(null)}>Change</button></p>
       ) : (
         <>
@@ -146,7 +146,7 @@ export function BulkSheet({ ids, onDone }: { ids: string[]; onDone: (note: strin
           </div>
         </>
       )}
-      {eventId ? (
+      {only ? null : eventId ? (
         <p>Event: <strong>{eventId.label}</strong> <button type="button" className="big" onClick={() => setEventId(null)}>Change</button></p>
       ) : (
         <>
@@ -154,14 +154,14 @@ export function BulkSheet({ ids, onDone }: { ids: string[]; onDone: (note: strin
           {ev && <Picks kind="event" q={ev} busy={busy} onPick={(id, label) => setEventId({ id, label })} />}
         </>
       )}
-      <label>Description<textarea rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={1200} /></label>
-      <label>
+      {!only && <label>Description<textarea rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={1200} /></label>}
+      {(!only || only === "person") && <label>
         Someone in all of them
         <select value={person} onChange={(e) => setPerson(e.target.value)}>
           <option value="">Nobody to add</option>
           {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
         </select>
-      </label>
+      </label>}
       {err && <p className="error">{err}</p>}
       <button className="big primary" disabled={busy}>{busy ? "Saving…" : `Add to ${plural(ids.length, "photo")}`}</button>
     </form>
