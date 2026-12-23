@@ -518,7 +518,6 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .fclose { font-size:2rem; line-height:1; background:none; border:0; color:var(--fg); padding:.1rem .6rem; cursor:pointer; min-height:2.75rem; }
 .ftitle { flex:1; min-width:0; display:flex; flex-direction:column; }
 .ftitle .sub { margin:0; font-size:.8rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.fpos { color:var(--muted); font-size:.85rem; padding-right:.5rem; white-space:nowrap; }
 .feedscroll { flex:1; min-height:0; overflow-y:auto; scroll-snap-type:y mandatory; overscroll-behavior:contain; }
 .fcard { height:100%; scroll-snap-align:start; scroll-snap-stop:always; display:flex; flex-direction:column; padding-bottom:env(safe-area-inset-bottom); }
 .fstage { flex:1; min-height:9rem; position:relative; overflow:hidden; container-type:size; background:#0003; }
@@ -623,3 +622,15 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .shares .vfacts .sub { display:inline; }
 .keyhint { display:none; }
 @media (hover: hover) and (pointer: fine) { .keyhint { display:block; } }
+/* phone help feed (issue #1): today's count, a progress track, the suggested face large with Yes/No in thumb reach */
+.ftoday { flex:none; margin-right:.25rem; padding:.2rem .75rem; border-radius:999px; background:var(--card); font-size:.9rem; white-space:nowrap; }
+.ftrack { display:block; height:4px; background:var(--card); }
+.ftrack > span { display:block; height:100%; background:var(--primary); transition:width .3s; }
+.fstage.fface { flex:0 1 calc(100vw + .75rem); display:flex; align-items:center; justify-content:center; padding:.75rem 1rem 0; background:none; }
+.fface + .fpanel { flex:1 0 auto; max-height:none; padding-bottom:.25rem; }
+.fstage.fface .facecrop.fill { width:min(100cqw - 2rem, 100cqh - .75rem); border-radius:12px; }
+.fq.big { font-family:var(--font-head); font-size:1.9rem; font-weight:600; line-height:1.15; }
+.fpanel .big.pill { align-self:flex-start; margin:0; min-height:2.75rem; }
+.fanswers { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; margin-top:auto; padding-top:.35rem; }
+.fanswers .big { margin:0; min-height:3.5rem; font-size:1.1rem; font-weight:700; border-radius:14px; }
+.fanswers .big.primary:not(:disabled) { background:var(--ok); border-color:var(--ok); color:var(--on-ok); }
