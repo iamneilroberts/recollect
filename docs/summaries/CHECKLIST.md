@@ -1,8 +1,8 @@
 # Checklist: MVP status
 
-_Updated: 2026-12-22 — main (e26d325+); M0–M5, MC, ME live; MR not built_
+_Updated: 2026-12-22 — main; MVP lock ended by Neil; work moves to the issue backlog. M0–M5, MC, ME live; MR not built (backlog)_
 
-## MVP: still to build
+## Unbuilt MVP work (now in the backlog)
 - [ ] MR remote upload from a family member's computer (SPEC §4 MR; not started)
 
 ## MVP: acceptance checks (Neil, on recollect.family)

@@ -4,7 +4,7 @@ Turn old family prints into a private, well-documented digital archive.
 
 Scan a batch of prints and say what you remember about it. Recollect then works out who, when, where and what for each photo. When the family remembers more, it goes back over the related photos and improves them. Every fact records where it came from. A fact a person confirmed is never overwritten by AI.
 
-**Status (2026-12-22):** the MVP is scope-locked (`docs/SPEC.md` §9). Slices M0–M5, MC and ME are built and live at `recollect.family`. Slice MR (remote upload from a family member's own computer) is not built yet. The acceptance checks and the MVP success test (SPEC §8) are still open; see `docs/summaries/CHECKLIST.md`.
+**Status (2026-12-22):** the MVP lock has ended and work now comes from the GitHub issue backlog (`docs/SPEC.md` §9). Slices M0–M5, MC and ME are built and live at `recollect.family`. Slice MR (remote upload from a family member's own computer) is not built yet. The acceptance checks and the MVP success test (SPEC §8) are still open; see `docs/summaries/CHECKLIST.md`.
 
 ## What it does
 
@@ -86,6 +86,6 @@ Cloudflare Access protects everything except `/s/*`. Members are added to the Ac
 - No LLM identifies a person from a face.
 - The R2 bucket stays private.
 - The homelab makes outbound calls only.
-- While the MVP is locked, new ideas become GitHub issues labelled `post-mvp`. Only Neil can override the lock (SPEC §9–10).
+- New ideas become GitHub issues. Neil sets the order they are built in.
 
 `CLAUDE.md` has the working rules for Claude Code sessions in this repo.

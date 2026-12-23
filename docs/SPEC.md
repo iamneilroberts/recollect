@@ -169,7 +169,9 @@ In one sitting, scan a 50-print batch with one paragraph of context. The next da
 
 ## 9. Scope lock
 
-`LOCKED: yes` (2026-12-18, by Neil)
+`LOCKED: no` (ended 2026-12-22 by Neil: "End mvp lock. We are moving on to the features backlog". Locked from 2026-12-18.)
+
+Work now comes from the GitHub issue backlog in the order Neil sets. Unbuilt MVP work (slice MR, the acceptance checks and the section 8 test) joins that backlog. The rules below applied while locked.
 
 Rules while locked:
 
@@ -197,3 +199,4 @@ Rules while locked:
 | 2026-12-22 | Override: keyword search box (Gallery, album pages, Add photos) added to M4. Add photos picker for albums built as part of M4 albums. | Neil |
 | 2026-12-22 | Override: answering an AI question on a photo's Details card added to M3 (the answer is saved to the photo note and read into facts; the family question queue stays parked as item 10). | Neil |
 | 2026-12-22 | M5 built and deployed (migration 0010). Status: M0–M5, MC, ME live; MR not built; acceptance checks and §8 success test open. | Claude, after M5 |
+| 2026-12-22 | MVP lock ended. Work moves to the features backlog (GitHub issues). MR, the acceptance checks and the §8 test are not done and join the backlog. | Neil |
