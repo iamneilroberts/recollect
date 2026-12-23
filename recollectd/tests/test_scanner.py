@@ -92,7 +92,8 @@ def test_status_reads_the_loop_and_its_status_file(tmp_path):
     (c.sc.inbox / ".scan-status").write_text("state=jam\nlast_scan=1700000000\nscans=7\nerror=A print is stuck.\nerror_at=1700000100\n")
     s = c.status()
     assert s == {"loop": "running", "state": "jam", "resolution": 300, "last_scan_at": 1_700_000_000_000, "scans": 7,
-                 "error": "A print is stuck.", "error_at": 1_700_000_100_000, "flatbed": {"configured": False, "film": False}}
+                 "error": "A print is stuck.", "error_at": 1_700_000_100_000, "flatbed": {"configured": False, "film": False},
+                 "next_back": False}
     (c.sc.inbox / ".scan-123.png.part").write_bytes(b"x")
     assert c.status()["state"] == "scanning"
     (c.sc.inbox / ".scan-status").write_text("state=$(reboot)\n")
@@ -184,6 +185,18 @@ def test_loop_saves_scans_and_quarantines_misfeeds(tmp_path):
     assert len(list((inbox / "misfeeds").glob("misfeed-*.png"))) == 1
     assert status["state"] == "misfeed" and status["scans"] == "1" and status["last_scan"]
     assert all("--resolution 600" in a for a in args)  # the bad line was ignored
+
+
+def test_next_scan_is_a_back_for_one_scan_only(tmp_path):
+    c = control(tmp_path)
+    with pytest.raises(Refused):
+        c(cmd("back", on="yes"))
+    assert c(cmd("back", on=True))["status"]["next_back"] is True
+    good = png(tmp_path, "good.png", 900)
+    inbox, _, _ = run_loop(tmp_path, ["nodocs", good, good])
+    names = sorted(p.name for p in inbox.glob("scan-*.png"))
+    assert len(names) == 2 and names[0].endswith("-back.png") != names[1].endswith("-back.png")
+    assert c.status()["next_back"] is False  # the loop took the flag off with that one scan
 
 
 def test_loop_reports_jams_and_a_missing_scanner(tmp_path):

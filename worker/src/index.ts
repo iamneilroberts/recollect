@@ -335,6 +335,8 @@ app.post("/agent/photos/:id/complete", async (c) => {
   const row = await loadRow(c);
   if (!row) return c.json({ error: "not found" }, 404);
   if (row.status === "ready") return c.json({ id: row.id, status: "ready", sha256: row.sha256 });
+  // {back: true}: the scanner was told this scan is the back of the one before it (#4)
+  const told = ((await c.req.json().catch(() => null)) as any)?.back === true;
   const [orig, web, thumb] = await Promise.all([
     c.env.BUCKET.head(`originals/${row.id}.${row.ext}`),
     c.env.BUCKET.head(`web/${row.id}.webp`),
@@ -355,7 +357,7 @@ app.post("/agent/photos/:id/complete", async (c) => {
       ...(b ? await batchContextStatements(c.env.DB, b.id, JSON.parse(b.priors), b.context, [row.id]) : []),
       ...(p.taken_at ? cameraDateStatements(c.env.DB, row.id, p.taken_at) : []),
       ...(p.media === "document" ? [] : [queueFaces(c.env.DB, row.id)]), // a document has no faces to find (#5)
-      ...(await pairStatements(c.env.DB, row.id)), // before the enrich queue: a back is not read on its own (#4)
+      ...(await pairStatements(c.env.DB, row.id, told)), // before the enrich queue: a back is not read on its own (#4)
       c.env.DB.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id = ? AND back_of IS NULL AND back_suggest IS NULL AND discarded = 0").bind(row.id),
     ]);
   }

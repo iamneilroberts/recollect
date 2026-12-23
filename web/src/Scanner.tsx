@@ -7,7 +7,7 @@ export type Station = {
   loop: "running" | "stopped" | "failed" | "unknown";
   state: "waiting" | "scanning" | "misfeed" | "jam" | "no_scanner" | "error" | "unknown";
   resolution: number | null; last_scan_at: number | null; scans: number | null; error: string | null; error_at: number | null;
-  flatbed: { configured: boolean; film: boolean }; reported_at: number; online: boolean;
+  flatbed: { configured: boolean; film: boolean }; next_back?: boolean; reported_at: number; online: boolean;
 };
 type Command = { id: string; command: string; args: Record<string, unknown>; by: string; state: "queued" | "running" | "done" | "failed"; error: string | null; created_at: number };
 export type ScannerView = { station: Station | null; commands: Command[] };
@@ -38,7 +38,7 @@ const SAY: Record<string, string> = {
   no_scanner: "The scanner is not connected or is switched off.",
   error: "The scanner has a problem.",
 };
-const DO: Record<string, string> = { start: "turn the scanner on", stop: "turn the scanner off", settings: "change the resolution", flatbed: "scan the flatbed" };
+const DO: Record<string, string> = { start: "turn the scanner on", stop: "turn the scanner off", settings: "change the resolution", flatbed: "scan the flatbed", back: "set up the next scan" };
 
 /** What the scanner is doing, its last problem, and its settings. Nothing when the homelab has no scanner control. */
 export function ScannerPanel({ view, reload }: { view: ScannerView | null; reload: () => void }) {
@@ -83,6 +83,10 @@ export function ScannerPanel({ view, reload }: { view: ScannerView | null; reloa
             </select>
           </label>
         </div>
+        <label className="check">
+          <input type="checkbox" checked={!!st.next_back} disabled={!!pending} onChange={(e) => run({ command: "back", on: e.target.checked })} /> Next scan is the back of the last one
+        </label>
+        <p className="hint">Turn over the print you just scanned and feed it in again. That scan is kept with the photo as its back, and this turns off by itself.</p>
         {st.flatbed.configured && (
           <>
             <h4>Flatbed</h4>

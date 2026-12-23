@@ -65,15 +65,16 @@ export function outlineGap(a: Side, b: Side): number | null {
 /**
  * Run as a photo becomes ready. A back is scanned right after its front, or sometimes just before it, so the scan
  * before this one in the batch is the only candidate: this one is a back of it, or it is a back of this one.
+ * told: the scanner was told "next scan is the back of the last one", so it is paired with the scan before it at once.
  */
-export async function pairStatements(db: D1Database, id: string): Promise<D1PreparedStatement[]> {
+export async function pairStatements(db: D1Database, id: string, told = false): Promise<D1PreparedStatement[]> {
   const cur = await db.prepare(`SELECT ${SIDE}, batch_id FROM photos WHERE id = ?`).bind(id).first<Side & { batch_id: string }>();
   if (!cur || cur.back_of) return [];
   const prev = await db.prepare(
     `SELECT ${SIDE} FROM photos WHERE batch_id = ? AND seq < ? AND status = 'ready' AND discarded = 0 ORDER BY seq DESC LIMIT 1`,
   ).bind(cur.batch_id, cur.seq).first<Side>();
   if (!prev || prev.back_of) return [];
-  const pair: [Side, Side] | null =
+  const pair: [Side, Side] | null = told ? [cur, prev] :
     looksBack(cur) && !looksBack(prev) ? [cur, prev] : !looksBack(cur) && looksBack(prev) && !prev.back_suggest ? [prev, cur] : null;
   if (!pair) return [];
   const [back, front] = pair;
@@ -81,11 +82,11 @@ export async function pairStatements(db: D1Database, id: string): Promise<D1Prep
   const score = back.back_score ?? 0;
   // neither may already be in a pair
   const free = "back_of IS NULL AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.back_of IN (?1, ?2))";
-  if (gap !== null && score >= AUTO_SCORE && gap <= AUTO_GAP)
+  if (told || (gap !== null && score >= AUTO_SCORE && gap <= AUTO_GAP))
     return [
       // a back is read with its front, never on its own; a front read without its back can learn more
       db.prepare(
-        `UPDATE photos SET back_of = ?2, back_auto = 1, back_suggest = NULL,
+        `UPDATE photos SET back_of = ?2, back_auto = 1, back_suggest = NULL${told ? ", back_score = 1" : ""},
                 enrich_status = CASE WHEN enrich_status = 'running' THEN enrich_status ELSE NULL END
          WHERE id = ?1 AND ${free}`,
       ).bind(back.id, front.id),

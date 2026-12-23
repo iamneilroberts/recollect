@@ -58,6 +58,10 @@ class Daemon:
 
     def handle(self, p: Path) -> None:
         t0 = self.clock()
+        # a back the scanner was told about (scan-<time>-back.png) pairs with the scan before it, so it waits for it
+        back = p.name.startswith("scan-") and p.stem.endswith("-back")
+        if back and any(q.name.startswith("scan-") and q < p for q in self.candidates()):
+            return
         try:
             # the batch scanning at the file's time says what it holds (prints, negatives, slides...)
             media = self.up.get_json(f"/agent/batches/active?at={int(p.stat().st_mtime * 1000)}").get("media") or "print"
@@ -74,7 +78,7 @@ class Daemon:
             self.reject(p, e)
             return
         try:
-            pid = self.up.upload(prep, p.name, p.stat().st_mtime)
+            pid = self.up.upload(prep, p.name, p.stat().st_mtime, back=back)
         except (httpx.HTTPError, UploadError, KeyError, ValueError) as e:
             self.backoff(p, e)
             return

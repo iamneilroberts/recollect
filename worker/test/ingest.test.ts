@@ -39,7 +39,7 @@ async function newBatch(extra: Record<string, unknown> = {}) {
 
 let n = 0;
 /** What recollectd does for one file: make the photo, store its three files, complete. */
-async function makePhoto(batch: string, extra: Record<string, unknown> = {}) {
+async function makePhoto(batch: string, extra: Record<string, unknown> = {}, complete?: unknown) {
   const bytes = new TextEncoder().encode(`photo ${++n}`);
   const h = await asAgent();
   const r = await call("/agent/photos", json(h, {
@@ -50,7 +50,7 @@ async function makePhoto(batch: string, extra: Record<string, unknown> = {}) {
   const { id } = (await r.json()) as any;
   for (const [kind, ct] of [["original", "image/jpeg"], ["web", "image/webp"], ["thumb", "image/webp"]])
     await call(`/agent/photos/${id}/${kind}`, { method: "PUT", body: bytes, headers: { ...h, "Content-Type": ct, "Content-Length": String(bytes.length) } });
-  expect(((await (await call(`/agent/photos/${id}/complete`, { method: "POST", headers: h })).json()) as any).status).toBe("ready");
+  expect(((await (await call(`/agent/photos/${id}/complete`, complete === undefined ? { method: "POST", headers: h } : json(h, complete))).json()) as any).status).toBe("ready");
   return id as string;
 }
 const row = (id: string) => E.DB.prepare("SELECT back_of, back_suggest, back_auto, enrich_status FROM photos WHERE id = ?").bind(id).first();
@@ -130,6 +130,16 @@ describe("pairing backs (#4)", () => {
     const front = await makePhoto(b, { back_score: 0.01, print_w_in: 6, print_h_in: 4 }); // fed in the other way round
     expect(await row(back)).toMatchObject({ back_of: front, back_auto: 1, enrich_status: null });
     expect((await row(front)).enrich_status).toBe("queued");
+  });
+
+  it("a scan the scanner was told is a back pairs with the scan before it, however it looks; undo still works", async () => {
+    const b = await newBatch();
+    const front = await makePhoto(b, { back_score: 0.02 });
+    const back = await makePhoto(b, { back_score: 0.1, print_w_in: 3.5, print_h_in: 5 }, { back: true });
+    expect(await E.DB.prepare("SELECT back_of, back_auto, back_score, enrich_status FROM photos WHERE id = ?").bind(back).first())
+      .toEqual({ back_of: front, back_auto: 1, back_score: 1, enrich_status: null });
+    await call(`/api/photos/${back}`, json(await asUser(), { back_of: null }, "PATCH"));
+    expect(await row(back)).toMatchObject({ back_of: null, back_auto: 0, enrich_status: "queued" });
   });
 
   it("asks when less sure, and 'no' reads it as a photo", async () => {
