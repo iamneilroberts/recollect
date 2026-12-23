@@ -1,4 +1,5 @@
-"""Job runner: polls the Worker for jobs (parse_priors, parse_note, enrich, faces, match, group), runs them, posts the result."""
+"""Job runner: polls the Worker for jobs (parse_priors, parse_note, enrich, faces, match, group,
+ingest_upload), runs them, posts the result."""
 import logging
 import threading
 import time
@@ -15,12 +16,13 @@ from recollectd import match as matchlib
 from recollectd.config import Config
 from recollectd.enrich import enrich
 from recollectd.priors import UsageLimit, parse_priors
+from recollectd.remote import Unreadable, ingest_upload
 from recollectd.remember import parse_note
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group"]
-LOCAL_KINDS = ["faces", "match", "group"]  # no Claude needed: still claimed while the usage pause is on
+KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload"]
+LOCAL_KINDS = ["faces", "match", "group", "ingest_upload"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
 
@@ -96,6 +98,8 @@ class JobRunner:
                 result = self.enricher(p)
             elif kind == "parse_note":
                 result = self.noter(p)
+            elif kind == "ingest_upload":
+                result = ingest_upload(self.up, p["upload_id"], self.cfg.work)
             else:
                 result = self.handler(p.get("context", ""), p.get("creator", ""))
             outcome = ("result", {"claim_token": tok, "result": result})
@@ -105,6 +109,9 @@ class JobRunner:
             self.paused_until = pause
             log.warning("claude usage limit; no claims until %s", time.strftime("%H:%M:%S", time.localtime(pause)))
             outcome = ("fail", {"claim_token": tok, "error": "usage limit", "retry": True})
+        except Unreadable as e:
+            log.error("job %s: %s", jid, e)
+            outcome = ("fail", {"claim_token": tok, "error": str(e), "retry": False})
         except Exception as e:
             log.error("job %s failed: %s", jid, e)
             outcome = ("fail", {"claim_token": tok, "error": str(e)[:500], "retry": True})

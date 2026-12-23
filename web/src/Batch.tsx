@@ -4,6 +4,7 @@ import { dateText, TileBody } from "./Details";
 import { SelectTools, useSelection } from "./Move";
 import { NoteBox } from "./Note";
 import { RememberBox } from "./Remember";
+import { UploadBox } from "./Upload";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -179,6 +180,8 @@ export function Batch({ id }: { id: string }) {
           )}
         </section>
       )}
+
+      {!isUnsorted && <UploadBox batchId={batch.id} onAdded={loadPhotos} />}
 
       {(batch.active || photos.length > 0) && (
         <section>

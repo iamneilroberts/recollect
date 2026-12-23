@@ -119,7 +119,8 @@ Results are written as assertions (section 4.2). The Worker recomputes the curre
 | `person_places` | person, place, relation (lived, worked, school, visited), date range |
 | `events` | name, type, date range, place, notes |
 | `batches` | title, context text, parsed priors, physical source, status, created by |
-| `uploads` | batch, uploader, R2 key, file name, size, sha256, status (received, ingested, rejected) |
+| `uploads` | remote uploads (slice MR): batch, uploader, file name, size, file time, status (received, ingested, failed), its `ingest_upload` job, the photo it became. The file waits at `incoming/{id}.{ext}`. |
+| `upload_keys` | folder-uploader keys (issue 24): hashed key, maker, the one batch it uploads into, label, last used, revoked |
 | `photos` | batch, sequence, hashes, R2 keys, pixel and print size, dpi, back-of link, status, counts, and the current best values for fast gallery queries |
 | `faces` | photo, box, detection score, person, status, match score, age estimate, confirmed by |
 | `assertions` | one row per claimed fact (section 4.2) |
@@ -184,7 +185,7 @@ if nothing blocked or pending -> ALLOWED
 - An album share link shows only the photos that are currently allowed.
 - **Images.** The R2 bucket has no public access. The Worker streams images after the auth or share check. Share links serve the web-size copy unless download is allowed.
 - **Share tokens** are 128-bit random values stored hashed, expiring after 30 days by default.
-- **Uploads** require sign-in. The Worker accepts only JPEG, PNG and TIFF, checks the file signature and caps each file at 50 MB. The homelab treats uploaded files as untrusted input when decoding them.
+- **Uploads** require sign-in, or an upload key on `/u/*` (the folder uploader; Access bypass for that path only). A key can only add files to its one batch, as its maker; it is stored hashed, can be turned off, and dies with its maker's `users` row. The Worker accepts only JPEG, PNG and TIFF, checks the file signature and caps each file at 95 MB, because a Worker request body is capped at 100 MB and the homelab later puts the original back through the Worker in one request. The homelab treats uploaded files as untrusted input when decoding them.
 - **Third parties.** Jev receives a 1024 px copy of each photo. Claude receives 1024 px copies and the names, birth years and relationships of the relevant people. Nothing else leaves the homelab and Cloudflare. Family members should be told this.
 - **Audit.** Tag changes, preference changes, share creation and downloads are logged.
 
@@ -201,7 +202,8 @@ incoming/{upload_id}.{ext}
 
 - The original is stored exactly as scanned. A local original is deleted only after the R2 copy's checksum is verified.
 - The sidecar is a full metadata snapshot, rewritten on change. With originals and sidecars alone the archive is readable without the app.
-- Files under `incoming/` are remote uploads waiting for the homelab. Each is deleted after its photo is ingested and the checksum is verified.
+- Files under `incoming/` are remote uploads waiting for the homelab. Each is deleted after its photo is ingested and the checksum is verified. A file that failed stays, so it can be tried again.
+- Ingest is idempotent: the homelab makes the photo through `/agent/photos` with the upload's id, which finds an existing photo by sha256, so a re-run after a crash or a lost heartbeat returns the same photo instead of a second one.
 - R2 is the only durable copy of the scans in the MVP. The prints remain the last-resort backup. A second backup target is parked issue 19.
 
 ## 8. Cost model

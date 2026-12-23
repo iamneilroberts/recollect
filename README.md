@@ -77,7 +77,21 @@ Order matters when a release changes the database or the job contract:
 
 Homelab setup is in `recollectd/README.md`. The daemon reads `~/.config/recollect/recollectd.env`; `deploy/systemd/recollectd.env.example` lists its keys. Secrets are never committed.
 
-Cloudflare Access protects everything except `/s/*`. Members are added to the Access allow policy and to the `users` table.
+Cloudflare Access protects everything except `/s/*` (share links) and `/u/*` (the folder uploader, below). Members are added to the Access allow policy and to the `users` table.
+
+## Scans from a family member's own computer
+
+**In the browser.** Open a batch (or make one and write what you know about it), then drag scans or a whole folder onto **Add scans from this computer**. JPEG, PNG and TIFF up to 95 MB each. Each file shows its upload progress, then "waiting for the homelab", then "added". The Worker keeps each file in R2 under `incoming/` and queues an `ingest_upload` job. `recollectd` pulls it when it is running and runs the same pipeline as a local scan, so uploads made while the homelab is off are added when it is back.
+
+**Folder uploader (Windows).** For live scanning: a PowerShell script watches the folder the scanner app saves into and sends each new scan to one batch.
+
+1. On the batch page, choose **Scanning on a Windows PC?**, name the computer, and press **Make a key**. Copy the key (it is shown once).
+2. On that PC, download the uploader from the same box (it is `web/public/recollect-uploader.ps1`, served at `/recollect-uploader.ps1`).
+3. Right-click it and choose **Run with PowerShell**. Paste the key and pick the scan folder. Both are remembered (the key encrypted for that Windows user). Run it with `-Reset` to change them.
+
+Sent scans move into an `Uploaded` subfolder, and files Recollect refuses (wrong type, too big) into `Not uploaded`. A failed send is retried with a growing wait. An upload key can only add scans to its one batch, as the member who made it. Only its SHA-256 is stored. It is turned off from the same box, and it stops working if its maker is removed from `users`.
+
+`/u/*` needs its own Access application with a **Bypass** policy, like `/s/*`. Until that exists, Access answers the uploader with a sign-in redirect and the script says Recollect is not set up for it yet.
 
 ## Rules for contributors (and for Claude)
 

@@ -547,6 +547,24 @@ export function mockApi(): Plugin {
     return null;
   };
 
+  // ---- remote upload (slice MR): the "homelab" picks an upload up after 4 s and adds it after 8 s.
+  // A file named with "bad" fails (Try again fixes it); one named with "dup" is already in the vault.
+  type Up = { id: string; batch_id: string; name: string; bytes: number; at: number; state: string; photo_id: string | null; duplicate: boolean; error: string | null; retried?: boolean };
+  const uploads: Up[] = [];
+  const keys: { id: string; label: string; batch_id: string; created_at: number; last_used_at: number | null; off?: boolean }[] = [];
+  let upN = 0;
+  const advanceUploads = () => {
+    for (const u of uploads) {
+      if (u.state === "done" || u.state === "failed") continue;
+      const age = Date.now() - u.at;
+      if (age < 4000) u.state = "queued";
+      else if (age < 8000) u.state = "processing";
+      else if (/bad/i.test(u.name) && !u.retried) { u.state = "failed"; u.error = "not a readable image"; }
+      else if (/dup/i.test(u.name)) { u.state = "done"; u.duplicate = true; u.photo_id = "p1"; }
+      else { addPhoto(u.batch_id, 800, 1100); u.state = "done"; u.photo_id = photos[photos.length - 1].id; }
+    }
+  };
+
   return {
     name: "recollect-dev-mock",
     apply: "serve",
@@ -561,13 +579,50 @@ export function mockApi(): Plugin {
           res.end(JSON.stringify(o));
         };
         let body: any = {};
+        let size = 0;
         if (req.method !== "GET") {
           const chunks: Buffer[] = [];
           for await (const c of req) chunks.push(c as Buffer);
+          size = Buffer.concat(chunks).length;
           try { body = JSON.parse(Buffer.concat(chunks).toString() || "{}"); } catch {}
         }
         const path = url.pathname, m = req.method;
         let r: RegExpMatchArray | null;
+        // ---- remote upload routes ----
+        advanceUploads();
+        if ((r = path.match(/^\/api\/batches\/(\w+)\/uploads$/))) {
+          if (m === "PUT") {
+            const name = url.searchParams.get("name") ?? "";
+            if (!/\.(jpe?g|png|tiff?)$/i.test(name)) return send({ error: "only JPEG, PNG and TIFF files can be uploaded" }, 415);
+            const u: Up = { id: `u${++upN}`, batch_id: r[1], name, bytes: size, at: Date.now(), state: "queued", photo_id: null, duplicate: false, error: null };
+            uploads.push(u);
+            return send({ id: u.id, state: "queued" });
+          }
+          return send({ uploads: uploads.filter((u) => u.batch_id === r![1]).reverse().map(({ at, retried, batch_id, ...u }) => ({ ...u, created_by: ME, created_at: at })) });
+        }
+        if (path === "/api/uploads/status") {
+          const c = (s: string) => uploads.filter((u) => u.state === s).length;
+          return send({ queued: c("queued"), processing: c("processing"), failed: c("failed") });
+        }
+        if ((r = path.match(/^\/api\/uploads\/(\w+)\/retry$/)) && m === "POST") {
+          const u = uploads.find((x) => x.id === r![1]);
+          if (!u || u.state !== "failed") return send({ error: "only a failed upload can be tried again" }, 409);
+          Object.assign(u, { state: "queued", at: Date.now(), error: null, retried: true });
+          return send({ id: u.id, state: "queued" });
+        }
+        if (path === "/api/upload-keys" && m === "GET") return send({ keys: keys.filter((k) => !k.off).reverse().map(({ off, ...k }) => ({ ...k, batch_title: batches.find((b) => b.id === k.batch_id)?.title })) });
+        if (path === "/api/upload-keys" && m === "POST") {
+          if (!body.label?.trim()) return send({ error: "invalid body" }, 400);
+          const k = { id: `k${keys.length + 1}`, label: body.label.trim(), batch_id: body.batch_id, created_at: Date.now(), last_used_at: null };
+          keys.push(k);
+          return send({ ...k, key: "rk_mockKey" + Math.random().toString(36).slice(2, 14) });
+        }
+        if ((r = path.match(/^\/api\/upload-keys\/(\w+)$/)) && m === "DELETE") {
+          const k = keys.find((x) => x.id === r![1] && !x.off);
+          if (!k) return send({ error: "not found" }, 404);
+          k.off = true;
+          return send({ ok: true });
+        }
         if ((r = path.match(/^\/img\/(thumb|web|original)\/(\w+)$/))) { // the original is drawn faded, like an untouched scan
           const p = photos.find((x) => x.id === r![2]);
           if (!p) return send({ error: "not found" }, 404);

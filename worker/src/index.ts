@@ -19,6 +19,7 @@ import { notesAgent, notesApi } from "./remember";
 import { publicShares } from "./sharepage";
 import { withListFields } from "./shown";
 import { newId } from "./ulid";
+import { keyUploads, uploadsAgent, uploadsApi } from "./uploads";
 
 type Vars = { email: string; role: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -30,7 +31,8 @@ const SHA_RE = /^[0-9a-f]{64}$/;
 
 // ---- auth ----
 // /api/*, /img/* and /agent/* each verify the Access JWT. /s/* (public share links) has no middleware: the link
-// token is its credential (sharepage.ts), and an Access bypass covers exactly that path.
+// token is its credential (sharepage.ts), and an Access bypass covers exactly that path. /u/* (the folder
+// uploader) likewise: an upload key that can only add scans to one batch is its credential (uploads.ts).
 
 app.use("/api/*", userAuth);
 app.use("/img/*", userAuth);
@@ -77,6 +79,9 @@ app.route("/api", bulkApi);
 app.route("/api", notesApi);
 app.route("/agent", notesAgent);
 app.route("/s", publicShares);
+app.route("/api", uploadsApi);
+app.route("/agent", uploadsAgent);
+app.route("/u", keyUploads);
 
 // ---- browser routes ----
 
@@ -161,7 +166,8 @@ app.post("/agent/photos", async (c) => {
     !isInch(b.print_w_in) || !isInch(b.print_h_in) ||
     !isEnhance(b.enhance) ||
     !(b.scanned_at === undefined || b.scanned_at === null || isInt(b.scanned_at)) ||
-    !(b.rotation === undefined || b.rotation === null || ROTATIONS.includes(b.rotation))
+    !(b.rotation === undefined || b.rotation === null || ROTATIONS.includes(b.rotation)) ||
+    !(b.upload_id === undefined || (typeof b.upload_id === "string" && ID_RE.test(b.upload_id)))
   ) {
     return c.json({ error: "invalid body" }, 400);
   }
@@ -170,11 +176,15 @@ app.post("/agent/photos", async (c) => {
   if (existing) return c.json(existing);
   const dpi = b.dpi ?? null;
   const scannedAt: number = b.scanned_at ?? Date.now();
-  // the batch whose activation interval contains the scan time, else the built-in 'unsorted'
-  const act = await c.env.DB.prepare(
-    `SELECT batch_id FROM batch_activations WHERE started_at <= ? AND (stopped_at IS NULL OR ? < stopped_at)
-     ORDER BY started_at DESC LIMIT 1`,
-  ).bind(scannedAt, scannedAt).first<{ batch_id: string }>();
+  // an uploaded scan goes to the batch it was uploaded into; a local scan to the batch whose activation
+  // interval contains the scan time, else the built-in 'unsorted'
+  const act = b.upload_id
+    ? await c.env.DB.prepare("SELECT batch_id FROM uploads WHERE id = ?").bind(b.upload_id).first<{ batch_id: string }>()
+    : await c.env.DB.prepare(
+        `SELECT batch_id FROM batch_activations WHERE started_at <= ? AND (stopped_at IS NULL OR ? < stopped_at)
+         ORDER BY started_at DESC LIMIT 1`,
+      ).bind(scannedAt, scannedAt).first<{ batch_id: string }>();
+  if (b.upload_id && !act) return c.json({ error: "unknown upload" }, 400);
   const batchId = act?.batch_id ?? "unsorted";
   const rotation = b.rotation ?? 0;
   // seq is picked inside the INSERT statement (one atomic write in D1); the UNIQUE(batch_id, seq) index is
