@@ -58,10 +58,11 @@ export function Gallery() {
     <>
       {error && <p className="error">{error}</p>}
       <div className="gsearch">
-        {s.box}
-        {s.searching && <p className="sub">{s.total === 1 ? "1 photo matches" : `${s.total} photos match`}{s.total > list.length ? ` (showing ${list.length})` : ""}</p>}
+        {s.bar(
+          <SelectTools sel={sel} allIds={list.map((p) => p.id)} onMoved={setNote} />,
+          s.searching ? (s.total > list.length ? `${list.length} of ${s.total}` : `${s.total} found`) : undefined,
+        )}
       </div>
-      <SelectTools sel={sel} allIds={list.map((p) => p.id)} onMoved={setNote} />
       {note && <p className="note">{note}</p>}
       <main className="grid">
         {list.map((p) => (

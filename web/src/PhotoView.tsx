@@ -230,6 +230,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <div
         className={"stage" + (placing ? " placing" : "")}
         ref={stage}
+        style={{ aspectRatio: `${dw} / ${dh}` }}
         onTouchStart={(e) => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }}
         onTouchEnd={(e) => {
           const t = touch.current;

@@ -306,3 +306,93 @@ label.filebtn:focus-within { outline:2px solid var(--primary); outline-offset:2p
 .steps { padding-left:1.25rem; }
 .steps li { margin:.4rem 0; }
 .folderup .note { margin:.75rem 0; padding:.75rem 1rem; }
+
+/* compact mobile: content first. Bottom tab bar on phones, one-row gallery toolbar, tighter spacing.
+   Visual size shrinks; tap targets stay >= 44px (2.75rem) through padding or transparent borders. */
+:root { --tabbar:56px; }
+body { padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+header { padding:.5rem 1rem; gap:.5rem 1rem; }
+header .tabbar a { display:flex; align-items:center; gap:.4rem; position:relative; padding:.4rem .8rem; }
+.tabbar svg { width:20px; height:20px; flex:none; }
+.tbadge { min-width:1.15rem; height:1.15rem; padding:0 .3rem; border-radius:999px; background:var(--primary); color:#fff; font-size:.7rem; font-weight:700; line-height:1.15rem; text-align:center; }
+@media (max-width:640px) {
+  header { padding:0; }
+  header h1 { display:none; }
+  header .tabbar { position:fixed; left:0; right:0; bottom:0; z-index:9; margin:0; gap:0; height:calc(var(--tabbar) + env(safe-area-inset-bottom)); padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background:var(--bg); border-top:1px solid rgba(128,128,128,.3); }
+  header .tabbar a { flex:1; min-width:0; flex-direction:column; justify-content:center; gap:2px; padding:0; border-radius:0; font-size:.7rem; line-height:1.1; color:var(--muted); background:none; }
+  header .tabbar a.cur { color:var(--primary); background:none; font-weight:600; }
+  .tabbar svg { width:24px; height:24px; }
+  .tbadge { position:absolute; top:5px; left:calc(50% + 5px); }
+  body { padding-bottom:calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+}
+p.who { display:block; margin:1.5rem 0 0; font-size:.8rem; overflow-wrap:anywhere; }
+
+/* search: field + Filters + Select on one row; chips in one scrolling row only when open or on */
+.gsearch { padding:.5rem 1rem 0; }
+@media (max-width:480px) { .gsearch { padding:.5rem .5rem 0; } }
+.searchbox { display:block; margin:.25rem 0 .5rem; }
+.gsearch .searchbox { margin:0 0 .4rem; }
+.sbar { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
+.sfield { flex:1; min-width:0; display:flex; align-items:center; min-height:2.75rem; border:1px solid var(--muted); border-radius:999px; background:var(--bg); padding:0 0 0 .9rem; }
+.sfield:focus-within { outline:2px solid var(--primary); outline-offset:1px; }
+.searchbox .sfield input { flex:1; min-width:0; min-height:0; margin:0; padding:.35rem 0; border:0; border-radius:0; background:none; font-size:1rem; outline:none; }
+.sfield input::-webkit-search-cancel-button { display:none; }
+.hitcount { flex:none; padding:0 .5rem 0 .25rem; font-size:.75rem; color:var(--muted); white-space:nowrap; }
+.sclear { flex:none; width:2.75rem; height:2.75rem; margin:-1px 0 -1px -.25rem; border:0; border-radius:999px; background:none; color:var(--muted); font:inherit; cursor:pointer; }
+.filterbtn { flex:none; position:relative; width:2.75rem; height:2.75rem; padding:0; border:1px solid var(--muted); border-radius:999px; background:none; color:var(--fg); display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.filterbtn.on { background:var(--card); }
+.fcount { position:absolute; top:-4px; right:-4px; min-width:1.1rem; height:1.1rem; padding:0 .25rem; border-radius:999px; background:var(--primary); color:#fff; font-size:.7rem; font-weight:700; line-height:1.1rem; }
+.sbar .tools { flex:none; min-height:0; padding:0; }
+.sbar .tools .big { min-height:2.75rem; padding:.3rem 1rem; font-size:.95rem; }
+.sbar .tools:has(.hint) { flex-basis:100%; order:2; }
+.sbar .tools .hint { font-size:.85rem; }
+.searchbox .fchips { flex-wrap:nowrap; gap:0; overflow-x:auto; scrollbar-width:none; margin:.15rem -.5rem 0; padding:0 .5rem; }
+.searchbox .fchips::-webkit-scrollbar { display:none; }
+/* 32px pills with a 44px hit area: the extra is a transparent border, the visible edge an inset shadow */
+.searchbox .fchips .chip { flex:none; min-height:2.75rem; margin:0; padding:0 .7rem; border:6px solid transparent; border-left-width:3px; border-right-width:3px; background-clip:padding-box; box-shadow:inset 0 0 0 1px var(--muted); font-size:.85rem; white-space:nowrap; }
+.searchbox .fchips .chip.on { background-color:var(--primary); box-shadow:none; }
+
+/* tighter grid on phones: 4 thumbnails a row, hairline gaps */
+@media (max-width:480px) {
+  .grid { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:3px; padding:0 3px .75rem; }
+  .page .grid { padding-left:0; padding-right:0; }
+  .cell .th, .cell { border-radius:3px; }
+  .cell .meta { font-size:.68rem; padding:.1rem .1rem .2rem; }
+  .cell .th .chip, .cell .badge { font-size:.65rem; padding:.05rem .35rem; right:2px; bottom:2px; }
+  .cell .badge { left:2px; right:auto; }
+  .cell.picked::after { width:1.3rem; height:1.3rem; font-size:.8rem; top:2px; right:2px; }
+}
+
+/* tighter pages */
+.page { padding:0 .75rem 1.5rem; }
+.page h2 { margin:.35rem 0 .25rem; font-size:1.25rem; }
+.page h3 { margin:1rem 0 .4rem; font-size:1.05rem; }
+.hint, .sub, .quiet { margin:.15rem 0 .5rem; font-size:.9rem; }
+.card { padding:.75rem; margin:.5rem 0; }
+.list { margin:.5rem 0; }
+.list a { padding:.6rem .75rem; margin-bottom:.4rem; }
+button.big { min-height:2.75rem; padding:.35rem 1rem; }
+a.btnlink { min-height:2.75rem; padding:0 1rem; }
+.tools { gap:.4rem; padding:0 .5rem .5rem; min-height:0; }
+.page .tools { padding:0 0 .5rem; }
+.note { margin:0 .5rem .5rem; padding:.4rem .75rem; }
+.seg { margin:.4rem 0 .25rem; }
+.seg a { padding:.55rem .5rem; }
+/* back links: a compact row that is still a 44px target */
+.page > p:first-child:has(> a:first-child), .page > p.topline { margin:0; }
+.page > p:first-child > a:first-child, .page > p.topline > a:first-child { display:inline-flex; align-items:center; min-height:2.75rem; padding-right:.75rem; }
+/* photo view */
+.pchips { margin:.5rem 0; }
+.caption { margin:.4rem 0 .15rem; }
+details.more { margin:.5rem 0; }
+/* batch page */
+@media (max-width:480px) { .actions .latest { width:min(11rem, 100%); margin:.25rem 0 .5rem; } }
+.card > :first-child { margin-top:0; }
+.card > :last-child { margin-bottom:0; }
+/* select bar: tighter, and room under the grid for its three rows (count, then 2×2 actions) */
+.selbar { gap:.3rem; padding:.4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); }
+.selbar .row { gap:.3rem; }
+body:has(.selbar) { padding-bottom:calc(10.5rem + env(safe-area-inset-bottom)); }
+/* photo view: the stage takes the photo's own shape at full width (aspect-ratio set inline from the known size and
+   rotation), capped so tall photos still leave room below; no letterbox above and below landscape photos */
+.page.photo .stage { height:auto; max-height:70dvh; min-height:9rem; }

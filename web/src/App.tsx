@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AddPhotos } from "./AddPhotos";
-import { useHash } from "./api";
+import { api, useHash } from "./api";
 import { Gallery } from "./Gallery";
 import { Batches } from "./Batches";
 import { Batch } from "./Batch";
@@ -15,13 +15,18 @@ import { Album, Albums } from "./Albums";
 import { Requests } from "./Sharing";
 import { Tidy } from "./Tidy";
 
-export function App() {
-  const [email, setEmail] = useState("");
-  const hash = useHash();
+/** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
+const ICONS: Record<string, string> = {
+  gallery: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  albums: "M5 3h12a2 2 0 0 1 2 2v16l-8-4-8 4V5a2 2 0 0 1 2-2z",
+  batches: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
+  people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7.5M22 21v-1a6 6 0 0 0-4-5.6",
+  review: "M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9",
+};
+const TABS: [string, string, string][] = [["gallery", "#/", "Gallery"], ["albums", "#/albums", "Albums"], ["batches", "#/batches", "Batches"], ["people", "#/people", "People"], ["review", "#/review", "Review"]];
 
-  useEffect(() => {
-    fetch("/api/me").then((r) => (r.ok ? r.json() : null)).then((m) => m && setEmail(m.email)).catch(() => {});
-  }, []);
+export function App() {
+  const hash = useHash();
 
   const [path, query = ""] = hash.split("?");
   const m = path.match(/^#\/batches\/([^/]+)$/);
@@ -34,18 +39,27 @@ export function App() {
   const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : "gallery";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
+  // faces still to name, for the badge on Review (refreshed when you change tabs)
+  const [toName, setToName] = useState(0);
+  useEffect(() => {
+    api<{ to_name: number }>("GET", "/api/face-groups/count").then((r) => setToName(r.to_name)).catch(() => {});
+  }, [sec]);
+
   return (
     <>
       <header>
         <h1>Recollect</h1>
-        <nav>
-          <a href="#/" className={cur("gallery")}>Gallery</a>
-          <a href="#/albums" className={cur("albums")}>Albums</a>
-          <a href="#/batches" className={cur("batches")}>Batches</a>
-          <a href="#/people" className={cur("people")}>People</a>
-          <a href="#/review" className={cur("review")}>Review</a>
+        <nav className="tabbar">
+          {TABS.map(([k, href, label]) => (
+            <a key={k} href={href} className={cur(k)} aria-current={sec === k ? "page" : undefined}>
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={ICONS[k]} />
+              </svg>
+              <span>{label}</span>
+              {k === "review" && toName > 0 && <span className="tbadge">{toName > 99 ? "99+" : toName}</span>}
+            </a>
+          ))}
         </nav>
-        <span className="who">{email}</span>
       </header>
       {ph ? (
         <PhotoView key={ph[1]} id={decodeURIComponent(ph[1])} review={query.includes("review=1")} />

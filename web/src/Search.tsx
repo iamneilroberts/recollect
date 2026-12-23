@@ -39,33 +39,62 @@ export function useSearch() {
     }, 250);
     return () => { live = false; clearTimeout(timer); };
   }, [q, starred, unnamed, person, decade]);
-  const box = (
+  const [open, setOpen] = useState(false);
+  const personName = people.find((p) => p.id === person)?.display_name ?? "Person";
+  // the filters that are on, each with a way to turn it off (shown as a summary while the filter row is closed)
+  const active = [
+    starred && { label: "★ Starred", off: () => setStarred(false) },
+    unnamed && { label: "Faces to name", off: () => setUnnamed(false) },
+    person && { label: personName, off: () => setPerson("") },
+    decade && { label: `${decade}s`, off: () => setDecade("") },
+  ].filter((a): a is { label: string; off: () => void } => !!a);
+  /** One row: the search field (with an optional small match count), a Filters button, then `extra` (e.g. Select).
+   * Below it, the filter chips in one scrolling row while open, or the filters that are on while closed. */
+  const bar = (extra?: React.ReactNode, count?: string) => (
     <div className="searchbox">
-      <input
-        type="search"
-        aria-label="Search photos"
-        placeholder="Search: names, places, words, 1985, 1980s"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        enterKeyHint="search"
-      />
-      {q && <button className="big" onClick={() => setQ("")} aria-label="Clear search">✕</button>}
-      <div className="chips fchips">
-        <button className={"chip" + (starred ? " on" : "")} aria-pressed={starred} onClick={() => setStarred(!starred)}>★ Starred</button>
-        <button className={"chip" + (unnamed ? " on" : "")} aria-pressed={unnamed} onClick={() => setUnnamed(!unnamed)}>Faces to name</button>
-        {people.length > 0 && (
-          <select className={"chip" + (person ? " on" : "")} aria-label="Only photos of" value={person} onChange={(e) => setPerson(e.target.value)}>
-            <option value="">Person ▾</option>
-            {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
-          </select>
-        )}
-        <select className={"chip" + (decade ? " on" : "")} aria-label="Only photos from" value={decade} onChange={(e) => setDecade(e.target.value)}>
-          <option value="">Decade ▾</option>
-          {DECADES.map((d) => <option key={d} value={d}>{d}s</option>)}
-        </select>
+      <div className="sbar">
+        <div className="sfield">
+          <input
+            type="search"
+            aria-label="Search photos"
+            placeholder="Search names, places, years"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            enterKeyHint="search"
+          />
+          {count && <span className="hitcount" aria-live="polite">{count}</span>}
+          {q && <button className="sclear" onClick={() => setQ("")} aria-label="Clear search">✕</button>}
+        </div>
+        <button className={"filterbtn" + (open ? " on" : "")} aria-expanded={open} aria-label={active.length ? `Filters (${active.length} on)` : "Filters"} onClick={() => setOpen(!open)}>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 6h16M7 12h10M10 18h4" />
+          </svg>
+          {active.length > 0 && <span className="fcount">{active.length}</span>}
+        </button>
+        {extra}
       </div>
+      {open ? (
+        <div className="chips fchips">
+          <button className={"chip" + (starred ? " on" : "")} aria-pressed={starred} onClick={() => setStarred(!starred)}>★ Starred</button>
+          <button className={"chip" + (unnamed ? " on" : "")} aria-pressed={unnamed} onClick={() => setUnnamed(!unnamed)}>Faces to name</button>
+          {people.length > 0 && (
+            <select className={"chip" + (person ? " on" : "")} aria-label="Only photos of" value={person} onChange={(e) => setPerson(e.target.value)}>
+              <option value="">Person ▾</option>
+              {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+            </select>
+          )}
+          <select className={"chip" + (decade ? " on" : "")} aria-label="Only photos from" value={decade} onChange={(e) => setDecade(e.target.value)}>
+            <option value="">Decade ▾</option>
+            {DECADES.map((d) => <option key={d} value={d}>{d}s</option>)}
+          </select>
+        </div>
+      ) : active.length > 0 && (
+        <div className="chips fchips">
+          {active.map((a) => <button key={a.label} className="chip on" onClick={a.off} aria-label={`Turn off filter: ${a.label}`}>{a.label} ✕</button>)}
+        </div>
+      )}
       {error && <p className="error">{error}</p>}
     </div>
   );
-  return { q, hits, total, box, searching: hits !== null };
+  return { q, hits, total, bar, box: bar(), searching: hits !== null };
 }
