@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
+import { forgetCounts } from "../src/help";
 import { newId } from "../src/ulid";
 
 const TEAM = "https://test.cloudflareaccess.com";
@@ -22,6 +23,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  forgetCounts();
   await E.DB.exec(
     "DELETE FROM questions; DELETE FROM feed_skips; DELETE FROM help_log; DELETE FROM face_groups; DELETE FROM faces; DELETE FROM assertions; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM jobs; DELETE FROM batches WHERE id != 'unsorted';",
   );
@@ -64,7 +66,7 @@ async function mkFace(photo: string, status = "unknown", person: string | null =
   return id;
 }
 const mkPerson = async (name: string) => ((await (await post("/api/people", { display_name: name })).json()) as any).id as string;
-const cardsOf = async (email = NEIL) => Object.fromEntries((await get("/api/attention", email)).cards.map((c: any) => [c.kind, c.count]));
+const cardsOf = async (email = NEIL) => (forgetCounts(), 0) || Object.fromEntries((await get("/api/attention", email)).cards.map((c: any) => [c.kind, c.count]));
 
 describe("attention", () => {
   it("counts each kind for the signed-in user, omits zero counts, and leaves out discarded photos", async () => {
@@ -154,6 +156,18 @@ describe("help feed", () => {
     expect(r.streak).toBe(3);
     expect(r.family_week).toBe(17);
     expect((await post("/api/help/log", { kind: "nope", n: 1, tz: 0 })).status).toBe(400);
+    const big = await (await post("/api/help/log", { kind: "face", n: 400, tz: 0 })).json() as any;
+    expect(big.today.face).toBe(50); // at most 50 per answer
+  });
+
+  it("a feed face card that someone already answered is refused, not applied", async () => {
+    const kat = await mkPerson("Kat"), sal = await mkPerson("Sal");
+    const f = await mkFace(await complete(), "suggested", kat);
+    await post(`/api/faces/${f}`, { action: "confirm", person_id: sal }, KAT); // answered elsewhere meanwhile
+    const r = await post(`/api/faces/${f}`, { action: "confirm", person_id: kat, expect: "suggested" });
+    expect(r.status).toBe(409);
+    expect(await E.DB.prepare("SELECT status, person_id FROM faces WHERE id = ?").bind(f).first()).toEqual({ status: "confirmed", person_id: sal });
+    expect((await post(`/api/faces/${f}`, { action: "ignore", expect: "unknown" })).status).toBe(409);
   });
 });
 
@@ -170,7 +184,21 @@ describe("ask the family", () => {
     expect(await cardsOf(KAT)).toEqual({ basics: 1 });
     const list = await get(`/api/photos/${p}/questions`);
     expect(list.questions[0]).toMatchObject({ status: "answered", answer: "Aunt Jo from Ohio", answered_by: KAT, asked_by: NEIL });
-    expect((await post(`/api/photos/${p}/answer`, { question_id: q.id, answer: "Again" })).status).toBe(409);
+    // a second answer does not reopen the question, and is not lost: it goes into the note too
+    const again = await post(`/api/photos/${p}/answer`, { question_id: q.id, answer: "Jo Ann" });
+    expect(await again.json()).toMatchObject({ ok: true, first: false });
+    expect((await E.DB.prepare("SELECT note FROM photos WHERE id = ?").bind(p).first()).note).toContain("A: Jo Ann");
+    expect((await get(`/api/photos/${p}/questions`)).questions[0].answer).toBe("Aunt Jo from Ohio");
+  });
+
+  it("answers sent at the same time all land in the note", async () => {
+    const p = await mkPhoto({ note: "Start" });
+    const qs = await Promise.all(["A?", "B?", "C?"].map(async (t) => (await (await post("/api/questions", { photo_id: p, text: t, to: null })).json() as any).id));
+    const rs = await Promise.all(qs.map((id, i) => post(`/api/photos/${p}/answer`, { question_id: id, answer: `answer ${i}` }, i % 2 ? KAT : SAL)));
+    expect(rs.map((r) => r.status)).toEqual([200, 200, 200]);
+    const note = (await E.DB.prepare("SELECT note FROM photos WHERE id = ?").bind(p).first()).note as string;
+    for (const i of [0, 1, 2]) expect(note).toContain(`A: answer ${i}`);
+    expect(note.startsWith("Start\n")).toBe(true);
   });
 
   it("answering the AI's question hides it; asking yourself, a stranger, or about a discarded photo is refused", async () => {

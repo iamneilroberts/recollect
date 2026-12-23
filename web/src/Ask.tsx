@@ -55,7 +55,7 @@ export function AskFamily({ id, onAnswered }: { id: string; onAnswered: () => vo
       {qs.map((q) => (
         <div className="question" key={q.id}>
           <p>{q.text}</p>
-          <p className="sub">{label(q.asked_by, q.asked_by_name)} asked {label(q.ask_to, q.ask_to_name)}</p>
+          <p className="sub">Asked of {label(q.ask_to, q.ask_to_name)} by {label(q.asked_by, q.asked_by_name)}</p>
           {q.status === "answered" ? (
             <p><strong>{q.answer}</strong> <span className="sub">({label(q.answered_by, q.answered_by_name)})</span></p>
           ) : answering === q.id ? (

@@ -928,6 +928,7 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/faces\/(\w+)$/)) && m === "POST") {
           const f = faces.find((q) => q.id === r![1]);
           if (!f) return send({ error: "not found" }, 404);
+          if (body.expect !== undefined && body.expect !== f.status) return send({ error: "someone just answered this one", status: f.status }, 409);
           const reset = () => { f.status = "unknown"; f.person_id = null; f.match_score = null; f.match_basis = null; };
           const a = body.action;
           if (a === "confirm") { f.status = "confirmed"; f.person_id = body.person_id; f.match_basis = null; }
@@ -1024,7 +1025,7 @@ export function mockApi(): Plugin {
             const build: Record<string, () => any[]> = {
               questions: () => [
                 ...questions.filter(forMe).map((q) => ({ kind: "question", key: `q:${q.id}`, photo: photoOf(photos.find((p) => p.id === q.photo_id)!), question: { id: q.id, text: q.text, from: accName(q.asked_by), to_me: q.ask_to === ME } })),
-                ...aiQs.map(({ p, t }) => ({ kind: "question", key: `aiq:${p.id}:${t}`, photo: photoOf(p), question: { id: null, text: t, from: null, to_me: false } })),
+                ...aiQs.map(({ p, t }) => ({ kind: "question", key: `aiq:${p.id}:${t.length}`, photo: photoOf(p), question: { id: null, text: t, from: null, to_me: false } })),
               ],
               faces: () => mixed([
                 faces.filter((f) => f.status === "suggested" && onShown(f)).sort((a, b) => (b.match_score ?? 0) - (a.match_score ?? 0))
@@ -1080,12 +1081,12 @@ export function mockApi(): Plugin {
             if (!p || !answer) return send({ error: "invalid body" }, 400);
             const q = body.question_id ? questions.find((x) => x.id === body.question_id && x.photo_id === p.id) : null;
             if (body.question_id && !q) return send({ error: "not found" }, 404);
-            if (q && q.status !== "open") return send({ error: "someone already answered this" }, 409);
             const note = `${p.note ? p.note + "\n" : ""}Q: ${q ? q.text : body.question} A: ${answer}`;
             if (note.length > 2000) return send({ error: "the photo's note is full" }, 409);
             setNote(p, note);
-            if (q) Object.assign(q, { status: "answered", answer, answered_by: ME, answered_at: Date.now() });
-            return send({ ok: true, note });
+            const first = !q || q.status === "open";
+            if (q && first) Object.assign(q, { status: "answered", answer, answered_by: ME, answered_at: Date.now() });
+            return send({ ok: true, note, first });
           }
         }
         if (path === "/api/auto/level" && m === "PUT") {

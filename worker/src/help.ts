@@ -44,20 +44,33 @@ export const helpApi = new Hono<HEnv>();
 
 // ---- Home: what needs attention ----
 
+// Home calls this on every load. Counts are kept for a minute in this isolate: the photo-wide ones once for everyone,
+// the personal ones per person. A person's own answers through the help routes clear them.
+const TTL = 60_000;
+const memo = new Map<string, { at: number; value: Promise<unknown> }>();
+function cached<T>(key: string, make: () => Promise<T>): Promise<T> {
+  const hit = memo.get(key);
+  if (hit && Date.now() - hit.at < TTL) return hit.value as Promise<T>;
+  const value = make();
+  memo.set(key, { at: Date.now(), value });
+  value.catch(() => memo.delete(key));
+  return value;
+}
+/** Forget the cached counts (the shared ones and this person's). Exported for tests. */
+export const forgetCounts = (email?: string) => { if (email === undefined) memo.clear(); else { memo.delete("all"); memo.delete(`me:${email}`); } };
+
 helpApi.get("/attention", async (c) => {
   const db = c.env.DB, email = c.get("email");
-  const [n, asked, requests, dups] = await Promise.all([
-    db.prepare(
+  const [[n, dups], [asked, requests]] = await Promise.all([
+    cached("all", () => Promise.all([db.prepare(
       `SELECT (SELECT COALESCE(SUM(p.unidentified_count), 0) FROM photos p WHERE ${VISIBLE}) AS faces,
               (SELECT COUNT(DISTINCT a.subject_id || ':' || CASE WHEN a.field IN ('date_earliest','date_latest') THEN 'date' ELSE a.field END)
                  FROM assertions a JOIN photos p ON p.id = a.subject_id
                  WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND ${VISIBLE}) AS changes,
               (SELECT COUNT(*) FROM (${AI_QUESTIONS})) AS questions,
               (SELECT COUNT(*) FROM photos p WHERE ${VISIBLE} AND (${NO_DATE} OR ${NO_PLACE})) AS basics`,
-    ).first<{ faces: number; changes: number; questions: number; basics: number }>(),
-    questionsFor(db, email),
-    myRequests(db, email, c.get("role")),
-    duplicateCount(db),
+    ).first<{ faces: number; changes: number; questions: number; basics: number }>(), duplicateCount(db)])),
+    cached(`me:${email}`, () => Promise.all([questionsFor(db, email), myRequests(db, email, c.get("role"))])),
   ]);
   // titles and the line under them follow Home's and Review's to-do rows (web/src/todo.ts)
   const cards = [
@@ -141,6 +154,9 @@ const changeCards: Builder = async (db, _email, want) => {
   return [...cards.values()].slice(0, want);
 };
 
+/** A short, stable key part for a question's text (FNV-1a, 32 bits). */
+const hash = (t: string) => { let h = 0x811c9dc5; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36); };
+
 /** Questions: the family's to this person first, then the AI's. */
 const questionCards: Builder = async (db, email, want) => {
   const [fam, ai] = await Promise.all([
@@ -156,7 +172,7 @@ const questionCards: Builder = async (db, email, want) => {
       kind: "question", key: `q:${r.id}`, photo: photoOf(r),
       question: { id: r.id, text: r.text, from: r.asker ?? r.asked_by, to_me: r.ask_to === email },
     })),
-    ...ai.results.map((r) => ({ kind: "question", key: `aiq:${r.photo_id}:${r.text}`, photo: photoOf(r), question: { id: null, text: r.text, from: null, to_me: false } })),
+    ...ai.results.map((r) => ({ kind: "question", key: `aiq:${r.photo_id}:${hash(r.text)}`, photo: photoOf(r), question: { id: null, text: r.text, from: null, to_me: false } })),
   ].slice(0, want);
 };
 
@@ -228,6 +244,7 @@ helpApi.post("/feed/skip", async (c) => {
 // ---- a gentle tally: today, a streak of days, and the family's week ----
 
 const KINDS = ["face", "change", "question", "date", "place"];
+const PER_ANSWER = 50, PER_DAY = 2000;
 
 async function stats(db: D1Database, email: string, tz: number) {
   const now = Date.now(), shift = tz * 60_000; // tz = the browser's getTimezoneOffset(): minutes behind UTC
@@ -258,8 +275,14 @@ helpApi.post("/help/log", async (c) => {
   const b: any = await c.req.json().catch(() => null);
   const tz = tzOf(b?.tz);
   if (!b || !KINDS.includes(b.kind) || !Number.isInteger(b.n) || b.n < 1 || b.n > 500 || tz === null) return c.json({ error: "invalid body" }, 400);
-  await c.env.DB.prepare("INSERT INTO help_log (email, kind, n, at) VALUES (?, ?, ?, ?)").bind(c.get("email"), b.kind, b.n, Date.now()).run();
-  return c.json(await stats(c.env.DB, c.get("email"), tz));
+  // a tally, not a ledger: at most PER_ANSWER per answer and PER_DAY in any 24 hours per person
+  const now = Date.now(), email = c.get("email");
+  await c.env.DB.prepare(
+    `INSERT INTO help_log (email, kind, n, at)
+     SELECT ?1, ?2, MIN(?3, ?5 - s), ?4 FROM (SELECT COALESCE(SUM(n), 0) AS s FROM help_log WHERE email = ?1 AND at > ?4 - ?6) WHERE s < ?5`,
+  ).bind(email, b.kind, Math.min(b.n, PER_ANSWER), now, PER_DAY, DAY).run();
+  forgetCounts(email);
+  return c.json(await stats(c.env.DB, email, tz));
 });
 
 // ---- #10 ask the family ----
@@ -290,6 +313,7 @@ helpApi.post("/questions", async (c) => {
   const id = newId();
   await db.prepare("INSERT INTO questions (id, photo_id, text, asked_by, ask_to, status, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)")
     .bind(id, b.photo_id, text, email, to, Date.now()).run();
+  forgetCounts(); // the person asked sees it on their next Home load
   return c.json({ id, photo_id: b.photo_id, text, asked_by: email, ask_to: to, status: "open" });
 });
 
@@ -319,23 +343,29 @@ helpApi.post("/photos/:id/answer", async (c) => {
   const photo = await visiblePhoto(db, c.req.param("id"));
   if (!photo) return c.json({ error: "not found" }, 404);
   let text: string = typeof b.question === "string" ? b.question.replace(/\s+/g, " ").trim() : "";
-  if (typeof b.question_id === "string") {
-    const q = await db.prepare("SELECT text, status FROM questions WHERE id = ? AND photo_id = ?").bind(b.question_id, photo.id).first<{ text: string; status: string }>();
+  const qid: string | null = typeof b.question_id === "string" ? b.question_id : null;
+  if (qid) {
+    const q = await db.prepare("SELECT text FROM questions WHERE id = ? AND photo_id = ?").bind(qid, photo.id).first<{ text: string }>();
     if (!q) return c.json({ error: "not found" }, 404);
-    if (q.status !== "open") return c.json({ error: "someone already answered this" }, 409);
     text = q.text;
   }
   if (!text || text.length > MAX_QUESTION) return c.json({ error: "invalid body" }, 400);
   const line = `Q: ${text} A: ${answer}`;
-  const note = photo.note ? `${photo.note}\n${line}` : line;
-  if (note.length > MAX_NOTE) return c.json({ error: "the photo's note is full" }, 409);
-  const now = Date.now();
-  await db.batch([
-    ...(await noteStatements(db, photo.id, note, email)),
-    ...(typeof b.question_id === "string"
-      ? [db.prepare("UPDATE questions SET status = 'answered', answer = ?, answered_by = ?, answered_at = ? WHERE id = ? AND status = 'open'")
-          .bind(answer, email, now, b.question_id)]
-      : []),
-  ]);
-  return c.json({ ok: true, note });
+  const join = (prev: string | null) => (prev ? `${prev}\n${line}` : line);
+  if (join(photo.note).length > MAX_NOTE) return c.json({ error: "the photo's note is full" }, 409);
+  // the first answer closes the question; a later one (two people answering "everyone" at once) still goes into the note
+  const first = qid
+    ? (await db.prepare("UPDATE questions SET status = 'answered', answer = ?, answered_by = ?, answered_at = ? WHERE id = ? AND status = 'open'")
+        .bind(answer, email, Date.now(), qid).run()).meta.changes === 1
+    : true;
+  // compare-and-set on the note, so two answers at once both land
+  let prev = photo.note;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const note = join(prev);
+    if (note.length > MAX_NOTE) break;
+    const [w] = await db.batch(await noteStatements(db, photo.id, note, email, prev));
+    if (w.meta.changes === 1) { forgetCounts(email); return c.json({ ok: true, note, first }); }
+    prev = (await db.prepare("SELECT note FROM photos WHERE id = ?").bind(photo.id).first<{ note: string | null }>())?.note ?? null;
+  }
+  return c.json({ error: "the photo's note is full or busy; try again" }, 409);
 });

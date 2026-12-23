@@ -393,6 +393,8 @@ faceApi.post("/faces/:id", async (c) => {
     );
   };
 
+  // `expect` (optional): the status the caller saw. A face someone else changed since is left alone (the help feed's stale cards).
+  if (b?.expect !== undefined && b.expect !== face.status) return c.json({ error: "someone just answered this one", status: face.status }, 409);
   // a hand-placed face is always named: it can be renamed or removed, nothing else
   if (face.manual && !["confirm", "new_person", "clear"].includes(b?.action)) return c.json({ error: "not for a placed face" }, 400);
   switch (b?.action) {

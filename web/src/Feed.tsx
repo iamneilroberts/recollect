@@ -16,8 +16,9 @@ type Card = { key: string; photo: Photo } & (
 );
 type LogKind = "face" | "change" | "question" | "date" | "place";
 type Stats = { today: Record<LogKind | "total", number>; streak: number; family_week: number };
-/** Called when a card is answered: what to log, how many it covered, and the line to leave on the card. */
-type Done = (kind: LogKind, n: number, msg: string) => void;
+/** Called when a card is answered: what to log, how many it covered, and the line to leave on the card. kind null:
+ *  nothing to log (someone else answered it first). */
+type Done = (kind: LogKind | null, n: number, msg: string) => void;
 
 const TITLE: Record<string, string> = { all: "Help out", faces: "Faces to name", changes: "AI changes to check", questions: "Questions", basics: "Missing dates and places" };
 const VERB: Record<LogKind, (n: number) => string> = {
@@ -28,6 +29,15 @@ const VERB: Record<LogKind, (n: number) => string> = {
   place: (n) => `added a place to ${plural(n, "photo")}`,
 };
 const tz = () => new Date().getTimezoneOffset();
+const GONE = "Someone just answered this one.";
+
+/** What a person typed on a card, kept while they swipe away and back (cards far from view are unmounted). */
+const drafts = new Map<string, unknown>();
+function useDraft<T>(key: string, init: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => (drafts.has(key) ? (drafts.get(key) as T) : init));
+  return [v, (x: T) => { drafts.set(key, x); setV(x); }];
+}
+const forget = (cardKey: string) => { for (const k of [...drafts.keys()]) if (k.startsWith(cardKey + "|")) drafts.delete(k); };
 
 export function Feed({ kind }: { kind: string }) {
   const [cards, setCards] = useState<Card[] | null>(null);
@@ -64,14 +74,16 @@ export function Feed({ kind }: { kind: string }) {
   const next = (i: number) => (box.current?.children[i + 1] as HTMLElement | undefined)?.scrollIntoView({ behavior: "smooth" });
   const finish = (i: number, c: Card): Done => (logKind, n, msg) => {
     setDone((d) => ({ ...d, [c.key]: msg }));
+    forget(c.key);
+    setTimeout(() => next(i), 700);
+    if (!logKind) return;
     setSession((s) => s + 1);
     api<Stats>("POST", "/api/help/log", { kind: logKind, n: Math.max(1, Math.min(n, 500)), tz: tz() })
       .then((s) => { setStats(s); setToast(`You've ${VERB[logKind](s.today[logKind])} today.`); })
       .catch(() => {});
-    setTimeout(() => next(i), 700);
   };
   const skip = (i: number, c: Card) => {
-    api("POST", "/api/feed/skip", { key: c.key }).catch(() => {});
+    api("POST", "/api/feed/skip", { key: c.key }).catch(() => setToast("Skipped here, but it may come back next time."));
     setDone((d) => ({ ...d, [c.key]: "Skipped for now" }));
     next(i);
   };
@@ -156,21 +168,25 @@ function CardBody({ c, people, onDone }: { c: Card; people: PersonRow[]; onDone:
   );
 }
 
-/** A face action through the faces route. */
-function useAct(onError: (m: string) => void) {
+/** Run an answer. When someone else got there first (the routes answer 409 with these words), the card just ends. */
+function useAct(onError: (m: string) => void, onDone: Done) {
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
-    try { await fn(); } catch (e) { onError(`That did not work (${(e as Error).message})`); setBusy(false); }
+    try { await fn(); } catch (e) {
+      const m = (e as Error).message;
+      if (/someone just answered|can be named now/.test(m)) onDone(null, 0, GONE);
+      else { onError(`That did not work (${m})`); setBusy(false); }
+    }
   };
   return { busy, run };
 }
 
 function SuggestedBody({ c, onDone }: { c: Extract<Card, { kind: "face" }>; onDone: Done }) {
   const [err, setErr] = useState("");
-  const { busy, run } = useAct(setErr);
+  const { busy, run } = useAct(setErr, onDone);
   const who = c.person!.name;
-  const act = (body: object, msg: string) => run(async () => { await api("POST", `/api/faces/${c.face.face_id}`, body); onDone("face", 1, msg); });
+  const act = (body: object, msg: string) => run(async () => { await api("POST", `/api/faces/${c.face.face_id}`, { ...body, expect: "suggested" }); onDone("face", 1, msg); });
   return (
     <>
       <div className="fhead"><FaceCrop crop={c.face} className="med" /><p className="fq">Is this {who}?</p></div>
@@ -184,8 +200,8 @@ function SuggestedBody({ c, onDone }: { c: Extract<Card, { kind: "face" }>; onDo
 }
 
 /** Type a name or tap someone already added. `count` is how many faces the name goes to. */
-function NamePicker({ people, count, busy, onSave }: { people: PersonRow[]; count: number; busy: boolean; onSave: (target: object, name: string) => void }) {
-  const [q, setQ] = useState("");
+function NamePicker({ draft, people, count, busy, onSave }: { draft: string; people: PersonRow[]; count: number; busy: boolean; onSave: (target: object, name: string) => void }) {
+  const [q, setQ] = useDraft(`${draft}|name`, "");
   const [chosen, setChosen] = useState<PersonRow | null>(null);
   const typed = q.trim();
   const matches = typed ? people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(typed.toLowerCase())).slice(0, 5) : people.slice(0, 5);
@@ -212,12 +228,12 @@ function NamePicker({ people, count, busy, onSave }: { people: PersonRow[]; coun
 
 function SingleBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" }>; people: PersonRow[]; onDone: Done }) {
   const [err, setErr] = useState("");
-  const { busy, run } = useAct(setErr);
-  const act = (body: object, msg: string) => run(async () => { await api("POST", `/api/faces/${c.face.face_id}`, body); onDone("face", 1, msg); });
+  const { busy, run } = useAct(setErr, onDone);
+  const act = (body: object, msg: string) => run(async () => { await api("POST", `/api/faces/${c.face.face_id}`, { ...body, expect: "unknown" }); onDone("face", 1, msg); });
   return (
     <>
       <div className="fhead"><FaceCrop crop={c.face} className="med" /><p className="fq">Who is this?</p></div>
-      <NamePicker people={people} count={1} busy={busy}
+      <NamePicker draft={c.key} people={people} count={1} busy={busy}
         onSave={(t, name) => act("person_id" in t ? { action: "confirm", ...t } : { action: "new_person", ...t }, `Named ${name}. Saved.`)} />
       <button className="big" disabled={busy} onClick={() => act({ action: "ignore" }, "Left unnamed.")}>Not family / ignore</button>
       {err && <p className="error">{err}</p>}
@@ -227,9 +243,10 @@ function SingleBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" }>;
 
 /** Look-alike unknown faces: untick any that don't belong, then one name for the rest. */
 function GroupBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" }>; people: PersonRow[]; onDone: Done }) {
-  const [out, setOut] = useState<Set<string>>(new Set());
+  const [out, setOut0] = useDraft<Set<string>>(`${c.key}|out`, new Set());
+  const setOut = (f: (s: Set<string>) => Set<string>) => setOut0(f(out));
   const [err, setErr] = useState("");
-  const { busy, run } = useAct(setErr);
+  const { busy, run } = useAct(setErr, onDone);
   const faces = c.group!.faces;
   const yes = faces.filter((f) => !out.has(f.face_id)).map((f) => f.face_id);
   const toggle = (id: string) => setOut((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -249,7 +266,7 @@ function GroupBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" }>; 
       <div className="fpanel">
         <p className="fq">Same person? Who is it?</p>
         <p className="sub">{c.group!.size > faces.length ? `${faces.length} of ${c.group!.size} shown. ` : ""}Tap a face that doesn't belong.</p>
-        <NamePicker people={people} count={yes.length} busy={busy} onSave={save} />
+        <NamePicker draft={c.key} people={people} count={yes.length} busy={busy} onSave={save} />
         {err && <p className="error">{err}</p>}
       </div>
     </>
@@ -257,13 +274,13 @@ function GroupBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" }>; 
 }
 
 function QuestionBody({ c, onDone }: { c: Extract<Card, { kind: "question" }>; onDone: Done }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(`${c.key}|text`, "");
   const [err, setErr] = useState("");
-  const { busy, run } = useAct(setErr);
+  const { busy, run } = useAct(setErr, onDone);
   const q = c.question;
   const save = () => run(async () => {
-    await api("POST", `/api/photos/${c.photo.id}/answer`, { ...(q.id ? { question_id: q.id } : { question: q.text }), answer: text });
-    onDone("question", 1, "Thanks. Your answer was added to the photo's note.");
+    const r = await api<{ first: boolean }>("POST", `/api/photos/${c.photo.id}/answer`, { ...(q.id ? { question_id: q.id } : { question: q.text }), answer: text });
+    onDone("question", 1, r.first ? "Thanks. Your answer was added to the photo's note." : "Someone answered just before you. Both answers were added to the photo's note.");
   });
   return (
     <>
@@ -280,12 +297,13 @@ const DECADES = [1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010];
 
 /** #28: neighbouring photos from one batch that all lack a date (or a place): one answer for all the ticked ones. */
 function BasicsBody({ c, onDone }: { c: Extract<Card, { kind: "basics" }>; onDone: Done }) {
-  const [out, setOut] = useState<Set<string>>(new Set());
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [pl, setPl] = useState({ name: "", city: "", state: "" });
+  const [out, setOut0] = useDraft<Set<string>>(`${c.key}|out`, new Set());
+  const setOut = (f: (s: Set<string>) => Set<string>) => setOut0(f(out));
+  const [from, setFrom] = useDraft(`${c.key}|from`, "");
+  const [to, setTo] = useDraft(`${c.key}|to`, "");
+  const [pl, setPl] = useDraft(`${c.key}|place`, { name: "", city: "", state: "" });
   const [err, setErr] = useState("");
-  const { busy, run } = useAct(setErr);
+  const { busy, run } = useAct(setErr, onDone);
   const ids = c.photos.filter((p) => !out.has(p.id)).map((p) => p.id);
   const toggle = (id: string) => setOut((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const send = (v: object) => run(async () => {
