@@ -12,6 +12,7 @@ import { applyScenesResult, queueScenes, validateScenesResult } from "./scenes";
 import { backfillStatements, nightOf } from "./backfill";
 import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals, validateProposals } from "./remember";
 import { checkRestoreResult, markRestoreFailed, restoreApplied, restoreStatements } from "./restore";
+import { applyVisitorFacts, markVisitorFailed } from "./sharecomments";
 import { checkIngestResult, dropStaging, ingestedStatement, markUploadFailed } from "./uploads";
 import { saveStatus, scannerResult } from "./scanner";
 
@@ -37,6 +38,7 @@ async function markJobFailed(db: D1Database, payload: string) {
     if (Array.isArray(p.photo_ids))
       return void await db.prepare("UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?)) AND enrich_status = 'running'")
         .bind(JSON.stringify(p.photo_ids)).run();
+    if (p.share_comment_id) return void await markVisitorFailed(db, p.share_comment_id);
     if (p.photo_id) return await markNoteFailed(db, p.photo_id, p.context_hash);
     const b = await db.prepare("SELECT context FROM batches WHERE id = ? AND priors_status = 'parsing'").bind(p.batch_id).first<{ context: string }>();
     if (b && (await sha256Hex(b.context)) === p.context_hash)
@@ -256,6 +258,8 @@ jobs.post("/:id/result", async (c) => {
   }
   const done = await finish("done", v.value, null).run();
   if (!done.meta.changes) return conflict(c);
+  // a visitor's comment on a shared album (lane Q): its facts wait as proposals
+  if (pl.share_comment_id) return c.json({ ok: true, applied: await applyVisitorFacts(db, pl.share_comment_id, pl.context_hash, v.value, id) });
   if (pl.photo_id) return c.json({ ok: true, applied: await applyNote(db, pl.photo_id, pl.context_hash, v.value, pl.creator ?? "") });
 
   // apply only if the context is still the one that was parsed and a person has not edited the priors since

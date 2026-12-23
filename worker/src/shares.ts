@@ -4,6 +4,7 @@ import { targetPhotoIds, targetTitle } from "./albums";
 import type { HEnv } from "./batches";
 import { audit, canDecide, checkEgress, decidable, egressPeople, egressStates, flaggedPhotos, myRequests, stateOf } from "./egress";
 import { sha256Hex } from "./priors";
+import { liveComments } from "./sharecomments";
 import { newId } from "./ulid";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -17,9 +18,9 @@ export function newToken(): string {
 
 type ShareRow = {
   id: string; target_type: string; target_id: string; allow_download: number; expires_at: number; revoked_at: number | null;
-  created_by: string; created_at: number; view_count: number; last_viewed_at: number | null;
+  created_by: string; created_at: number; view_count: number; last_viewed_at: number | null; allow_comments: number;
 };
-const SHARE_COLS = "id, target_type, target_id, allow_download, expires_at, revoked_at, created_by, created_at, view_count, last_viewed_at";
+const SHARE_COLS = "id, target_type, target_id, allow_download, expires_at, revoked_at, created_by, created_at, view_count, last_viewed_at, allow_comments";
 
 /** A share as the app sees it, with how many of its photos would show, wait, or stay hidden right now. */
 async function shareOut(db: D1Database, s: ShareRow) {
@@ -29,6 +30,7 @@ async function shareOut(db: D1Database, s: ShareRow) {
   return {
     ...s, allow_download: !!s.allow_download, title: await targetTitle(db, s.target_type, s.target_id),
     visible: n("allowed"), pending: n("pending"), blocked: n("blocked"),
+    allow_comments: !!s.allow_comments, visitor_comments: await liveComments(db, s.id),
   };
 }
 
@@ -41,7 +43,8 @@ sharesApi.post("/", async (c) => {
   const b: any = await c.req.json().catch(() => null);
   const days = b?.expires_days ?? 30;
   if (!b || !["album", "photo"].includes(b.target_type) || typeof b.target_id !== "string" || b.target_id.length > 100 ||
-      !(Number.isInteger(days) && days >= 1 && days <= 365) || !(b.allow_download === undefined || typeof b.allow_download === "boolean"))
+      !(Number.isInteger(days) && days >= 1 && days <= 365) || !(b.allow_download === undefined || typeof b.allow_download === "boolean") ||
+      !(b.allow_comments === undefined || typeof b.allow_comments === "boolean"))
     return c.json({ error: "invalid body" }, 400);
   const db = c.env.DB;
   const ids = await targetPhotoIds(db, b.target_type, b.target_id);
@@ -53,10 +56,10 @@ sharesApi.post("/", async (c) => {
   const expires = now + days * DAY;
   await db.batch([
     db.prepare(
-      `INSERT INTO shares (id, token_hash, target_type, target_id, allow_download, expires_at, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, await sha256Hex(token), b.target_type, b.target_id, readOnly(b) ? 0 : b.allow_download ? 1 : 0, expires, email, now),
-    audit(db, email, "share_create", "share", id, { target_type: b.target_type, target_id: b.target_id, expires_at: expires, allow_download: !readOnly(b) && !!b.allow_download }),
+      `INSERT INTO shares (id, token_hash, target_type, target_id, allow_download, expires_at, created_by, created_at, allow_comments)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, await sha256Hex(token), b.target_type, b.target_id, readOnly(b) ? 0 : b.allow_download ? 1 : 0, expires, email, now, b.allow_comments === false ? 0 : 1),
+    audit(db, email, "share_create", "share", id, { target_type: b.target_type, target_id: b.target_id, expires_at: expires, allow_download: !readOnly(b) && !!b.allow_download, allow_comments: b.allow_comments !== false }),
   ]);
   // the people a photo waits on are asked now, before anyone opens the link
   await checkEgress(db, ids, "share", { requested_by: email, share_id: id });

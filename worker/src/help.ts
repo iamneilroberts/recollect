@@ -8,6 +8,7 @@ import type { HEnv } from "./batches";
 import { myRequests } from "./egress";
 import { duplicateCount } from "./hygiene";
 import { MAX_NOTE, noteStatements } from "./notes";
+import { originsOf } from "./sharecomments";
 import { shownValues } from "./shown";
 import { notFlagged, notHidden } from "./visibility";
 import { newId } from "./ulid";
@@ -155,6 +156,9 @@ const changeCards: Builder = async (db, _email, want) => {
       evidence: r.evidence ? JSON.parse(r.evidence) : [], confidence: r.confidence, current: cur ? { value: cur.value, source: cur.source } : null,
     });
   }
+  // a fact read from a visitor's comment on a shared album says so (lane Q)
+  const origins = await originsOf(db, results.map((r) => r.assertion_id));
+  for (const card of cards.values()) for (const ch of card.changes as { assertion_id: number; origin?: unknown }[]) ch.origin = origins.get(ch.assertion_id) ?? null;
   return [...cards.values()].slice(0, want);
 };
 

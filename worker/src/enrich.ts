@@ -5,6 +5,7 @@ import type { HEnv } from "./batches";
 import { withFamily } from "./family";
 import { validDate } from "./priors";
 import { confirmRefsOf, getEvent, getPlace, Linker, parseList, whereOf } from "./records";
+import { originsOf } from "./sharecomments";
 import { liveAssertions, resolve, type Shown, shownValues, SOURCE_RANK } from "./shown";
 import { isSensitive, notFlagged, notHidden } from "./visibility";
 import { AUTO_T, openRuns, photoFixes } from "./backfill";
@@ -227,6 +228,7 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
     db.prepare(
       `UPDATE assertions SET status = 'superseded', pending = 0
        WHERE subject_type = 'photo' AND source = 'claude' AND locked = 0 AND status = 'proposed'
+         AND id NOT IN (SELECT assertion_id FROM share_comment_facts) -- a visitor's fact waits for a member, not a re-run
          AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.p') = assertions.subject_id
                      AND json_extract(j.value, '$.f') = assertions.field AND (json_extract(j.value, '$.pe') = 0 OR assertions.pending = 1))
          AND ${claimed(2, 3)}`,
@@ -392,11 +394,13 @@ export async function enrichDetail(db: D1Database, photoId: string) {
     photoFixes(db, photoId),
   ]);
   const shown = shownMap.get(photoId) ?? {};
+  // a value read from a visitor's comment on a shared album says so (lane Q)
+  const origins = await originsOf(db, [...Object.values(shown).map((s) => s.assertion_id), ...pend.results.map((a) => a.assertion_id)]);
   return {
-    shown,
+    shown: Object.fromEntries(Object.entries(shown).map(([f, s]) => [f, { ...s, origin: origins.get(s.assertion_id) ?? null }])),
     pending: pend.results.map((a) => ({
       assertion_id: a.assertion_id, field: a.field, value: JSON.parse(a.value), evidence: a.evidence ? JSON.parse(a.evidence) : [],
-      current: shown[a.field] ? { value: shown[a.field].value, source: shown[a.field].source } : null,
+      current: shown[a.field] ? { value: shown[a.field].value, source: shown[a.field].source } : null, origin: origins.get(a.assertion_id) ?? null,
     })),
     enrich: { status: st?.enrich_status ?? null, enriched_at: st?.enriched_at ?? null, stale: !!st?.enrich_stale },
     auto_fixes,
@@ -501,18 +505,20 @@ enrichApi.get("/changes", async (c) => {
   const batchId = c.req.query("batch_id");
   const inBatch = batchId ? " AND p.batch_id = ?" : "";
   const args = batchId ? [batchId] : [];
+  const shared = c.req.query("from") === "shared" ? " AND a.id IN (SELECT assertion_id FROM share_comment_facts)" : "";
   const [list, stale] = await Promise.all([
     db.prepare(
       `SELECT a.id AS assertion_id, a.subject_id AS photo_id, a.field, a.value, a.evidence, a.confidence, p.copies_v, p.rotation,
               ${isSensitive("p")} AS sensitive
        FROM assertions a JOIN photos p ON p.id = a.subject_id
-       WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}${inBatch}
+       WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}${inBatch}${shared}
        ORDER BY p.batch_id, p.seq, a.field, a.id LIMIT 1000`,
     ).bind(...args).all<any>(),
     db.prepare(`SELECT COUNT(*) AS n FROM photos p WHERE p.enrich_stale = 1 AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL${inBatch}`)
       .bind(...args).first<{ n: number }>(),
   ]);
   const shown = await shownValues(db, [...new Set(list.results.map((r) => r.photo_id as string))]);
+  const origins = await originsOf(db, list.results.map((r) => r.assertion_id));
   return c.json({
     changes: list.results.map((r) => {
       const cur = shown.get(r.photo_id)?.[r.field];
@@ -521,6 +527,7 @@ enrichApi.get("/changes", async (c) => {
         evidence: r.evidence ? JSON.parse(r.evidence) : [], confidence: r.confidence,
         current: cur ? { value: cur.value, source: cur.source } : null,
         photo: { id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation, sensitive: !!r.sensitive },
+        origin: origins.get(r.assertion_id) ?? null,
       };
     }),
     stale: stale?.n ?? 0,
