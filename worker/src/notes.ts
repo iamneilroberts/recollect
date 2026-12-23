@@ -2,6 +2,7 @@ import { priorFields } from "./batches";
 import { queueMatch } from "./faces";
 import { type Priors, sha256Hex } from "./priors";
 import { markStale } from "./shown";
+import { Linker, whereOf } from "./records";
 import { newId } from "./ulid";
 
 /**
@@ -48,15 +49,20 @@ export async function applyNote(db: D1Database, photoId: string, hash: string, p
   if ((await waitingNote(db, photoId, hash)) === null) return false;
   const now = Date.now();
   const stmts = [supersedeNoteFacts(db, photoId)];
-  for (const [field, value, evidence] of priorFields(priors))
+  const link = new Linker(db, creator || "system", true);
+  const where = await whereOf(db, photoId, priors.date_earliest, priors.date_latest);
+  for (const [field, value, evidence] of priorFields(priors)) {
+    const ref = await link.ref(field, value, where); // place and event link to records (M5)
     stmts.push(
       db.prepare(
-        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, inputs_hash, created_by, created_at)
-         SELECT 'photo', ?, ?, ?, 'user', NULL, ?, 'proposed', 0, ?, ?, ?
+        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, inputs_hash, created_by, created_at, ref_id)
+         SELECT 'photo', ?, ?, ?, 'user', NULL, ?, 'proposed', 0, ?, ?, ?, ?
          WHERE NOT EXISTS (SELECT 1 FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = ?
                            AND a.field = ? AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))`,
-      ).bind(photoId, field, JSON.stringify(value), JSON.stringify(evidence ? [evidence] : []), hash, creator, now, photoId, field),
+      ).bind(photoId, field, JSON.stringify(value), JSON.stringify(evidence ? [evidence] : []), hash, creator, now, ref, photoId, field),
     );
+  }
+  stmts.push(...link.stmts);
   stmts.push(db.prepare("UPDATE photos SET note_status = 'parsed' WHERE id = ?").bind(photoId), queueMatch(db), markStale(db, "id = ?", photoId));
   await db.batch(stmts);
   return true;

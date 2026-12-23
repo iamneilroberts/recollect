@@ -10,19 +10,32 @@ export const better = (a: Ranked, b: Ranked) =>
   b.locked - a.locked || (SOURCE_RANK[a.source] ?? 9) - (SOURCE_RANK[b.source] ?? 9) ||
   (b.confidence ?? -1) - (a.confidence ?? -1) || b.id - a.id;
 
-export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: number; confidence: number | null; evidence: string[] };
-export type AssertionRow = Ranked & { subject_id: string; field: string; value: string; evidence: string | null };
+/** ref_id: the place or event record a place or event value is read through (null when not linked). */
+export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: number; confidence: number | null; evidence: string[]; ref_id: string | null };
+export type AssertionRow = Ranked & { subject_id: string; field: string; value: string; evidence: string | null; ref_id?: string | null };
 
 const parse = (s: string | null) => { try { return s === null ? null : JSON.parse(s); } catch { return null; } };
 
-/** The live (not pending, rejected or superseded) photo assertions of these photos, optionally only some fields. */
+/** A linked place value as the API shows it: the record's parts, address and id. */
+export const PLACE_JSON = (t: string) =>
+  `json_object('name', ${t}.name, 'city', ${t}.city, 'state', ${t}.state, 'country', ${t}.country, 'address', ${t}.address, 'place_id', ${t}.id)`;
+
+/**
+ * The live (not pending, rejected or superseded) photo assertions of these photos, optionally only some fields.
+ * A place or event assertion linked to a record (M5) carries the record's current value, not the one it was made with.
+ */
 export async function liveAssertions(db: D1Database, photoIds: string[], fields?: string[]): Promise<AssertionRow[]> {
   if (!photoIds.length) return [];
-  const only = fields ? " AND field IN (SELECT value FROM json_each(?2))" : "";
+  const only = fields ? " AND a.field IN (SELECT value FROM json_each(?2))" : "";
   const { results } = await db.prepare(
-    `SELECT id, subject_id, field, value, source, confidence, evidence, locked FROM assertions
-     WHERE subject_type = 'photo' AND subject_id IN (SELECT value FROM json_each(?1))
-       AND status NOT IN ('superseded','rejected') AND pending = 0${only}`,
+    `SELECT a.id, a.subject_id, a.field, a.source, a.confidence, a.evidence, a.locked,
+            CASE WHEN pl.id IS NOT NULL THEN ${PLACE_JSON("pl")} WHEN ev.id IS NOT NULL THEN json_quote(ev.name) ELSE a.value END AS value,
+            COALESCE(pl.id, ev.id) AS ref_id
+     FROM assertions a
+     LEFT JOIN places pl ON a.field = 'place' AND pl.id = a.ref_id
+     LEFT JOIN events ev ON a.field = 'event' AND ev.id = a.ref_id
+     WHERE a.subject_type = 'photo' AND a.subject_id IN (SELECT value FROM json_each(?1))
+       AND a.status NOT IN ('superseded','rejected') AND a.pending = 0${only}`,
   ).bind(JSON.stringify(photoIds), ...(fields ? [JSON.stringify(fields)] : [])).all<AssertionRow>();
   return results;
 }
@@ -83,7 +96,7 @@ export function resolve(rows: AssertionRow[]): Map<string, Record<string, Shown>
     const m = out.get(r.subject_id) ?? {};
     m[r.field] = {
       value: parse(r.value), source: r.source, locked: !!r.locked, assertion_id: r.id,
-      confidence: r.confidence, evidence: parse(r.evidence) ?? [],
+      confidence: r.confidence, evidence: parse(r.evidence) ?? [], ref_id: r.ref_id ?? null,
     };
     out.set(r.subject_id, m);
   }

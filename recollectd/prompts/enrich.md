@@ -21,4 +21,6 @@ Fields (output only these; a field you have no opinion on gets value null):
 
 Every field has value, confidence (0 to 1) and evidence (short reasons: what you saw or which supplied fact you used). Give evidence for every date and place.
 
+Records: `records` holds the place and event records the photos are linked to (a place's address, aliases and notes; an event's dates, place and notes). Use them as facts about that place or event, for example an event's dates to narrow a photo's date range.
+
 Known values: `known` holds what the archive shows now for a field, with its source. A value with `locked: true` was confirmed by a person: it is a fact. Do not contradict it, and give value null for that field. Unlocked known values may be improved.

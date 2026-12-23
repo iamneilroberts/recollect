@@ -3,6 +3,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { validDate } from "./priors";
+import { confirmRefsOf, getEvent, getPlace, Linker, parseList, whereOf } from "./records";
 import { liveAssertions, resolve, type Shown, shownValues } from "./shown";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -157,9 +158,15 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
   const shownAll = resolve(live);
   const lockedSet = new Set(live.filter((a) => a.locked).map((a) => `${a.subject_id}|${a.field}`));
   const supersede: { p: string; f: string; pe: number }[] = [];
-  const insert: { p: string; f: string; v: string; c: number; e: string; pe: number }[] = [];
+  const insert: { p: string; f: string; v: string; c: number; e: string; pe: number; r: string | null }[] = [];
+  const claimed = (i: number, t: number) => `EXISTS (SELECT 1 FROM jobs WHERE id = ?${i} AND status = 'running' AND claim_token = ?${t})`;
+  // Claude's places and events link to records; a new record it causes is a proposal (M5)
+  const link = new Linker(db, "claude", false, { sql: "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND status = 'running' AND claim_token = ?)", args: [job.id, job.token] });
+  const { results: batchRows } = await db.prepare("SELECT id, batch_id FROM photos WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<{ id: string; batch_id: string }>();
+  const batchOf = new Map(batchRows.map((r) => [r.id, r.batch_id]));
   for (const p of res.photos) {
     const shown = shownAll.get(p.id) ?? {};
+    const where = { batch: batchOf.get(p.id) ?? null, lo: (p.fields.date_earliest?.value ?? shown.date_earliest?.value) as string | null, hi: (p.fields.date_latest?.value ?? shown.date_latest?.value) as string | null };
     const dates = p.fields.date_earliest ? datePending(p.fields, shown) : null;
     const datesKept = dates === 1 && kept.has(`${p.id}|dates|${canon(p.fields.date_earliest.value)}|${canon(p.fields.date_latest.value)}`);
     for (const [f, e] of Object.entries(p.fields)) {
@@ -168,13 +175,13 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
       const pe = isDate ? dates! : pendingOf(f, e.value, shown[f]);
       if (pe && (isDate ? datesKept : kept.has(`${p.id}|${f}|${canon(e.value)}`))) continue;
       supersede.push({ p: p.id, f, pe });
-      insert.push({ p: p.id, f, v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence), pe });
+      insert.push({ p: p.id, f, v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence), pe, r: await link.ref(f, e.value, where) });
     }
   }
   const now = Date.now();
   const missing = jobIds.filter((id) => !ids.includes(id));
-  const claimed = (i: number, t: number) => `EXISTS (SELECT 1 FROM jobs WHERE id = ?${i} AND status = 'running' AND claim_token = ?${t})`;
   const out = await db.batch([
+    ...link.stmts,
     db.prepare(
       `UPDATE assertions SET status = 'superseded', pending = 0
        WHERE subject_type = 'photo' AND source = 'claude' AND locked = 0 AND status = 'proposed'
@@ -183,17 +190,22 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
          AND ${claimed(2, 3)}`,
     ).bind(JSON.stringify(supersede), job.id, job.token),
     db.prepare(
-      `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, model, job_id, pending, created_at)
+      `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, model, job_id, pending, created_at, ref_id)
        SELECT 'photo', json_extract(j.value, '$.p'), json_extract(j.value, '$.f'), json_extract(j.value, '$.v'), 'claude',
-              json_extract(j.value, '$.c'), json_extract(j.value, '$.e'), 'proposed', 0, ?2, ?3, json_extract(j.value, '$.pe'), ?4
+              json_extract(j.value, '$.c'), json_extract(j.value, '$.e'), 'proposed', 0, ?2, ?3, json_extract(j.value, '$.pe'), ?4, json_extract(j.value, '$.r')
        FROM json_each(?1) j
        WHERE NOT EXISTS (SELECT 1 FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = json_extract(j.value, '$.p')
                          AND a.field = json_extract(j.value, '$.f') AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))
          AND ${claimed(3, 5)}`,
     ).bind(JSON.stringify(insert), res.model, job.id, now, job.token),
-    // enrich_stale is left alone: it was cleared when the job started, so a flag set during the run survives
-    db.prepare(`UPDATE photos SET enrich_status = 'done', enriched_at = ?1 WHERE id IN (SELECT value FROM json_each(?2)) AND back_of IS NULL AND ${claimed(3, 4)}`)
-      .bind(now, JSON.stringify(ids), job.id, job.token),
+    // enrich_stale is left alone: it was cleared when the job started, so a flag set during the run survives.
+    // A photo a note (M5) asked to re-check after this job started goes back to the queue, to be read with the new facts.
+    db.prepare(
+      `UPDATE photos SET enriched_at = ?1, enrich_status = CASE WHEN enrich_stale = 1 AND EXISTS (
+           SELECT 1 FROM note_photos np JOIN notes n ON n.id = np.note_id
+           WHERE np.photo_id = photos.id AND np.how = 'recheck' AND n.applied_at >= (SELECT created_at FROM jobs WHERE id = ?3)) THEN 'queued' ELSE 'done' END
+       WHERE id IN (SELECT value FROM json_each(?2)) AND back_of IS NULL AND ${claimed(3, 4)}`,
+    ).bind(now, JSON.stringify(ids), job.id, job.token),
     db.prepare(`UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?1)) AND enrich_status = 'running' AND ${claimed(2, 3)}`)
       .bind(JSON.stringify(missing), job.id, job.token),
     finish,
@@ -273,9 +285,20 @@ enrichAgent.get("/enrich/context", async (c) => {
      ORDER BY display_name COLLATE NOCASE, id`,
   ).bind(sel, JSON.stringify(priorNames)).all();
   const shown = await shownValues(db, [...ids, ...neighbours.results.map((n) => n.id)]);
+  // the place and event records the chunk's photos show (M5): notes, aliases and event dates are evidence too
+  const refs = (f: string) => JSON.stringify([...new Set(ids.map((id) => shown.get(id)?.[f]?.ref_id).filter(Boolean))]);
+  const [pls, evs] = await Promise.all([
+    db.prepare("SELECT id, name, aliases, address, city, state, country, notes FROM places WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").bind(refs("place")).all<any>(),
+    db.prepare(
+      `SELECT e.id, e.name, e.aliases, e.date_earliest, e.date_latest, p.name AS place, e.notes FROM events e LEFT JOIN places p ON p.id = e.place_id
+       WHERE e.id IN (SELECT value FROM json_each(?)) ORDER BY e.id`,
+    ).bind(refs("event")).all<any>(),
+  ]);
+  const withAliases = (r: any) => ({ ...r, aliases: parseList(r.aliases) });
   return c.json({
     batches,
     people,
+    records: { places: pls.results.map(withAliases), events: evs.results.map(withAliases) },
     photos: photos.map((p) => {
       const back = backs.results.find((b) => b.back_of === p.id);
       const known: Record<string, unknown> = {};
@@ -339,12 +362,27 @@ enrichApi.patch("/photos/:id/fields", async (c) => {
          WHERE id = ? AND subject_type = 'photo' AND subject_id = ? AND field = ? AND pending = 0 AND status NOT IN ('superseded','rejected')`,
       ).bind(b.accept, id, field),
       dropPending(db, id, field),
+      ...confirmRefsOf(db, [b.accept as number]),
     ]);
     if (!r.meta.changes) return c.json({ error: "not a value of this field" }, 400);
   } else {
-    if (!onlyKeys(b, ["field", "value"])) return c.json({ error: "invalid body" }, 400);
-    const value = FIELDS[field](b.value);
-    if (value === BAD || value === null) return c.json({ error: `bad ${field}` }, 400);
+    // a place or event can be picked by record (M5): {field: "place", place_id} or {field: "event", event_id}
+    const key = field === "place" ? "place_id" : field === "event" ? "event_id" : null;
+    const picked = key !== null && b[key] !== undefined;
+    if (!onlyKeys(b, ["field", picked ? key! : "value"])) return c.json({ error: "invalid body" }, 400);
+    let value: unknown, ref: string | null = null;
+    const link = new Linker(db, c.get("email"), true);
+    if (picked) {
+      const rec = typeof b[key!] === "string" ? await (field === "place" ? getPlace : getEvent)(db, b[key!] as string) : null;
+      if (!rec) return c.json({ error: `unknown ${field}` }, 400);
+      value = field === "place" ? { name: rec.name, city: rec.city, state: rec.state, country: rec.country } : rec.name;
+      ref = rec.id;
+      link.stmts.push(db.prepare(`UPDATE ${field === "place" ? "places" : "events"} SET status = 'confirmed' WHERE id = ?`).bind(ref));
+    } else {
+      value = FIELDS[field](b.value);
+      if (value === BAD || value === null) return c.json({ error: `bad ${field}` }, 400);
+      ref = await link.ref(field, value, await whereOf(db, id));
+    }
     // dates are edited one end at a time: each edit must keep earliest <= the other end showing now
     if (field === "date_earliest" || field === "date_latest") {
       const dates = (await shownValues(db, [id], ["date_earliest", "date_latest"])).get(id); // both: they resolve as a pair
@@ -357,9 +395,10 @@ enrichApi.patch("/photos/:id/fields", async (c) => {
         .bind(id, field),
       dropPending(db, id, field),
       db.prepare(
-        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at)
-         VALUES ('photo', ?, ?, ?, 'user', NULL, '[]', 'accepted', 1, ?, ?)`,
-      ).bind(id, field, JSON.stringify(value), c.get("email"), Date.now()),
+        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at, ref_id)
+         VALUES ('photo', ?, ?, ?, 'user', NULL, '[]', 'accepted', 1, ?, ?, ?)`,
+      ).bind(id, field, JSON.stringify(value), c.get("email"), Date.now(), ref),
+      ...link.stmts,
     ]);
   }
   return c.json({ shown: (await shownValues(db, [id])).get(id) ?? {} });
@@ -429,8 +468,11 @@ enrichApi.post("/changes", async (c) => {
   if (!Array.isArray(ids) || !ids.length || ids.length > MAX_IDS || !ids.every((x) => Number.isInteger(x) && x > 0) ||
       !["accept", "keep"].includes(b.action)) return c.json({ error: "invalid body" }, 400);
   const set = b.action === "accept" ? "pending = 0, status = 'accepted', locked = 1" : "pending = 0, status = 'rejected'";
-  const r = await c.env.DB.prepare(
-    `UPDATE assertions SET ${set} WHERE id IN (SELECT value FROM json_each(?)) AND pending = 1 AND status = 'proposed'`,
-  ).bind(JSON.stringify(ids)).run();
+  const [r] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE assertions SET ${set} WHERE id IN (SELECT value FROM json_each(?)) AND pending = 1 AND status = 'proposed'`,
+    ).bind(JSON.stringify(ids)),
+    ...(b.action === "accept" ? confirmRefsOf(c.env.DB, ids) : []),
+  ]);
   return c.json({ changed: r.meta.changes });
 });

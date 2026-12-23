@@ -5,7 +5,9 @@ import app from "../src/index";
 import migration from "../migrations/0003_m1.sql?raw";
 import migration4 from "../migrations/0004_m2.sql?raw";
 import migration8 from "../migrations/0008_enrich.sql?raw";
+import migration10 from "../migrations/0010_m5.sql?raw";
 import { validateEnrichResult } from "../src/enrich";
+import { validateProposals } from "../src/remember";
 import { sha256Hex as sha256Text } from "../src/priors";
 import { IP_RATE_LIMIT, RATE_LIMIT } from "../src/sharepage";
 import { newId } from "../src/ulid";
@@ -29,7 +31,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await E.DB.exec("DELETE FROM face_rejections; DELETE FROM faces; DELETE FROM album_photos; DELETE FROM albums; DELETE FROM shares; DELETE FROM egress_overrides; DELETE FROM egress_requests; DELETE FROM audit_log; DELETE FROM share_hits; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted';");
+  await E.DB.exec("DELETE FROM face_rejections; DELETE FROM faces; DELETE FROM album_photos; DELETE FROM albums; DELETE FROM shares; DELETE FROM egress_overrides; DELETE FROM egress_requests; DELETE FROM audit_log; DELETE FROM share_hits; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted'; DELETE FROM places; DELETE FROM events; DELETE FROM notes; DELETE FROM note_photos;");
   await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('neil@example.com', 'admin', 0)").run();
 });
 
@@ -1159,7 +1161,10 @@ describe("M3 enrich jobs", () => {
     await mkFace(me, { status: "confirmed", person_id: tanya.id, x: 0.3, y: 0.2, w: 0.1, h: 0.1 });
     const r = await call(`/agent/enrich/context?ids=${me}`, { headers: await asAgent() });
     const ctx = (await r.json()) as any;
-    expect(ctx.batches).toEqual({ [b.id]: { title: "Box 1", context: "", priors: { ...priors, place: PRIORS.place } } });
+    // M5: the batch's place links to a record; the photos' place values are read through it (address, place_id added)
+    const placeId = (await E.DB.prepare("SELECT id FROM places").first()).id;
+    const linkedPlace = { ...PRIORS.place, address: null, place_id: placeId };
+    expect(ctx.batches).toEqual({ [b.id]: { title: "Box 1", context: "", priors: { ...priors, place: { ...PRIORS.place, place_id: placeId } } } });
     expect(ctx.people).toEqual([
       { name: "Kat", relation: null, birth_year: null, death_year: null },
       { name: "Tanya", relation: "daughter", birth_year: 1980, death_year: null },
@@ -1168,14 +1173,14 @@ describe("M3 enrich jobs", () => {
       id: me, batch_id: b.id, seq: 5, rotation: 0, copies_v: 1, back: { id: back, rotation: 0, copies_v: 1 }, note: "Tanya 1-97",
       known: {
         people: { value: priors.people, source: "batch_context", locked: false },
-        place: { value: PRIORS.place, source: "batch_context", locked: false },
+        place: { value: linkedPlace, source: "batch_context", locked: false },
         date_earliest: { value: "1972-01-01", source: "batch_context", locked: false },
         date_latest: { value: "1975-12-31", source: "batch_context", locked: false },
       },
       named_faces: [{ name: "Tanya", x: 0.3, y: 0.2, w: 0.1, h: 0.1 }],
     }]);
     expect(ctx.neighbours.map((n: any) => n.seq)).toEqual([2, 3, 4, 6, 7, 8]);
-    expect(ctx.neighbours[0]).toEqual({ id: ids[1], seq: 2, caption: null, date_earliest: "1972-01-01", date_latest: "1975-12-31", place: PRIORS.place, event: null });
+    expect(ctx.neighbours[0]).toEqual({ id: ids[1], seq: 2, caption: null, date_earliest: "1972-01-01", date_latest: "1975-12-31", place: linkedPlace, event: null });
     expect((await call(`/agent/enrich/context?ids=${ids.join(",")},${back},${"0".repeat(26)}`, { headers: await asAgent() })).status).toBe(400);
     expect((await call(`/agent/enrich/context?ids=${"0".repeat(26)}`, { headers: await asAgent() })).status).toBe(404);
   });
@@ -1233,7 +1238,8 @@ describe("M3 enrich results", () => {
     await enrichOnce([a], () => ({ caption: F("Tanya and Kat on a dock"), category: F("posed group"), date_earliest: F("1994-06-01"), date_latest: F("1994-08-31"), place: F(pier), setting: F("outdoor") }));
     let d = await detail(a);
     expect(Object.fromEntries(Object.entries(d.shown).map(([f, s]: any) => [f, s.value]))).toEqual({
-      caption: "Tanya and Kat on a dock", category: "candid people", date_earliest: "1994-06-01", date_latest: "1994-08-31", place: pier, setting: "outdoor",
+      caption: "Tanya and Kat on a dock", category: "candid people", date_earliest: "1994-06-01", date_latest: "1994-08-31",
+      place: { ...pier, address: null, place_id: d.shown.place.ref_id }, setting: "outdoor", // M5: read through its place record
     });
     expect(d.pending.map((p: any) => [p.field, p.value, p.current])).toEqual([["category", "posed group", { value: "candid people", source: "claude" }]]);
     // a range outside the shown one waits, and face matching keeps using the shown years
@@ -1761,5 +1767,424 @@ describe("keyword search", () => {
     const hit = ((await (await call(`/api/search?q=dock`, { headers: await asUser() })).json()) as any).photos[0];
     expect(hit).toMatchObject({ id: a, caption: "Kids on the dock at the lake", date_label: "1985" });
     expect((await call("/api/search?q=lake")).status).toBe(401);
+  });
+});
+
+// ---- M5: places, events and "I remembered something" ----
+
+const THORNTON = { name: "the Thornton house", city: "Thornton", state: "Arizona", country: "US" };
+/** A batch whose priors give its photos a place (linked to a record) and a date range. */
+async function placedBatch(place: unknown = THORNTON, lo = "1972-01-01", hi = "1975-12-31", count = 2) {
+  const b = await newBatch("", `Box ${++n}`);
+  const ids = await mkPhotos(count, { batch: b.id, status: null });
+  const priors = { ...PRIORS, people: [], place, date_earliest: lo, date_latest: hi };
+  expect((await call(`/api/batches/${b.id}`, json(await asUser(), { priors }, "PATCH"))).status).toBe(200);
+  return { batch: b.id, ids };
+}
+const shownPlace = async (id: string) => (await detail(id)).shown.place;
+const placeRows = () => E.DB.prepare("SELECT * FROM places ORDER BY created_at, id").all().then((r: any) => r.results);
+const api = async (path: string, body?: unknown, method = body === undefined ? "GET" : "POST") =>
+  call(path, body === undefined ? { headers: await asUser() } : json(await asUser(), body, method));
+const apiJson = async (path: string, body?: unknown, method?: string) => (await (await api(path, body, method)).json()) as any;
+/** Write a note, run its parse_note job with these proposals, and return the note (status ready). */
+async function noteWith(target_type: string, target_id: string, text: string, proposals: unknown[]) {
+  const n = await apiJson("/api/notes", { target_type, target_id, text });
+  expect(n.status).toBe("parsing");
+  const j = (await claimKind("parse_note"))!;
+  expect(j.payload).toEqual({ note_id: n.id });
+  const r = await result(j.id, j.claim_token, { proposals });
+  expect(await r.json()).toEqual({ ok: true, applied: true });
+  return apiJson(`/api/notes/${n.id}`);
+}
+
+describe("M5 migration backfill", () => {
+  it("one place per name+city+state and one event per text among live values; photos and batch priors link to them", async () => {
+    const [a, b, c2, d] = await mkPhotos(4, { status: null });
+    const ins = (id: string, field: string, value: unknown, source = "claude", status = "proposed", locked = 0) =>
+      E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, ?, ?, ?, ?, ?, 0)")
+        .bind(id, field, JSON.stringify(value), source, status, locked).run();
+    await ins(a, "place", { name: "The house", city: "Thornton", state: "Arizona", country: "US" }, "batch_context");
+    await ins(b, "place", { name: " the HOUSE ", city: "thornton", state: "arizona", country: null });
+    await ins(c2, "place", { name: null, city: "Monroe", state: "Arizona", country: null });
+    await ins(d, "place", { name: null, city: null, state: "Arizona", country: null }); // nothing to link by
+    await ins(d, "place", { name: "Gone", city: "X", state: null, country: null }, "claude", "superseded");
+    await ins(a, "event", " Christmas ");
+    await ins(b, "event", "christmas", "user", "accepted", 1);
+    const bt = await newBatch("", "Thornton");
+    await E.DB.prepare("UPDATE batches SET priors = ? WHERE id = ?").bind(JSON.stringify({ ...PRIORS, place: { name: "the house", city: "Thornton", state: "Arizona", country: "US" } }), bt.id).run();
+    const backfill = migration10.split("-- ---- backfill ----")[1].split(/;\s*\n/).map((x) => x.replace(/^\s*--.*$/gm, "").trim()).filter(Boolean);
+    for (const stmt of backfill) await E.DB.prepare(stmt).run();
+
+    const places = await E.DB.prepare("SELECT name, city, state, country, status FROM places ORDER BY name").all().then((r: any) => r.results);
+    expect(places).toEqual([
+      { name: null, city: "Monroe", state: "Arizona", country: null, status: "proposed" },
+      { name: "The house", city: "Thornton", state: "Arizona", country: "US", status: "confirmed" }, // the batch_context value ranks first
+    ]);
+    expect(await E.DB.prepare("SELECT name, status FROM events").all().then((r: any) => r.results)).toEqual([{ name: "christmas", status: "confirmed" }]);
+    const refs = await E.DB.prepare("SELECT subject_id, field, status, ref_id FROM assertions ORDER BY id").all().then((r: any) => r.results);
+    const house = (await E.DB.prepare("SELECT id FROM places WHERE name = 'The house'").first()).id;
+    expect(refs.map((r: any) => r.ref_id !== null)).toEqual([true, true, true, false, false, true, true]);
+    expect([refs[0].ref_id, refs[1].ref_id]).toEqual([house, house]);
+    expect(JSON.parse((await E.DB.prepare("SELECT priors FROM batches WHERE id = ?").bind(bt.id).first()).priors).place.place_id).toBe(house);
+    expect((await shownPlace(b)).value).toEqual({ name: "The house", city: "Thornton", state: "Arizona", country: "US", address: null, place_id: house });
+    expect((await detail(a)).shown.event).toMatchObject({ value: "christmas", ref_id: expect.any(String) });
+  });
+});
+
+describe("M5 linking new values to records", () => {
+  it("a place links only when name or alias, city and state all agree; Claude's new places are proposals; a person's typing confirms", async () => {
+    const t = await placedBatch();
+    const other = await placedBatch({ ...THORNTON, name: "The THORNTON house ", city: " thornton", state: "ARIZONA", country: null });
+    const mobile = await placedBatch({ ...THORNTON, city: "Monroe" });
+    const noState = await placedBatch({ ...THORNTON, state: null });
+    let places = await placeRows();
+    expect(places.map((p: any) => [p.city, p.state])).toEqual([["Thornton", "Arizona"], ["Monroe", "Arizona"], ["Thornton", null]]);
+    const [theo, mob, theoNoState] = places.map((p: any) => p.id);
+    expect((await shownPlace(other.ids[0])).ref_id).toBe(theo);
+    expect([(await shownPlace(mobile.ids[0])).ref_id, (await shownPlace(noState.ids[0])).ref_id]).toEqual([mob, theoNoState]);
+    expect(JSON.parse((await E.DB.prepare("SELECT priors FROM batches WHERE id = ?").bind(t.batch).first()).priors).place.place_id).toBe(theo);
+
+    // Claude's new place is a proposal; a person typing the same name, city and state confirms it
+    const [x, y] = await mkPhotos(2);
+    const pier = { name: "Dawlish Island pier", city: "Monroe", state: "Arizona", country: null };
+    await enrichOnce([x], () => ({ place: F(pier) }));
+    const pierRec = (await placeRows())[3];
+    expect([pierRec.name, pierRec.status]).toEqual(["Dawlish Island pier", "proposed"]);
+    expect((await editField(y, { field: "place", value: { ...pier, name: "dawlish island PIER" } })).status).toBe(200);
+    expect((await getPlaceRow(pierRec.id)).status).toBe("confirmed");
+    // an alias stands for the name
+    await api(`/api/places/${theo}`, { aliases: ["Grandma's place"] }, "PATCH");
+    await editField(y, { field: "place", value: { name: "grandma's place", city: "Thornton", state: "Arizona", country: null } });
+    expect(await shownPlace(y)).toMatchObject({ ref_id: theo, locked: true, value: { name: "the Thornton house", city: "Thornton" } });
+    // or pick the record itself
+    expect((await editField(y, { field: "place", place_id: mob })).status).toBe(200);
+    expect((await shownPlace(y)).ref_id).toBe(mob);
+    expect((await editField(y, { field: "place", place_id: "0".repeat(26) })).status).toBe(400);
+    expect((await editField(y, { field: "place", place_id: mob, value: THORNTON })).status).toBe(400);
+    // a per-photo note's facts link by the same rule
+    await call(`/api/photos/${x}`, json(await asUser(), { note: "Easter at the pier" }, "PATCH"));
+    const j = (await claim())!;
+    await result(j.id, j.claim_token, { ...PRIORS, people: [], place: { name: "Dawlish island pier", city: "Monroe", state: "Arizona", country: null }, event: null });
+    expect((await E.DB.prepare("SELECT ref_id FROM assertions WHERE subject_id = ? AND field = 'place' AND source = 'user'").bind(x).first()).ref_id).toBe(pierRec.id);
+  });
+
+  it("review: a value never links to a record that would hide or add a city or state; Springfield IL is not Springfield MO", async () => {
+    const [a, b, c2, d] = await mkPhotos(4);
+    await editField(a, { field: "place", value: { name: "First Baptist", city: null, state: null, country: null } });
+    await editField(b, { field: "place", value: { name: "First Baptist", city: "Monroe", state: null, country: null } });
+    expect((await shownPlace(b)).value).toMatchObject({ name: "First Baptist", city: "Monroe" }); // the locked city shows
+    await editField(c2, { field: "place", value: { name: "Springfield", city: "Springfield", state: "IL", country: null } });
+    await editField(d, { field: "place", value: { name: "Springfield", city: "Springfield", state: "MO", country: null } });
+    expect([(await shownPlace(c2)).value.state, (await shownPlace(d)).value.state]).toEqual(["IL", "MO"]);
+    expect((await placeRows()).length).toBe(4);
+  });
+
+  it("review: a place with only a name links within its batch, never to the same name in another batch", async () => {
+    const home = { name: "Home", city: null, state: null, country: null };
+    const one = await placedBatch(home);
+    const two = await placedBatch(home);
+    const [r1, r2] = (await placeRows()).map((p: any) => p.id);
+    expect([(await shownPlace(one.ids[0])).ref_id, (await shownPlace(one.ids[1])).ref_id, (await shownPlace(two.ids[0])).ref_id]).toEqual([r1, r1, r2]);
+    const [late] = await mkPhotos(1, { batch: two.batch });
+    await enrichOnce([late], () => ({ place: F({ name: "home", city: null, state: null, country: null }) }));
+    expect((await E.DB.prepare("SELECT ref_id FROM assertions WHERE subject_id = ? AND source = 'claude'").bind(late).first()).ref_id).toBe(r2);
+  });
+
+  it("review: an event links within its batch or when its dates overlap the photo's, else it is a new event; a pick by id is kept", async () => {
+    const one = await placedBatch(THORNTON, "1973-01-01", "1973-12-31");
+    const two = await placedBatch(THORNTON, "1985-01-01", "1985-12-31");
+    await editField(one.ids[0], { field: "event", value: "Christmas" });
+    await editField(one.ids[1], { field: "event", value: "christmas" });
+    await editField(two.ids[0], { field: "event", value: "Christmas" });
+    const events = await E.DB.prepare("SELECT id FROM events ORDER BY created_at, id").all().then((r: any) => r.results.map((e: any) => e.id));
+    expect(events.length).toBe(2);
+    expect([(await detail(one.ids[1])).shown.event.ref_id, (await detail(two.ids[0])).shown.event.ref_id]).toEqual(events);
+    // dated: a photo of another batch whose dates overlap the event's links to it
+    await api(`/api/events/${events[0]}`, { date_earliest: "1973-12-25", date_latest: "1973-12-25" }, "PATCH");
+    const third = await placedBatch(THORNTON, "1973-06-01", "1974-06-30", 1);
+    await enrichOnce(third.ids, () => ({ event: F("Christmas") }));
+    expect((await detail(third.ids[0])).shown.event.ref_id).toBe(events[0]);
+    expect((await editField(two.ids[1], { field: "event", event_id: events[0] })).status).toBe(200);
+    expect((await detail(two.ids[1])).shown.event.ref_id).toBe(events[0]);
+  });
+
+  it("review: M3 batch refinement still shows an AI place that agrees with and extends the batch's place", async () => {
+    const t = await placedBatch({ name: "New Orleans", city: null, state: null, country: null }, "1980-01-01", "1989-12-31", 1);
+    await enrichOnce(t.ids, () => ({ place: F({ name: "New Orleans", city: "New Orleans", state: "Louisiana", country: null }) }));
+    expect(await shownPlace(t.ids[0])).toMatchObject({ source: "claude", value: { name: "New Orleans", city: "New Orleans", state: "Louisiana" } });
+  });
+
+  it("editing a record shows on every linked photo; a rename keeps the old name as an alias; a locked value of another place stays", async () => {
+    const t = await placedBatch(THORNTON, "1972-01-01", "1975-12-31", 3);
+    await editField(t.ids[2], { field: "place", value: { name: "Lake house", city: "Dalton", state: "Arizona", country: null } });
+    const [theo] = (await placeRows()).map((p: any) => p.id);
+    const r = await apiJson(`/api/places/${theo}`, { name: "Grandma's house", address: "12 Elm St" }, "PATCH");
+    expect(r).toMatchObject({ name: "Grandma's house", aliases: ["the Thornton house"], address: "12 Elm St", status: "confirmed", photo_count: 2 });
+    expect(r.photos.map((p: any) => p.id).sort()).toEqual(t.ids.slice(0, 2).sort());
+    for (const id of t.ids.slice(0, 2)) expect((await shownPlace(id)).value).toMatchObject({ name: "Grandma's house", address: "12 Elm St" });
+    expect((await shownPlace(t.ids[2])).value.name).toBe("Lake house");
+    // a photo moved into the batch later still links (the old name is an alias, and the priors name the record)
+    const [late] = await mkPhotos(1);
+    await call(`/api/batches/${t.batch}/photos`, json(await asUser(), { photo_ids: [late] }));
+    expect((await shownPlace(late)).ref_id).toBe(theo);
+    expect((await apiJson(`/api/batches/${t.batch}`)).priors.place).toEqual({ name: "Grandma's house", city: "Thornton", state: "Arizona", country: "US", place_id: theo });
+    // search reads through the record
+    expect(((await apiJson("/api/search?q=elm")).photos.length)).toBe(3);
+    // validation
+    for (const bad of [{ name: null, city: null }, { aliases: "x" }, { mood: 1 }, { address: "x".repeat(301) }])
+      expect((await api(`/api/places/${theo}`, bad, "PATCH")).status).toBe(400);
+    expect((await api("/api/places", { address: "nowhere" })).status).toBe(400);
+    expect((await api(`/api/places/${"0".repeat(26)}`)).status).toBe(404);
+    const list = await apiJson("/api/places");
+    expect(list.places.map((p: any) => [p.name, p.photo_count])).toEqual([["Grandma's house", 3], ["Lake house", 1]]);
+  });
+
+  it("events: dates must be in order, a place must exist; list and detail carry the place and linked photos", async () => {
+    const t = await placedBatch();
+    const [theo] = (await placeRows()).map((p: any) => p.id);
+    expect((await api("/api/events", { name: "Picnic", date_earliest: "1974-07-04", date_latest: "1974-07-01" })).status).toBe(400);
+    expect((await api("/api/events", { name: "Picnic", place_id: "0".repeat(26) })).status).toBe(400);
+    expect((await api("/api/events", { date_earliest: "1974-07-04" })).status).toBe(400);
+    const ev = await apiJson("/api/events", { name: "Picnic", date_earliest: "1974-07-04", date_latest: "1974-07-04", place_id: theo });
+    await editField(t.ids[0], { field: "event", event_id: ev.id });
+    expect((await api(`/api/events/${ev.id}`, { date_latest: "1974-01-01" }, "PATCH")).status).toBe(400);
+    const d = await apiJson(`/api/events/${ev.id}`, { notes: "Fourth of July" }, "PATCH");
+    expect(d).toMatchObject({ name: "Picnic", place: { id: theo, name: "the Thornton house" }, notes: "Fourth of July", photo_count: 1 });
+    expect(d.photos.map((p: any) => p.id)).toEqual([t.ids[0]]);
+    expect((await apiJson(`/api/places/${theo}`)).events.map((e: any) => e.name)).toEqual(["Picnic"]);
+    expect((await apiJson("/api/events")).events.map((e: any) => [e.name, e.photo_count])).toEqual([["Picnic", 1]]);
+  });
+
+  it("merge moves photos, events, notes and batch priors to the other record; its names become aliases; it is deleted", async () => {
+    const a = await placedBatch({ name: "Nana's", city: "Monroe", state: null, country: null });
+    const b = await placedBatch({ name: "Grandma's house", city: "Monroe", state: "Arizona", country: null });
+    const [pa, pb] = (await placeRows()).map((p: any) => p.id);
+    await api(`/api/places/${pa}`, { address: "5 Bay Rd", aliases: ["Nana"] }, "PATCH");
+    const ev = await apiJson("/api/events", { name: "Easter", place_id: pa });
+    await api("/api/notes", { target_type: "place", target_id: pa, text: "the swing set" });
+    expect((await api(`/api/places/${pa}/merge`, { into: pa })).status).toBe(400);
+    const m = await apiJson(`/api/places/${pa}/merge`, { into: pb });
+    expect(m).toMatchObject({ id: pb, name: "Grandma's house", aliases: ["Nana's", "Nana"], address: "5 Bay Rd", photo_count: 4 });
+    expect(await getPlaceRow(pa)).toBeNull();
+    expect((await shownPlace(a.ids[0])).value).toMatchObject({ name: "Grandma's house", place_id: pb });
+    expect((await apiJson(`/api/events/${ev.id}`)).place_id).toBe(pb);
+    expect((await apiJson(`/api/notes?target_type=place&target_id=${pb}`)).notes.length).toBe(1);
+    expect(JSON.parse((await E.DB.prepare("SELECT priors FROM batches WHERE id = ?").bind(a.batch).first()).priors).place.place_id).toBe(pb);
+    expect((await E.DB.prepare("SELECT action FROM audit_log").first()).action).toBe("place_merge");
+    // events merge the same way
+    const e2 = await apiJson("/api/events", { name: "Easter Sunday", date_earliest: "1975-03-30", date_latest: "1975-03-30" });
+    await editField(b.ids[0], { field: "event", event_id: e2.id });
+    const em = await apiJson(`/api/events/${e2.id}/merge`, { into: ev.id });
+    expect(em).toMatchObject({ name: "Easter", aliases: ["Easter Sunday"], date_earliest: "1975-03-30", photo_count: 1 });
+  });
+});
+const getPlaceRow = (id: string) => E.DB.prepare("SELECT * FROM places WHERE id = ?").bind(id).first();
+
+describe("M5 notes: I remembered something", () => {
+  it("acceptance: a street address added to the Thornton house shows on every photo linked to it; the note reports them", async () => {
+    const t = await placedBatch(THORNTON, "1972-01-01", "1975-12-31", 3);
+    const t2 = await placedBatch({ name: "The Thornton House", city: "thornton", state: "ARIZONA", country: null });
+    await editField(t.ids[2], { field: "place", value: { name: "Lake house", city: "Dalton", state: null, country: null } }); // a person's own place stays
+    await E.DB.prepare("UPDATE photos SET enrich_status = 'done', enriched_at = 1").run();
+    const [theo] = (await placeRows()).map((p: any) => p.id);
+    const n = await api("/api/notes", { target_type: "place", target_id: theo, text: "The Thornton house was 1200 Brightwater Rd." });
+    const note = (await n.json()) as any;
+    const j = (await claimKind("parse_note"))!;
+    const ctx = (await (await call(`/agent/notes/${note.id}/context`, { headers: await asAgent() })).json()) as any;
+    expect(ctx.note).toMatchObject({ id: note.id, target_type: "place", text: "The Thornton house was 1200 Brightwater Rd." });
+    expect(ctx.target).toMatchObject({ id: theo, name: "the Thornton house", aliases: [], address: null });
+    expect(ctx.places.map((p: any) => p.name)).toEqual(["Lake house", "the Thornton house"]);
+    const proposals = [{ kind: "update", target_type: "place", target_id: theo, field: "address", value: "1200 Brightwater Rd.", evidence: "was 1200 Brightwater Rd." }];
+    expect(await (await result(j.id, j.claim_token, { proposals })).json()).toEqual({ ok: true, applied: true });
+    const ready = await apiJson(`/api/notes/${note.id}`);
+    expect(ready).toMatchObject({ status: "ready", changed: [], rechecking: 0 });
+    expect(ready.proposals).toEqual([{ ...proposals[0], target_label: "the Thornton house", current: null }]);
+    // nothing changes before it is confirmed
+    expect((await shownPlace(t.ids[0])).value.address).toBeNull();
+
+    const done = await apiJson(`/api/notes/${note.id}/apply`, { accept: [0] });
+    expect(done).toMatchObject({ status: "applied", accepted: [0], applied_by: "neil@example.com" });
+    const linked = [...t.ids.slice(0, 2), ...t2.ids];
+    for (const id of linked) expect((await shownPlace(id)).value).toMatchObject({ name: "the Thornton house", address: "1200 Brightwater Rd." });
+    expect((await shownPlace(t.ids[2])).value).toMatchObject({ name: "Lake house", address: null });
+    expect(done.changed.map((ch: any) => [ch.photo.id, ch.how]).sort()).toEqual(linked.map((id) => [id, "linked"]).sort());
+    expect(done.changed[0].photo).toMatchObject({ rotation: 0, copies_v: 1 });
+    // level 3: every linked photo is queued for a re-check
+    expect(await statuses(linked)).toEqual(linked.map(() => "queued"));
+    expect((await row(t.ids[2])).enrich_status).toBe("done");
+    expect(done.rechecking).toBe(4);
+    expect((await E.DB.prepare("SELECT action, target_id FROM audit_log").first())).toEqual({ action: "note_apply", target_id: note.id });
+    expect((await api(`/api/notes/${note.id}/apply`, { accept: [0] })).status).toBe(409);
+  });
+
+  it("acceptance: a new person from a note, tagged once, is matched first in the same batch, then the same place and period", async () => {
+    const t = await placedBatch(THORNTON, "1972-01-01", "1975-12-31", 2);
+    const samePlace = await placedBatch(THORNTON, "1974-01-01", "1976-12-31", 1);
+    const later = await placedBatch(THORNTON, "1990-01-01", "1990-12-31", 1);
+    const elsewhere = await placedBatch({ name: "Lake house", city: "Dalton", state: null, country: null }, "1974-01-01", "1974-12-31", 1);
+    const faces: Record<string, string> = {};
+    for (const id of [...t.ids, ...samePlace.ids, ...later.ids, ...elsewhere.ids]) faces[id] = await mkFace(id, { status: "unknown" });
+    const note = await noteWith("batch", t.batch, "The Miller boy next door, Danny, is in a lot of these", [
+      { kind: "new_person", display_name: "Danny Miller", relation_to_me: "neighbor", evidence: "The Miller boy next door, Danny" },
+    ]);
+    expect(note.proposals[0]).toMatchObject({ kind: "new_person", display_name: "Danny Miller", relation_to_me: "neighbor", birth_year: null });
+    await drain("match");
+    const applied = await apiJson(`/api/notes/${note.id}/apply`, { accept: [0] });
+    const danny = (await E.DB.prepare("SELECT id FROM people WHERE display_name = 'Danny Miller'").first()).id;
+    expect(applied.changed).toEqual([]);
+
+    // tag one face: matching is queued around that photo (a match job already waiting takes the focus)
+    await drain("match");
+    await queueRaw("match", {});
+    expect((await act(faces[t.ids[0]], { action: "confirm", person_id: danny })).status).toBe(200);
+    expect(await queuedCount("match")).toBe(1);
+    const j = (await claimKind("match"))!;
+    expect(j.payload).toEqual({ focus: [t.ids[0]] });
+    const labels = (await (await call(`/agent/faces/labels?focus=${j.payload.focus.join(",")}`, { headers: await asAgent() })).json()) as any;
+    expect(labels.open.map((f: any) => [f.face_id, f.tier])).toEqual([
+      [faces[t.ids[1]], 0], [faces[samePlace.ids[0]], 1], ...[[faces[later.ids[0]], 2], [faces[elsewhere.ids[0]], 2]].sort(),
+    ]);
+    expect((await call("/agent/faces/labels?focus=nope", { headers: await asAgent() })).status).toBe(400);
+    // the homelab suggests Danny in the same batch and the same place and period
+    const basis = { sample_face_id: faces[t.ids[0]], sample_year: 1974, age_then: null, similarity: 0.7, margin: 0.2 };
+    await result(j.id, j.claim_token, { updates: [faces[t.ids[1]], faces[samePlace.ids[0]]].map((face_id) => ({ face_id, person_id: danny, match_score: 0.6, match_basis: basis })) });
+    const report = await apiJson(`/api/notes/${note.id}`);
+    expect(report.changed.map((ch: any) => [ch.photo.id, ch.how]).sort()).toEqual([[t.ids[1], "suggested"], [samePlace.ids[0], "suggested"]].sort());
+  });
+
+  it("a person's dates from a note re-run matching from their photos and re-check them; the report lists them once re-checked", async () => {
+    const [a, b] = await mkPhotos(2, { status: "done" });
+    const kat = await mkPerson("Kat");
+    await mkFace(a, { status: "confirmed", person_id: kat.id });
+    const note = await noteWith("person", kat.id, "Kat was born in 1990, my son", [
+      { kind: "update", target_type: "person", target_id: kat.id, field: "birth_year", value: 1990, evidence: "born in 1990" },
+      { kind: "update", target_type: "person", target_id: kat.id, field: "relation_to_me", value: "son", evidence: "my son" },
+    ]);
+    expect(note.proposals.map((p: any) => [p.target_label, p.current])).toEqual([["Kat", null], ["Kat", null]]);
+    await drain("match");
+    await drain("enrich");
+    const applied = await apiJson(`/api/notes/${note.id}/apply`, { accept: [0, 1] });
+    expect(await E.DB.prepare("SELECT birth_year, relation_to_me FROM people WHERE id = ?").bind(kat.id).first()).toEqual({ birth_year: 1990, relation_to_me: "son" });
+    expect(JSON.parse((await E.DB.prepare("SELECT payload FROM jobs WHERE kind = 'match' AND status = 'queued'").first()).payload)).toEqual({ focus: [a] });
+    expect([applied.changed, applied.rechecking, ...(await statuses([a, b]))]).toEqual([[], 1, "queued", "done"]);
+    const j = (await claimKind("enrich"))!;
+    await result(j.id, j.claim_token, { model: "sonnet", photos: [{ id: a, fields: { caption: F("Kat at 5") } }] });
+    const report = await apiJson(`/api/notes/${note.id}`);
+    expect([report.changed.map((ch: any) => [ch.photo.id, ch.how]), report.rechecking]).toEqual([[[a, "rechecked"]], 0]);
+  });
+
+  it("review: a photo being enriched when a note is applied is re-queued by its result and only then reported re-checked", async () => {
+    const t = await placedBatch(THORNTON, "1972-01-01", "1975-12-31", 1);
+    const [theo] = (await placeRows()).map((p: any) => p.id);
+    await E.DB.prepare("UPDATE photos SET enrich_status = 'queued'").run();
+    const running = (await claimKind("enrich"))!;
+    const note = await noteWith("place", theo, "1200 Brightwater Rd.", [{ kind: "update", target_type: "place", target_id: theo, field: "address", value: "1200 Brightwater Rd." }]);
+    await api(`/api/notes/${note.id}/apply`, { accept: [0] });
+    expect(await statuses(t.ids)).toEqual(["running"]);
+    await result(running.id, running.claim_token, { model: "sonnet", photos: [{ id: t.ids[0], fields: { caption: F("Kids") } }] });
+    expect(await statuses(t.ids)).toEqual(["queued"]); // read again with the address
+    let report = await apiJson(`/api/notes/${note.id}`);
+    expect([report.changed.map((ch: any) => ch.how), report.rechecking]).toEqual([["linked"], 1]);
+    const again = (await claimKind("enrich"))!;
+    await result(again.id, again.claim_token, { model: "sonnet", photos: [{ id: t.ids[0], fields: {} }] });
+    expect(await statuses(t.ids)).toEqual(["done"]);
+    report = await apiJson(`/api/notes/${note.id}`);
+    expect(report.rechecking).toBe(0);
+  });
+
+  it("review: a waiting match job keeps the newest focus photos first when 100 have built up", async () => {
+    const old = Array.from({ length: 100 }, () => newId());
+    await queueRaw("match", { focus: old });
+    const [p] = await mkPhotos(1);
+    const face = await mkFace(p, { status: "unknown" });
+    const kat = await mkPerson("Kat");
+    await act(face, { action: "confirm", person_id: kat.id });
+    const focus = JSON.parse((await E.DB.prepare("SELECT payload FROM jobs WHERE kind = 'match' AND status = 'queued'").first()).payload).focus;
+    expect([focus.length, focus[0], focus[1]]).toEqual([100, p, old[0]]);
+  });
+
+  it("batch dates and a new place from a note go through the priors: locked fields stay; new records link; dependencies are enforced", async () => {
+    const t = await placedBatch(THORNTON, "1970-01-01", "1979-12-31", 2);
+    await editField(t.ids[1], { field: "date_earliest", value: "1971-06-01" });
+    const note = await noteWith("batch", t.batch, "These were all at Aunt May's in Fairview, summer 1973, at the reunion", [
+      { kind: "new_place", name: "Aunt May's", city: "Fairview", state: "Arizona", evidence: "Aunt May's in Fairview" },
+      { kind: "update", target_type: "batch", target_id: t.batch, field: "place", value: "new:0", evidence: "at Aunt May's" },
+      { kind: "update", target_type: "batch", target_id: t.batch, field: "date_earliest", value: "1973-06-01", evidence: "summer 1973" },
+      { kind: "update", target_type: "batch", target_id: t.batch, field: "date_latest", value: "1973-08-31", evidence: "summer 1973" },
+      { kind: "new_event", name: "Family reunion 1973", date_earliest: "1973-06-01", date_latest: "1973-08-31", evidence: "the reunion" },
+      { kind: "link", event_id: "new:4", place_id: "new:0", evidence: "at the reunion" },
+    ]);
+    expect(note.proposals[1]).toMatchObject({ place_label: "Aunt May's", current_place_label: "the Thornton house" });
+    expect((await api(`/api/notes/${note.id}/apply`, { accept: [1, 2] })).status).toBe(400); // needs proposal 0
+    expect((await api(`/api/notes/${note.id}/apply`, { accept: [0, 0] })).status).toBe(400);
+    expect((await api(`/api/notes/${note.id}/apply`, { accept: [9] })).status).toBe(400);
+    const done = await apiJson(`/api/notes/${note.id}/apply`, { accept: [0, 1, 2, 3, 4, 5] });
+    const may = (await E.DB.prepare("SELECT id, status FROM places WHERE name = ?").bind("Aunt May's").first()) as any;
+    expect(may.status).toBe("confirmed");
+    for (const id of t.ids) expect((await shownPlace(id))).toMatchObject({ ref_id: may.id, source: "batch_context" });
+    const [d0, d1] = [await detail(t.ids[0]), await detail(t.ids[1])];
+    expect([d0.shown.date_earliest.value, d0.shown.date_latest.value]).toEqual(["1973-06-01", "1973-08-31"]);
+    expect(d1.shown.date_earliest).toMatchObject({ value: "1971-06-01", locked: true, source: "user" });
+    expect((await apiJson(`/api/batches/${t.batch}`)).priors).toMatchObject({ place: { name: "Aunt May's", place_id: may.id }, date_earliest: "1973-06-01" });
+    expect((await apiJson(`/api/batches/${t.batch}`)).priors_status).toBe("edited");
+    expect((await E.DB.prepare("SELECT place_id FROM events WHERE name = 'Family reunion 1973'").first()).place_id).toBe(may.id);
+    expect(done.changed.map((ch: any) => ch.how)).toEqual(["linked", "linked"]);
+    expect((await placeRows()).length).toBe(2); // the batch linked to the new record, not a copy
+  });
+
+  it("validation: proposals are checked strictly; a bad result fails the note; only signed-in users and the agent get in", async () => {
+    const P = "A".repeat(26);
+    const v = (proposals: unknown) => validateProposals({ proposals });
+    for (const bad of [
+      v([{ kind: "rename" }]),
+      v([{ kind: "update", target_type: "place", target_id: P, field: "lat", value: 1 }]),
+      v([{ kind: "update", target_type: "place", target_id: P, field: "name", value: null }]),
+      v([{ kind: "update", target_type: "place", target_id: "new:0", field: "address", value: "x" }]),
+      v([{ kind: "update", target_type: "person", target_id: P, field: "birth_year", value: 1700 }]),
+      v([{ kind: "update", target_type: "person", target_id: P, field: "display_name", value: "Bob" }]),
+      v([{ kind: "update", target_type: "batch", target_id: P, field: "event", value: "x" }]),
+      v([{ kind: "update", target_type: "event", target_id: P, field: "date_earliest", value: "1990-02-30" }]),
+      v([{ kind: "new_place", city: null, name: null }]),
+      v([{ kind: "new_place", name: "x", lat: 1 }]),
+      v([{ kind: "new_event", name: "x", date_earliest: "1990-02-01", date_latest: "1990-01-01" }]),
+      v([{ kind: "new_person", display_name: "", evidence: null }]),
+      v([{ kind: "new_person", display_name: "x", birth_year: 1990, death_year: 1980 }]),
+      v([{ kind: "new_event", name: "x" }, { kind: "link", event_id: "new:0", place_id: "new:0" }]),
+      v([{ kind: "link", event_id: "new:0", place_id: P }]),
+      v([{ kind: "new_place", name: "x", evidence: "y".repeat(301) }]),
+      v(Array(31).fill({ kind: "new_place", name: "x" })),
+      validateProposals({ proposals: [], extra: 1 }),
+    ]) expect(bad.ok).toBe(false);
+    expect(v([{ kind: "new_place", name: " Aunt May's " }, { kind: "new_event", name: "Reunion", place_id: "new:0" }])).toEqual({ ok: true, value: [
+      { kind: "new_place", name: "Aunt May's", aliases: [], address: null, city: null, state: null, country: null, notes: null, evidence: null },
+      { kind: "new_event", name: "Reunion", date_earliest: null, date_latest: null, place_id: "new:0", notes: null, evidence: null },
+    ] });
+
+    const [p] = await mkPhotos(1);
+    const kat = await mkPerson("Kat");
+    for (const bad of [{ target_type: "photo", target_id: p, text: "x" }, { target_type: "person", target_id: kat.id, text: " " },
+      { target_type: "person", target_id: kat.id, text: "x".repeat(2001) }, { target_type: "person", target_id: kat.id, text: "x", extra: 1 }])
+      expect((await api("/api/notes", bad)).status).toBe(400);
+    expect((await api("/api/notes", { target_type: "batch", target_id: "unsorted", text: "x" })).status).toBe(404);
+    expect((await api("/api/notes", { target_type: "place", target_id: "0".repeat(26), text: "x" })).status).toBe(404);
+    // an id that does not exist fails the job and the note
+    const n = await apiJson("/api/notes", { target_type: "person", target_id: kat.id, text: "Kat lived on Elm St" });
+    const j = (await claimKind("parse_note"))!;
+    const r = await result(j.id, j.claim_token, { proposals: [{ kind: "update", target_type: "place", target_id: P, field: "address", value: "Elm St" }] });
+    expect(r.status).toBe(422);
+    expect((await apiJson(`/api/notes/${n.id}`)).status).toBe("failed");
+    expect((await api(`/api/notes/${n.id}/apply`, { accept: [] })).status).toBe(409);
+    // a note dismissed with nothing accepted changes nothing
+    const n2 = await noteWith("person", kat.id, "nothing useful", []);
+    expect(await apiJson(`/api/notes/${n2.id}/apply`, { accept: [] })).toMatchObject({ status: "applied", accepted: [], changed: [] });
+    expect((await apiJson(`/api/notes?target_type=person&target_id=${kat.id}`)).notes.map((x: any) => x.status)).toEqual(["applied", "failed"]);
+
+    // permission: signed-in only; the context is for the agent only
+    for (const path of ["/api/places", "/api/events", `/api/notes?target_type=person&target_id=${kat.id}`, `/api/notes/${n.id}`])
+      expect((await call(path)).status).toBe(401);
+    expect((await call("/api/places", { headers: await asUser("stranger@example.com") })).status).toBe(403);
+    expect((await call("/api/places", { headers: await asAgent() })).status).toBe(401);
+    expect((await call(`/agent/notes/${n.id}/context`, { headers: await asUser() })).status).toBe(401);
+    expect((await call("/api/places", json({}, { name: "x" }))).status).toBe(401);
   });
 });

@@ -123,6 +123,21 @@ def test_match_job_posts_updates(cfg, fake, tmp_path):
     assert u["face_id"] == "O" and u["person_id"] == "P" and u["match_score"] == pytest.approx(1.0)
 
 
+def test_match_job_asks_for_labels_in_focus_order(cfg, fake, tmp_path):
+    st = FaceStore(tmp_path / "f.sqlite")
+    for fid in ("S", "A", "B"):
+        st.put(fid, "x", emb(0))
+    o = lambda fid, tier: {"face_id": fid, "year_lo": None, "year_hi": None, "date_locked": False, "tier": tier}  # noqa: E731
+    fake.labels = {"people": [{"id": "P", "birth_year": None, "death_year": None}],
+                   "confirmed": [{"face_id": "S", "person_id": "P", "year_lo": None, "year_hi": None}],
+                   "rejected": [], "open": [o("B", 0), o("A", 2)]}
+    fake.jobs.append({"id": "M", "kind": "match", "claim_token": "t", "payload": {"focus": ["PH1", "PH2"]}})
+    JobRunner(cfg, store=st).poll_once()
+    assert [r[1] for r in fake.requests if r[1].startswith("/agent/faces/labels")] == ["/agent/faces/labels?focus=PH1,PH2"]
+    [req] = [json.loads(r[3]) for r in fake.requests if r[1] == "/agent/jobs/M/result"]
+    assert [u["face_id"] for u in req["result"]["updates"]] == ["B", "A"]  # the Worker's order is kept
+
+
 def test_paused_runner_still_claims_local_kinds(cfg, fake, tmp_path):
     fake.labels = {"people": [], "confirmed": [], "rejected": [], "open": []}
     fake.jobs.append({"id": "M", "kind": "match", "claim_token": "t", "payload": {}})

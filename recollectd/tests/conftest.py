@@ -21,6 +21,7 @@ class Fake:
         self.web = b""        # bytes of /agent/photos/:id/web
         self.labels = {"people": [], "confirmed": [], "rejected": [], "open": []}
         self.enrich_context = None  # body of /agent/enrich/context
+        self.note_context = None  # body of /agent/notes/:id/context
 
 
 @pytest.fixture
@@ -46,7 +47,9 @@ def fake():
                 out = st.photo_meta[m[1]]
             elif self.command == "GET" and self.path.startswith("/agent/enrich/context?"):
                 out = st.enrich_context
-            elif self.command == "GET" and self.path == "/agent/faces/labels":
+            elif self.command == "GET" and re.fullmatch(r"/agent/notes/[^/]+/context", self.path):
+                out = st.note_context
+            elif self.command == "GET" and self.path.split("?")[0] == "/agent/faces/labels":
                 out = st.labels
             elif self.path == "/agent/photos":
                 st.sha = json.loads(body)["sha256"]

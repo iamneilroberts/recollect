@@ -2,7 +2,8 @@
 
 export type Priors = {
   people: { name: string; relation: string | null }[];
-  place: { name: string | null; city: string | null; state: string | null; country: string | null } | null;
+  /** place_id (M5): the place record the batch's place links to, set by the Worker */
+  place: { name: string | null; city: string | null; state: string | null; country: string | null; place_id?: string | null } | null;
   date_earliest: string | null;
   date_latest: string | null;
   event: string | null;
@@ -41,9 +42,13 @@ export function validatePriors(v: unknown): { ok: true; value: Priors } | { ok: 
   let place: Priors["place"] = null;
   if (v.place !== null && v.place !== undefined) {
     const p = v.place;
-    if (!isObj(p) || !onlyKeys(p, ["name", "city", "state", "country"]) || !["name", "city", "state", "country"].every((k) => strOrNull(p[k])))
+    if (!isObj(p) || !onlyKeys(p, ["name", "city", "state", "country", "place_id"]) || !["name", "city", "state", "country"].every((k) => strOrNull(p[k])) ||
+        !(p.place_id === undefined || p.place_id === null || (typeof p.place_id === "string" && /^[0-9A-Z]{26}$/.test(p.place_id))))
       return bad("bad place");
     place = { name: (p.name as string) ?? null, city: (p.city as string) ?? null, state: (p.state as string) ?? null, country: (p.country as string) ?? null };
+    if (p.place_id) place.place_id = p.place_id as string;
+    // a record id with every part blanked out is a cleared place
+    if (p.place_id && !["name", "city", "state", "country"].some((k) => typeof p[k] === "string" && (p[k] as string).trim())) place = null;
   }
 
   for (const k of ["date_earliest", "date_latest"]) {

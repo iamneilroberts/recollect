@@ -5,10 +5,12 @@ import { applyFacesResult, applyMatchResult, checkFacesResult, checkMatchResult,
 import { queueMatch } from "./faces";
 import { applyNote, markNoteFailed } from "./notes";
 import { sha256Hex, validatePriors } from "./priors";
+import { Linker } from "./records";
+import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals, validateProposals } from "./remember";
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-const KINDS = ["parse_priors", "faces", "match", "enrich"];
+const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
@@ -21,6 +23,7 @@ export const jobs = new Hono<HEnv>();
 async function markJobFailed(db: D1Database, payload: string) {
   try {
     const p = JSON.parse(payload);
+    if (p.note_id) return void await markRecordNoteFailed(db, p.note_id);
     if (Array.isArray(p.photo_ids))
       return void await db.prepare("UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?)) AND enrich_status = 'running'")
         .bind(JSON.stringify(p.photo_ids)).run();
@@ -138,6 +141,19 @@ jobs.post("/:id/result", async (c) => {
   }
 
   const pl = JSON.parse(job.payload);
+  if (job.kind === "parse_note") {
+    const v = validateProposals(b.result);
+    const error = v.ok ? await checkProposals(db, v.value) : v.error;
+    if (error !== null || !v.ok) {
+      const r = await finish("failed", null, `invalid parse_note result: ${error}`).run();
+      if (!r.meta.changes) return conflict(c);
+      await markJobFailed(db, job.payload);
+      return c.json({ error }, 422);
+    }
+    const done = await finish("done", { proposals: v.value.length }, null).run();
+    if (!done.meta.changes) return conflict(c);
+    return c.json({ ok: true, applied: await storeProposals(db, pl.note_id, v.value) });
+  }
   if (job.kind === "enrich") {
     const v = validateEnrichResult(b.result, pl.photo_ids);
     const error = v.ok ? await checkEnrichResult(db, v.value) : v.error;
@@ -171,7 +187,7 @@ jobs.post("/:id/result", async (c) => {
   await db.batch([
     db.prepare("UPDATE batches SET priors = ?, priors_status = 'ready', updated_at = ? WHERE id = ?")
       .bind(JSON.stringify(v.value), Date.now(), pl.batch_id),
-    ...(await batchContextStatements(db, pl.batch_id, v.value, batch.context)),
+    ...(await batchContextStatements(db, pl.batch_id, v.value, batch.context, undefined, new Linker(db, pl.creator || "system", true))),
     queueMatch(db),
   ]);
   return c.json({ ok: true, applied: true });
