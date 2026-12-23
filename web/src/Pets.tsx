@@ -192,6 +192,7 @@ export function PhotoPets({ photoId }: { photoId: string }) {
           <div className="chips">
             {sug.pets.map((p) => <button key={p.id} className="chip" onClick={() => tag(p.id)}>{p.name}</button>)}
             <button className="chip" onClick={() => newPet(sug.animal)}>Add a new pet</button>
+            <button className="chip" onClick={() => run(() => api("POST", `/api/photos/${photoId}/pets/dismiss`))}>Not a pet</button>
           </div>
         </div>
       )}

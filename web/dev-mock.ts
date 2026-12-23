@@ -82,6 +82,7 @@ export function mockApi(): Plugin {
   type Pt = { id: string; name: string; species: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
   const pets: Pt[] = [{ id: "pt1", name: "Rex", species: "dog", birth_year: 2004, death_year: 2016, notes: "Chased every car." }];
   const petTags: { photo: string; pet: string }[] = [{ photo: "p1", pet: "pt1" }];
+  const petDismissed = new Set<string>(); // photos marked "Not a pet"
   const petOut = (x: Pt) => {
     const ts = petTags.filter((t) => t.pet === x.id);
     const c = ts.length ? photos.find((p) => p.id === ts[0].photo)! : null;
@@ -953,13 +954,14 @@ export function mockApi(): Plugin {
           const mini = (x: { id: string; name: string; species: string | null }) => ({ id: x.id, name: x.name, species: x.species });
           const tagged = () => petTags.filter((t) => t.photo === p.id).map((t) => mini(pets.find((q) => q.id === t.pet)!));
           if (r[2] && m === "PUT") { if (!pets.some((q) => q.id === r![2])) return send({ error: "not found" }, 404); if (!petTags.some((t) => t.photo === p.id && t.pet === r![2])) petTags.push({ photo: p.id, pet: r[2] }); return send({ pets: tagged() }); }
+          if (r[2] === "dismiss" && m === "POST") { petDismissed.add(p.id); return send({ ok: true }); }
           if (r[2] && m === "DELETE") { const i = petTags.findIndex((t) => t.photo === p.id && t.pet === r![2]); if (i >= 0) petTags.splice(i, 1); return send({ pets: tagged() }); }
           if (!r[2] && m === "GET") {
             const now = tagged();
             const tags: string[] = (best(p, "tags")?.value ?? []).map((x: string) => x.toLowerCase());
             const animal = ["dog", "cat"].find((a) => tags.includes(a));
             let suggestion: any = null;
-            if (animal && !now.length) { const same = pets.filter((q) => q.species === animal); suggestion = { animal, pets: (same.length ? same : pets).map(mini) }; }
+            if (animal && !now.length && !petDismissed.has(p.id)) { const same = pets.filter((q) => q.species === animal); suggestion = { animal, pets: (same.length ? same : pets).map(mini) }; }
             return send({ pets: now, suggestion });
           }
         }
