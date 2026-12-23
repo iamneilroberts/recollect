@@ -33,3 +33,6 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 ## Housekeeping
 - [ ] Write M1–M5 done summaries
 - [ ] Optional: make /S/... (capital S) return 404 instead of the app shell
+- [ ] P Windows station installer — in review (win-station, 0024)
+- [ ] Q shared-album visitor comments + AI parsing + one-click remove — building (share-comments, 0025)
+- [ ] Go public: history clean rehearsal → merge N/P/Q → clean → MIT LICENSE → force-push → public → tag win-v1.0.0

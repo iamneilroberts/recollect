@@ -24,7 +24,9 @@ Landing page (#40): signed-in only, the new default tab (Neil).
 | M family extras | #11 GEDCOM, #13 pets, #16 comments/reactions/dictation, #25 voice review | `family-extras` | 0021 |
 | N scanning | #22 phone capture, #2 scanner control via jobs, #3 flatbed SANE, #1 driver | `scanning` | 0023 |
 | O adjust | Neil 2026-12-23: "I don't see any adjustment sliders": manual sliders with live preview, Restore UX fixes | `adjust` | 0022 |
-#21 closed (Neil: "Keep single family"). Next free migration: 0024. Job KINDS must match between worker/src/jobs.ts and recollectd jobs.py, or every claim fails with 400 invalid kinds.
+| P win-station | Windows tray app + installer for Neil's daughter (Z300), station keys | `win-station` | 0024 |
+| Q share-comments | Neil 2026-12-23: visitor comments on shared albums, AI parsing, shown distinct, one-click remove | `share-comments` | 0025 |
+#21 closed (Neil: "Keep single family"). Next free migration: 0026. Repo goes public after a history clean (Neil: "Clean, then flip this repo", MIT): no real family names/places/dates in any commit. Job KINDS must match between worker/src/jobs.ts and recollectd jobs.py, or every claim fails with 400 invalid kinds.
 
 ## Wave 2: home and navigation (depends on wave 1)
 Apply branding "Album Corners" (Neil chose it 2026-12-22; spec + file-change list in docs/summaries/branding-2026-12-22.md), #40 landing page, UI #4 bottom tab bar, UI #5 Review as one to-do list, #28 needs-attention queue, #10 ask-the-family queue, #33 bored-scrolling feed
