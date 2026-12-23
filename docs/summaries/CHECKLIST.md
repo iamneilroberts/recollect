@@ -1,6 +1,6 @@
 # Checklist: backlog
 
-_Updated: 2026-12-23 00:00 — main; wave 1: A, B, D deployed; C in review; E (mobile compact, Neil request) building_
+_Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wave 1: A, B, D deployed; C in review; E (mobile compact, Neil request) building_
 
 ## Wave 1 (parallel lanes)
 - [x] A faces: #9 — deployed 0a637fc, migration 0011, Worker 72b01812, recollectd restarted (46 faces in 16 groups live)
@@ -11,15 +11,18 @@ _Updated: 2026-12-23 00:00 — main; wave 1: A, B, D deployed; C in review; E (m
 - [x] Wave 1 merged and deployed
 
 ## Wave 2: home and navigation
-- [ ] Branding "Album Corners" (Neil picked) + #40 landing page (signed-in, default tab), UI #4 tab bar, UI #5 Review to-do, #28, #10, #33
+- [x] H Branding + #40 Home + Review to-do — deployed 7ff2bbd, Worker ef9a8f9e
+- [ ] I #28, #33, #10 — fixing review findings (help-queues, 0017)
 
 ## Wave 3
-- [ ] G Admin and privacy: #29, #17, #20, #18, #19 — building (admin-privacy, 0016)
-- [ ] Viewing and sharing: #14, #35, #36, #30, #8
-- [ ] F Automation: #39, #12, #15, #31 — building (automation, 0015); #16, #25 later
+- [x] G Admin and privacy — deployed 157533e, migration 0016, Worker b565b2ab (Neil: email config, backup timer). Follow-up: /changes stale count includes hidden photos
+- [x] J Viewing and sharing — deployed 81c168c, migration 0018, Worker 2eee70ab
+- [ ] F Automation: #39, #12, #15, #31 — reviewed, rebasing onto G (automation, 0015)
 
 ## Wave 4: hardware and long tail
-- [ ] #1–#7, #11, #13, #21, #22, #32
+- [ ] K ingest (#6, #32, #4, #5), L restoration (#7), M family extras (#11, #13, #16, #25) — building
+- [ ] N hardware (#1, #2, #3, #22) — needs Neil at scanner
+- [ ] #21 multi-tenant — ask Neil
 
 ## Neil (needs a person)
 - [ ] Acceptance checks M1–M5, ME; SPEC §8 success test (see git history of this file for the detail list)

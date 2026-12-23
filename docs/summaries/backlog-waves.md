@@ -19,7 +19,11 @@ Landing page (#40): signed-in only, the new default tab (Neil).
 | H home + brand | Branding "Album Corners", #40 landing page, UI #5 Review to-do | `home-brand` | none |
 | I help queues | #28 needs-attention, #33 bored-scrolling feed, #10 ask-the-family; serves GET /api/attention | `help-queues` | 0017 |
 | J viewing + sharing | #14 timeline/map, #35 slideshow, #36 collage/print, #30 smart galleries, #8 XMP export | `viewing-sharing` | 0018 |
-Next free migration: 0019. Job KINDS must match between worker/src/jobs.ts and recollectd jobs.py, or every claim fails with 400 invalid kinds.
+| K ingest | #6 import digital, #32 one-click install + imports, #4 auto-pair backs, #5 negatives/slides/docs/video | `ingest-more` | 0019 |
+| L restoration | #7 dust, scratches, fading, colorization, upscaling | `restoration` | 0020 |
+| M family extras | #11 GEDCOM, #13 pets, #16 comments/reactions/dictation, #25 voice review | `family-extras` | 0021 |
+Later: N hardware (#1, #2, #3, #22; needs Neil at the scanner). #21 multi-tenant: ask Neil first (architecture change).
+Next free migration: 0022. Job KINDS must match between worker/src/jobs.ts and recollectd jobs.py, or every claim fails with 400 invalid kinds.
 
 ## Wave 2: home and navigation (depends on wave 1)
 Apply branding "Album Corners" (Neil chose it 2026-12-22; spec + file-change list in docs/summaries/branding-2026-12-22.md), #40 landing page, UI #4 bottom tab bar, UI #5 Review as one to-do list, #28 needs-attention queue, #10 ask-the-family queue, #33 bored-scrolling feed
