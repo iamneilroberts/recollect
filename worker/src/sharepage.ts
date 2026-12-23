@@ -11,6 +11,18 @@ import { withListFields } from "./shown";
 const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
 const ID_RE = /^[0-9A-Z]{26}$/;
 export const RATE_LIMIT = 600; // requests per minute per token and IP (a 500-photo album loads its thumbs at once)
+// per IP over all tokens, checked before the token lookup so a flood of made-up tokens is limited too;
+// above RATE_LIMIT so one big album still loads
+export const IP_RATE_LIMIT = 1200;
+let prunedMinute = 0; // per isolate: old counters are pruned at most once a minute
+
+/** Counts one request against a key for this minute; returns the count so far. */
+async function hit(db: D1Database, key: string, minute: number): Promise<number> {
+  const r = await db.prepare(
+    "INSERT INTO share_hits (key, minute, count) VALUES (?, ?, 1) ON CONFLICT (key, minute) DO UPDATE SET count = count + 1 RETURNING count",
+  ).bind(key, minute).first<{ count: number }>();
+  return r!.count;
+}
 const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff" };
 
 type Share = { id: string; target_type: string; target_id: string; allow_download: number; created_by: string };
@@ -56,14 +68,16 @@ async function open(c: any): Promise<Share | Response | null> {
   const token = c.req.param("token");
   if (!TOKEN_RE.test(token)) return null;
   const db: D1Database = c.env.DB;
-  const hash = await sha256Hex(token);
+  const ip = c.req.header("CF-Connecting-IP") ?? "";
   const minute = Math.floor(Date.now() / 60_000);
-  const key = await sha256Hex(`${hash}|${c.req.header("CF-Connecting-IP") ?? ""}`);
-  const hit = await db.prepare(
-    "INSERT INTO share_hits (key, minute, count) VALUES (?, ?, 1) ON CONFLICT (key, minute) DO UPDATE SET count = count + 1 RETURNING count",
-  ).bind(key, minute).first<{ count: number }>();
-  if (hit!.count === 1) await db.prepare("DELETE FROM share_hits WHERE minute < ?").bind(minute - 1).run();
-  if (hit!.count > RATE_LIMIT) return c.text("Too many requests", 429, { "Retry-After": "60" });
+  const tooMany = () => c.text("Too many requests", 429, { "Retry-After": "60" });
+  if ((await hit(db, await sha256Hex(`ip|${ip}`), minute)) > IP_RATE_LIMIT) return tooMany();
+  if (prunedMinute !== minute) {
+    prunedMinute = minute;
+    await db.prepare("DELETE FROM share_hits WHERE minute < ?").bind(minute - 1).run();
+  }
+  const hash = await sha256Hex(token);
+  if ((await hit(db, await sha256Hex(`${hash}|${ip}`), minute)) > RATE_LIMIT) return tooMany();
   return db.prepare(
     "SELECT id, target_type, target_id, allow_download, created_by FROM shares WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?",
   ).bind(hash, Date.now()).first<Share>();

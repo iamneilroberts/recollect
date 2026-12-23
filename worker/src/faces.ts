@@ -455,12 +455,16 @@ async function linkPerson(c: any, email: string) {
   const pid = b?.person_id;
   if (!b || !(pid === null || (typeof pid === "string" && ID_RE.test(pid)))) return c.json({ error: "invalid body" }, 400);
   if (pid !== null && !(await c.env.DB.prepare("SELECT 1 AS x FROM people WHERE id = ?").bind(pid).first())) return c.json({ error: "unknown person" }, 400);
+  // one account per person (a linked account decides whether that person's photos may leave the vault)
+  if (pid !== null && (await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE person_id = ? AND email != ?").bind(pid, email).first()))
+    return c.json({ error: "person already linked to another account" }, 409);
   await c.env.DB.prepare("UPDATE users SET person_id = ? WHERE email = ?").bind(pid, email).run();
   return c.json(await userOut(c.env.DB, email));
 }
 
 faceApi.get("/users/me", async (c) => c.json(await userOut(c.env.DB, c.get("email"))));
-faceApi.patch("/users/me", (c) => linkPerson(c, c.get("email")));
+// linking makes the account the person's decider for sharing (M4), so only an admin links, themselves included
+faceApi.patch("/users/me", (c) => (c.get("role") === "admin" ? linkPerson(c, c.get("email")) : c.json({ error: "forbidden" }, 403)));
 faceApi.patch("/users/:email", async (c) => {
   if (c.get("role") !== "admin") return c.json({ error: "forbidden" }, 403);
   const email = decodeURIComponent(c.req.param("email")).toLowerCase();

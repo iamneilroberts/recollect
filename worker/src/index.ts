@@ -91,13 +91,15 @@ app.get("/api/photos", async (c) => {
 app.get("/img/:kind/:id", async (c) => {
   const { kind, id } = c.req.param();
   if (!["thumb", "web", "original"].includes(kind) || !ID_RE.test(id)) return c.notFound();
-  const row = await c.env.DB.prepare("SELECT ext FROM photos WHERE id = ? AND status = 'ready'")
+  const row = await c.env.DB.prepare("SELECT ext, back_of FROM photos WHERE id = ? AND status = 'ready'")
     .bind(id)
-    .first<{ ext: string }>();
+    .first<{ ext: string; back_of: string | null }>();
   if (!row) return c.notFound();
   // an original leaves the vault, so it passes the egress check, for members too (members see thumb and web freely)
+  // a back has no faces of its own, so it follows its front
   if (kind === "original") {
-    const state = (await checkEgress(c.env.DB, [id], "download", { requested_by: c.get("email") })).get(id);
+    const front = row.back_of ?? id;
+    const state = (await checkEgress(c.env.DB, [front], "download", { requested_by: c.get("email") })).get(front);
     if (state !== "allowed")
       return c.json({ error: state === "blocked" ? "someone in this photo does not allow it to leave" : "waiting for someone in this photo to allow it", state }, 403);
   }

@@ -2,7 +2,7 @@
 // Also the share targets (an album or a single photo) used by shares.ts and sharepage.ts.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
-import { egressStates } from "./egress";
+import { audit, egressStates } from "./egress";
 import { shownValues, withListFields } from "./shown";
 import { newId } from "./ulid";
 
@@ -162,10 +162,16 @@ albums.delete("/:id", async (c) => {
   const a = await manualAlbum(c);
   if (a instanceof Response) return a;
   const db = c.env.DB;
+  const email = c.get("email");
+  const owner = await db.prepare("SELECT created_by FROM albums WHERE id = ?").bind(a.id).first<{ created_by: string }>();
+  if (owner!.created_by !== email && c.get("role") !== "admin") return c.json({ error: "forbidden" }, 403);
   const now = Date.now();
+  const { results: live } = await db.prepare("SELECT id FROM shares WHERE target_type = 'album' AND target_id = ? AND revoked_at IS NULL")
+    .bind(a.id).all<{ id: string }>();
   // its links stop working at once (they would 404 anyway); revoking makes that visible in the share list
   await db.batch([
     db.prepare("UPDATE shares SET revoked_at = ? WHERE target_type = 'album' AND target_id = ? AND revoked_at IS NULL").bind(now, a.id),
+    ...live.map((s) => audit(db, email, "share_revoke", "share", s.id, { reason: "album deleted" })),
     db.prepare("DELETE FROM album_photos WHERE album_id = ?").bind(a.id),
     db.prepare("DELETE FROM albums WHERE id = ?").bind(a.id),
   ]);

@@ -3,6 +3,8 @@
 -- NULL steward_email means any admin decides for them.
 ALTER TABLE people ADD COLUMN egress_pref TEXT CHECK (egress_pref IN ('allow','ask','never'));
 ALTER TABLE people ADD COLUMN steward_email TEXT;
+-- one account per person: the linked account decides for that person
+CREATE UNIQUE INDEX users_one_per_person ON users (person_id) WHERE person_id IS NOT NULL;
 
 -- manual albums only; a batch album is virtual (id 'batch:<batch_id>') and follows its batch's photos
 CREATE TABLE albums (
@@ -83,3 +85,4 @@ CREATE TABLE share_hits (
   count  INTEGER NOT NULL,
   PRIMARY KEY (key, minute)
 );
+CREATE INDEX share_hits_minute ON share_hits (minute);

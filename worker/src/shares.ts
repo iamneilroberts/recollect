@@ -165,14 +165,17 @@ egressApi.post("/requests/:id", async (c) => {
   if (r.status !== "pending") return c.json({ error: "already decided" }, 409);
   const now = Date.now();
   const decision = b.decision === "approve" ? "allow" : "deny";
-  await db.batch([
-    db.prepare("UPDATE egress_requests SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?")
-      .bind(b.decision === "approve" ? "approved" : "denied", email, now, id),
+  // one transaction, both writes guarded on the request still pending, so of two racing deciders only one wins
+  const [, upd] = await db.batch([
     db.prepare(
-      `INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at) VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at)
+       SELECT photo_id, person_id, ?, ?, ? FROM egress_requests WHERE id = ? AND status = 'pending'
        ON CONFLICT (photo_id, person_id) DO UPDATE SET decision = excluded.decision, decided_by = excluded.decided_by, decided_at = excluded.decided_at`,
-    ).bind(r.photo_id, r.person_id, decision, email, now),
-    audit(db, email, "request_decision", "egress_request", id, { decision: b.decision, photo_id: r.photo_id, person_id: r.person_id }),
+    ).bind(decision, email, now, id),
+    db.prepare("UPDATE egress_requests SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
+      .bind(b.decision === "approve" ? "approved" : "denied", email, now, id),
   ]);
+  if (upd.meta.changes !== 1) return c.json({ error: "already decided" }, 409);
+  await audit(db, email, "request_decision", "egress_request", id, { decision: b.decision, photo_id: r.photo_id, person_id: r.person_id }).run();
   return c.json({ ok: true });
 });

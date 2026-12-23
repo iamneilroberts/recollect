@@ -7,7 +7,7 @@ import migration4 from "../migrations/0004_m2.sql?raw";
 import migration8 from "../migrations/0008_enrich.sql?raw";
 import { validateEnrichResult } from "../src/enrich";
 import { sha256Hex as sha256Text } from "../src/priors";
-import { RATE_LIMIT } from "../src/sharepage";
+import { IP_RATE_LIMIT, RATE_LIMIT } from "../src/sharepage";
 import { newId } from "../src/ulid";
 
 const TEAM = "https://test.cloudflareaccess.com";
@@ -874,13 +874,16 @@ describe("M2 labels and people", () => {
 });
 
 describe("M2 users and auth", () => {
-  it("a member links their own account to a person; an admin links someone else; members cannot", async () => {
+  it("an admin links an account to a person; members cannot link, not even themselves", async () => {
     await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('kat@example.com', 'member', 0)").run();
     const kat = await mkPerson("Kat");
-    const me = await call("/api/users/me", json(await asUser("kat@example.com"), { person_id: kat.id }, "PATCH"));
+    expect((await call("/api/users/me", json(await asUser("kat@example.com"), { person_id: kat.id }, "PATCH"))).status).toBe(403);
+    const me = await call("/api/users/kat%40example.com", json(await asUser(), { person_id: kat.id }, "PATCH"));
     expect(await me.json()).toEqual({ email: "kat@example.com", role: "member", person_id: kat.id });
     expect(((await (await call("/api/users/me", { headers: await asUser("kat@example.com") })).json()) as any).person_id).toBe(kat.id);
-    expect((await call("/api/users/me", json(await asUser("kat@example.com"), { person_id: newId() }, "PATCH"))).status).toBe(400);
+    expect((await call("/api/users/kat%40example.com", json(await asUser(), { person_id: newId() }, "PATCH"))).status).toBe(400);
+    expect((await call("/api/users/me", json(await asUser(), { person_id: kat.id }, "PATCH"))).status).toBe(409); // one account per person
+    await expect(E.DB.prepare("UPDATE users SET person_id = ? WHERE email = 'neil@example.com'").bind(kat.id).run()).rejects.toThrow();
     const adm = await call("/api/users/kat%40example.com", json(await asUser(), { person_id: null }, "PATCH"));
     expect(((await adm.json()) as any).person_id).toBeNull();
     expect((await call("/api/users/neil%40example.com", json(await asUser("kat@example.com"), { person_id: kat.id }, "PATCH"))).status).toBe(403);
@@ -1680,5 +1683,58 @@ describe("M4 share links", () => {
     expect(((await (await call("/api/shares", { headers: await asUser() })).json()) as any).shares.length).toBe(1);
     expect((await call(`/api/requests/${req.id}`, json(m, { decision: "approve" }))).status).toBe(200);
     expect((await call(`/api/shares/${s.share.id}/revoke`, { method: "POST", headers: t })).status).toBe(200);
+  });
+});
+
+describe("M4 security review fixes", () => {
+  it("a member cannot link themselves to someone else's person to decide for them", async () => {
+    const tanya = await mkPerson("Tanya");
+    await mkUser("tanya@example.com", "member", tanya.id);
+    await mkUser("milo@example.com");
+    expect((await call("/api/users/me", json(await asUser("milo@example.com"), { person_id: tanya.id }, "PATCH"))).status).toBe(403);
+    expect((await setPref(tanya.id, "allow", "milo@example.com")).status).toBe(403);
+  });
+
+  it("an IP over its limit gets 429 before any token lookup, whatever the token", async () => {
+    await E.DB.prepare("INSERT INTO share_hits (key, minute, count) VALUES (?, ?, ?)")
+      .bind(await sha256Text("ip|"), Math.floor(Date.now() / 60_000), IP_RATE_LIMIT).run();
+    expect((await pub(`/s/${"B".repeat(22)}`)).status).toBe(429);
+  });
+
+  it("a back's original follows its front's egress", async () => {
+    const kat = await mkPerson("Kat");
+    await setPref(kat.id, "never");
+    const front = await photo(); const back = await photo();
+    await call(`/api/photos/${back}`, json(await asUser(), { back_of: front }, "PATCH"));
+    await mkFace(front, { status: "confirmed", person_id: kat.id });
+    const r = await call(`/img/original/${back}`, { headers: await asUser() });
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as any).state).toBe("blocked");
+  });
+
+  it("two deciders racing on one request: one wins, the other gets 409, one override and one audit row", async () => {
+    const gran = await mkPerson("Gran");
+    await setPref(gran.id, "ask");
+    const p = await photo();
+    await mkFace(p, { status: "confirmed", person_id: gran.id });
+    await mkShare({ target_type: "photo", target_id: p });
+    const req = (await E.DB.prepare("SELECT id FROM egress_requests").first()) as any;
+    const u = await asUser();
+    const [a, b] = await Promise.all([call(`/api/requests/${req.id}`, json(u, { decision: "approve" })), call(`/api/requests/${req.id}`, json(u, { decision: "deny" }))]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = a.status === 200 ? "allow" : "deny";
+    expect((await E.DB.prepare("SELECT decision FROM egress_overrides").all()).results).toEqual([{ decision: winner }]);
+    expect((await auditActions()).filter((x) => x === "request_decision").length).toBe(1);
+  });
+
+  it("only an album's creator or an admin deletes it, and its revoked links are audited", async () => {
+    await mkUser("milo@example.com");
+    await mkUser("tanya@example.com");
+    const al = ((await (await call("/api/albums", json(await asUser("milo@example.com"), { title: "Mine", photo_ids: [await photo()] }))).json()) as any).album;
+    const s = await mkShare({ target_type: "album", target_id: al.id }, "milo@example.com");
+    expect((await call(`/api/albums/${al.id}`, { method: "DELETE", headers: await asUser("tanya@example.com") })).status).toBe(403);
+    expect((await call(`/api/albums/${al.id}`, { method: "DELETE", headers: await asUser("milo@example.com") })).status).toBe(200);
+    expect((await E.DB.prepare("SELECT target_id FROM audit_log WHERE action = 'share_revoke'").all()).results).toEqual([{ target_id: s.share.id }]);
+    expect((await pub(s.path)).status).toBe(404);
   });
 });
