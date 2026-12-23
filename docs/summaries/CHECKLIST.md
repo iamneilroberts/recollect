@@ -20,7 +20,9 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [x] F Automation: #39, #12, #15, #31 — deployed 810040d, migration 0015, Worker 3fa0fb04, recollectd restarted (look-alike thresholds need tuning on real scans)
 
 ## Wave 4: hardware and long tail
-- [ ] K ingest (#6, #32, #4, #5), L restoration (#7), M family extras (#11, #13, #16, #25) — building
+- [x] M family extras (#11, #13, #16, #25) — deployed d63a837, migration 0021, Worker a89f7d35
+- [ ] L restoration (#7) — built, in review (restoration, 0020)
+- [ ] K ingest (#6, #32, #4, #5) — building (ingest-more, 0019)
 - [ ] N hardware (#1, #2, #3, #22) — needs Neil at scanner
 - [x] #21 multi-tenant — closed as not planned (Neil: "Keep single family")
 
