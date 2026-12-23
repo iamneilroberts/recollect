@@ -10,6 +10,8 @@ import { newId } from "./ulid";
 /** Per-file cap. A Worker request body is limited to 100 MB (Free and Pro plans), and the homelab later puts the
  * original back through the Worker in one request, so one file must fit in one request. */
 export const MAX_UPLOAD = 95_000_000;
+/** Files one upload key may send in 24 hours. */
+export const KEY_DAILY_CAP = 500;
 const EXTS: Record<string, "jpg" | "png" | "tif"> = { jpg: "jpg", jpeg: "jpg", png: "png", tif: "tif", tiff: "tif" };
 const TYPES = { jpg: "image/jpeg", png: "image/png", tif: "image/tiff" };
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -31,7 +33,7 @@ const ingestJob = (db: D1Database, jobId: string, uploadId: string, now: number)
     .bind(jobId, JSON.stringify({ upload_id: uploadId }), now, now);
 
 /** Streams one file from the request body into R2 and queues it. Query: name (the file name), modified (ms, optional). */
-async function receive(c: any, batchId: string, email: string, via: "browser" | "key") {
+async function receive(c: any, batchId: string, email: string, keyId: string | null) {
   const name = (c.req.query("name") ?? "").trim();
   const dot = name.lastIndexOf(".");
   const ext = dot > 0 ? EXTS[name.slice(dot + 1).toLowerCase()] : undefined;
@@ -62,9 +64,9 @@ async function receive(c: any, batchId: string, email: string, via: "browser" | 
   const jobId = newId();
   await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO uploads (id, batch_id, name, ext, bytes, modified_at, status, job_id, created_by, via, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?)`,
-    ).bind(id, batchId, name, ext, len, modified, jobId, email, via, now, now),
+      `INSERT INTO uploads (id, batch_id, name, ext, bytes, modified_at, status, job_id, created_by, via, key_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, batchId, name, ext, len, modified, jobId, email, keyId ? "key" : "browser", keyId, now, now),
     ingestJob(c.env.DB, jobId, id, now),
   ]);
   return c.json({ id, state: "queued" });
@@ -81,16 +83,15 @@ export const uploadsApi = new Hono<HEnv>();
 uploadsApi.put("/batches/:id/uploads", async (c) => {
   const batch = await uploadable(c.env.DB, c.req.param("id"));
   if (!batch) return c.json({ error: "choose a batch first" }, 404);
-  return receive(c, batch.id, c.get("email"), "browser");
+  return receive(c, batch.id, c.get("email"), null);
 });
 
 /** The uploads of a batch, newest first, with where each one is: queued, processing, done or failed. */
 uploadsApi.get("/batches/:id/uploads", async (c) => {
   const id = c.req.param("id");
   const { results } = await c.env.DB.prepare(
-    `SELECT u.id, u.name, u.bytes, u.status, u.photo_id, u.created_by, u.created_at, j.status AS job_status, j.error,
-            p.batch_id AS photo_batch
-     FROM uploads u LEFT JOIN jobs j ON j.id = u.job_id LEFT JOIN photos p ON p.id = u.photo_id
+    `SELECT u.id, u.name, u.bytes, u.status, u.photo_id, u.duplicate, u.created_by, u.created_at, j.status AS job_status, j.error
+     FROM uploads u LEFT JOIN jobs j ON j.id = u.job_id
      WHERE u.batch_id = ? ORDER BY u.created_at DESC, u.id DESC LIMIT 500`,
   ).bind(id).all<any>();
   return c.json({
@@ -98,7 +99,7 @@ uploadsApi.get("/batches/:id/uploads", async (c) => {
       id: r.id, name: r.name, bytes: r.bytes, photo_id: r.photo_id, created_by: r.created_by, created_at: r.created_at,
       state: r.status === "ingested" ? "done" : r.status === "failed" ? "failed" : r.job_status === "running" ? "processing" : "queued",
       // the same scan was already in the vault (in another batch), so no new photo was made
-      duplicate: r.status === "ingested" && r.photo_batch !== id,
+      duplicate: r.status === "ingested" && !!r.duplicate,
       error: r.status === "failed" ? r.error : null,
     })),
   });
@@ -186,11 +187,16 @@ keyUploads.use("*", async (c, next) => {
   await next();
 });
 
-keyUploads.get("/check", (c) => c.json({ batch_title: c.get("key").title, email: c.get("key").email }));
+keyUploads.get("/check", (c) => c.json({ batch_title: c.get("key").title }));
 
 keyUploads.put("/upload", async (c) => {
   const k = c.get("key");
-  const res = await receive(c, k.batch_id, k.email, "key");
+  // checked before the body is read
+  const used = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM uploads WHERE key_id = ? AND created_at > ?")
+    .bind(k.id, Date.now() - 86_400_000).first<{ n: number }>();
+  if ((used?.n ?? 0) >= KEY_DAILY_CAP)
+    return c.json({ error: `this key has sent ${KEY_DAILY_CAP} files today, the most it can; try again tomorrow` }, 429);
+  const res = await receive(c, k.batch_id, k.email, k.id);
   if (res.status === 200) await c.env.DB.prepare("UPDATE upload_keys SET last_used_at = ? WHERE id = ?").bind(Date.now(), k.id).run();
   return res;
 });
@@ -226,12 +232,17 @@ export async function checkIngestResult(db: D1Database, result: unknown): Promis
   return p?.status === "ready" ? null : "photo is not ready";
 }
 
-/** Run in the same D1 batch after the job is finished: applies only if that finish made this upload's job done. */
+/** Run with the photo INSERT: this upload made that photo. */
+export const madeByUpload = (db: D1Database, uploadId: string, photoId: string) =>
+  db.prepare("UPDATE uploads SET photo_id = ? WHERE id = ?").bind(photoId, uploadId);
+
+/** Run in the same D1 batch after the job is finished: applies only if that finish made this upload's job done.
+ * A photo this upload did not make was already in the vault, so the upload is a duplicate. */
 export const ingestedStatement = (db: D1Database, uploadId: string, jobId: string, photoId: string) =>
   db.prepare(
-    `UPDATE uploads SET status = 'ingested', photo_id = ?, updated_at = ?
-     WHERE id = ? AND job_id = ? AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND status = 'done')`,
-  ).bind(photoId, Date.now(), uploadId, jobId, jobId);
+    `UPDATE uploads SET status = 'ingested', duplicate = (photo_id IS NULL OR photo_id != ?1), photo_id = ?1, updated_at = ?2
+     WHERE id = ?3 AND job_id = ?4 AND EXISTS (SELECT 1 FROM jobs WHERE id = ?4 AND status = 'done')`,
+  ).bind(photoId, Date.now(), uploadId, jobId);
 
 /** After the ingest is recorded: drop the staging copy (the original is now in originals/). */
 export async function dropStaging(db: D1Database, bucket: R2Bucket, uploadId: string) {

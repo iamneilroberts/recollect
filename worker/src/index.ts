@@ -19,7 +19,7 @@ import { notesAgent, notesApi } from "./remember";
 import { publicShares } from "./sharepage";
 import { withListFields } from "./shown";
 import { newId } from "./ulid";
-import { keyUploads, uploadsAgent, uploadsApi } from "./uploads";
+import { keyUploads, madeByUpload, uploadsAgent, uploadsApi } from "./uploads";
 
 type Vars = { email: string; role: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -192,12 +192,14 @@ app.post("/agent/photos", async (c) => {
   for (let attempt = 0; attempt < 5; attempt++) {
     const id = newId();
     try {
-      await c.env.DB.prepare(
+      const insert = c.env.DB.prepare(
         `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, dpi, print_w_in, print_h_in, source_name, enhance, created_at,
                              batch_id, seq, scanned_at, rotation, rotation_source)
          VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?), ?, ?, ?)`,
       ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, b.enhance ? JSON.stringify(b.enhance) : null, Date.now(),
-        batchId, batchId, scannedAt, rotation, b.rotation == null ? null : "auto").run();
+        batchId, batchId, scannedAt, rotation, b.rotation == null ? null : "auto");
+      // an upload records the photo it made in the same transaction, so a re-run is not taken for a duplicate
+      await c.env.DB.batch(b.upload_id ? [insert, madeByUpload(c.env.DB, b.upload_id, id)] : [insert]);
       return c.json({ id, status: "uploading" });
     } catch {
       const winner = await c.env.DB.prepare("SELECT id, status FROM photos WHERE sha256 = ?")

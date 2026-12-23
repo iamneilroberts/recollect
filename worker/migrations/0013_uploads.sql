@@ -11,7 +11,9 @@ CREATE TABLE uploads (
   modified_at INTEGER,
   status      TEXT NOT NULL CHECK (status IN ('received','ingested','failed')),
   job_id      TEXT,
-  photo_id    TEXT,
+  photo_id    TEXT,     -- set when this upload made the photo, then the photo it became
+  duplicate   INTEGER NOT NULL DEFAULT 0,  -- the scan was already in the vault: no new photo was made
+  key_id      TEXT,     -- the upload key used (via 'key'), for its daily cap
   created_by  TEXT NOT NULL,
   via         TEXT NOT NULL CHECK (via IN ('browser','key')),
   created_at  INTEGER NOT NULL,
@@ -19,6 +21,7 @@ CREATE TABLE uploads (
 );
 CREATE INDEX uploads_batch ON uploads (batch_id, created_at);
 CREATE INDEX uploads_status ON uploads (status);
+CREATE INDEX uploads_key ON uploads (key_id, created_at) WHERE key_id IS NOT NULL;
 
 -- Upload keys (issue 24) for the folder uploader. Each lets its holder upload into one batch, as the member
 -- who made it, and nothing else. token_hash is the SHA-256 (hex) of the key; the key itself is never stored.

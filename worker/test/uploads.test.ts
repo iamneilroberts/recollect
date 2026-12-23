@@ -3,7 +3,8 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
-import { MAX_UPLOAD } from "../src/uploads";
+import { KEY_DAILY_CAP, MAX_UPLOAD } from "../src/uploads";
+import daemonJobs from "../../recollectd/src/recollectd/jobs.py?raw";
 
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
@@ -158,6 +159,22 @@ describe("homelab ingest of an upload", () => {
     expect(await list(b2)).toMatchObject([{ state: "done", duplicate: true }]);
   });
 
+  it("duplicate is decided at ingest: twice into one batch counts once, and moving the photo changes nothing", async () => {
+    const b = await newBatch("one");
+    const other = await newBatch("two");
+    const u1 = ((await (await upload(b)).json()) as any).id;
+    const u2 = ((await (await upload(b)).json()) as any).id;
+    const j1 = (await claim())!;
+    const p1 = await ingest(u1);
+    await result(j1, p1);
+    const j2 = (await claim())!;
+    await result(j2, await ingest(u2));
+    const byId = async () => Object.fromEntries((await list(b)).map((u: any) => [u.id, u.duplicate]));
+    expect(await byId()).toEqual({ [u1]: false, [u2]: true });
+    await call(`/api/batches/${other}/photos`, json(await asUser(), { photo_ids: [p1] }));
+    expect(await byId()).toEqual({ [u1]: false, [u2]: true });
+  });
+
   it("a file the homelab cannot read fails for good; it can be tried again while its file is kept", async () => {
     const b = await newBatch();
     const { id } = (await (await upload(b)).json()) as { id: string };
@@ -190,6 +207,16 @@ describe("homelab ingest of an upload", () => {
   });
 });
 
+describe("job kinds", () => {
+  it("the Worker accepts every kind the daemon asks for, paused or not", async () => {
+    const list = (name: string) => JSON.parse(new RegExp(`^${name} = (\\[.*\\])`, "m").exec(daemonJobs)![1]) as string[];
+    const all = list("KINDS"), local = list("LOCAL_KINDS");
+    expect(all).toContain("ingest_upload");
+    expect(all).toContain("group");
+    for (const kinds of [all, local]) expect((await call("/agent/jobs/next", json(await asAgent(), { kinds }))).status).toBe(200);
+  });
+});
+
 describe("upload keys (folder uploader)", () => {
   const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
   async function makeKey(batch: string, h?: Record<string, string>) {
@@ -203,7 +230,7 @@ describe("upload keys (folder uploader)", () => {
     expect(k.key).toMatch(/^rk_/);
     const row = await E.DB.prepare("SELECT token_hash FROM upload_keys WHERE id = ?").bind(k.id).first();
     expect(row.token_hash).not.toContain(k.key);
-    expect(await (await call("/u/check", { headers: bearer(k.key) })).json()).toEqual({ batch_title: "Aunt Sue's box", email: "kat@example.com" });
+    expect(await (await call("/u/check", { headers: bearer(k.key) })).json()).toEqual({ batch_title: "Aunt Sue's box" });
     const r = await sendFile("/u/upload?name=IMG_0001.png", PNG, bearer(k.key));
     expect(r.status).toBe(200);
     const id = ((await r.json()) as any).id;
@@ -230,6 +257,25 @@ describe("upload keys (folder uploader)", () => {
     const k2 = await makeKey(b);
     await E.DB.prepare("DELETE FROM users WHERE email = 'kat@example.com'").run();
     expect((await call("/u/check", { headers: bearer(k2.key) })).status).toBe(401);
+  });
+
+  it("a key can send at most KEY_DAILY_CAP files in 24 hours, checked before the file is stored", async () => {
+    const b = await newBatch();
+    const k = await makeKey(b);
+    const old = Date.now() - 25 * 3600 * 1000;
+    // the cap minus one in the last day, plus older ones that no longer count
+    await E.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+       INSERT INTO uploads (id, batch_id, name, ext, bytes, status, created_by, via, key_id, created_at, updated_at)
+       SELECT 'X' || i, ?, 'a.png', 'png', 1, 'ingested', 'kat@example.com', 'key', ?, CASE WHEN i < ? THEN ? ELSE ? END, 0 FROM n`,
+    ).bind(KEY_DAILY_CAP + 10, b, k.id, KEY_DAILY_CAP, Date.now(), old).run();
+    expect((await sendFile("/u/upload?name=a.png", PNG, bearer(k.key))).status).toBe(200);
+    const r = await sendFile("/u/upload?name=b.png", PNG, bearer(k.key));
+    expect(r.status).toBe(429);
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM uploads WHERE name = 'b.png'").first()).n).toBe(0);
+    expect((await E.BUCKET.list({ prefix: "incoming/" })).objects).toHaveLength(1);
+    // the browser is not capped
+    expect((await upload(b)).status).toBe(200);
   });
 
   it("a member cannot turn off another member's key; an admin can", async () => {
