@@ -139,8 +139,8 @@ export function ChangeItem({ c, onDone }: { c: ChangeRow; onDone: () => void }) 
         </p>
         {c.evidence.length > 0 && <ul className="evidence">{c.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul>}
         <div className="row">
-          <button className="big primary" disabled={busy} onClick={() => act("accept")}>Accept</button>
-          <button className="big keep" disabled={busy} onClick={() => act("keep")} title={cur ? `Keep ${cur}` : undefined}>{keep}</button>
+          <button className="big primary" data-key="y" disabled={busy} onClick={() => act("accept")}>Accept</button>
+          <button className="big keep" data-key="n" disabled={busy} onClick={() => act("keep")} title={cur ? `Keep ${cur}` : undefined}>{keep}</button>
         </div>
         {err && <p className="error">{err}</p>}
       </div>
