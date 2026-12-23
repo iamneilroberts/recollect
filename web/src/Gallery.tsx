@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { imgUrl, usePoll, type Counts } from "./api";
+import { imgUrl, setPhotoList, usePoll, type Counts } from "./api";
 import { MoveBar, SelectTools, useSelection } from "./Move";
 
 type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number } & Counts;
@@ -59,7 +59,7 @@ export function Gallery() {
           <button
             key={p.id}
             className={"cell" + (sel.picked.has(p.id) ? " picked" : "")}
-            onClick={() => (sel.on ? sel.toggle(p.id) : (location.hash = `#/photo/${p.id}`))}
+            onClick={() => { if (sel.on) return sel.toggle(p.id); setPhotoList(photos.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
             aria-label={sel.on ? "Select photo" : "Open photo"}
             aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
           >

@@ -1,7 +1,7 @@
 // Dev-only mock of the Worker API (vite serve with MOCK=1). Never imported by src/, so never in dist.
 import type { Plugin } from "vite";
 
-type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null };
+type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[] };
 type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string> };
 type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; priors: any; priors_status: string; created_at: number; parseAt?: number };
@@ -78,7 +78,7 @@ export function mockApi(): Plugin {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">${g}</svg>`;
   };
 
-  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, ...counts(p) });
+  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p) });
   const bview = (b: Bt) => ({ ...b, active: active === b.id, priors: b.priors });
   const parse = (b: Bt) => {
     b.priors_status = "parsing";
@@ -166,7 +166,7 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "GET") {
           const p = photos.find((x) => x.id === r![1]);
           if (!p) return send({ error: "not found" }, 404);
-          return send({ photo: pub(p), back: null, assertions: [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview) }); // same shape as the Worker
+          return send({ photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview) }); // same shape as the Worker
         }
         if (path === "/api/photos") return send({ photos: photos.filter((p) => !p.discarded && !p.back_of).map(pub).sort((a, b) => b.ready_at - a.ready_at), next: null });
         if (path === "/api/batches" && m === "GET")
@@ -207,6 +207,20 @@ export function mockApi(): Plugin {
           if (body.rotation !== undefined) p.rotation = body.rotation;
           if (body.discarded !== undefined) p.discarded = !!body.discarded;
           if (body.back_of !== undefined) p.back_of = body.back_of;
+          if (body.note !== undefined) { // the homelab "reads" the note after 2 s; people are capitalised words
+            p.note = (body.note ?? "").trim() || null;
+            p.note_status = p.note ? "parsing" : null;
+            p.facts = [];
+            if (p.note) setTimeout(() => {
+              const names = [...new Set<string>(p.note.match(/\b[A-Z][a-z]+\b/g) ?? [])].map((name) => ({ name, relation: null }));
+              const yr = p.note.match(/\b(19|20)\d\d\b/)?.[0];
+              p.facts = [
+                ...(names.length ? [{ field: "people", value: names, source: "user", locked: false }] : []),
+                ...(yr ? [{ field: "date_earliest", value: `${yr}-01-01`, source: "user", locked: false }, { field: "date_latest", value: `${yr}-12-31`, source: "user", locked: false }] : []),
+              ];
+              p.note_status = "parsed";
+            }, 2000);
+          }
           return send(pub(p));
         }
         send({ error: "not found" }, 404);

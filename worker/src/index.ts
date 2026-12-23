@@ -4,6 +4,7 @@ import { batchContextStatements, batches } from "./batches";
 import type { Env } from "./env";
 import { faceAgent, faceApi, photoYears, queueFaces } from "./faces";
 import { jobs } from "./jobs";
+import { MAX_NOTE, noteStatements } from "./notes";
 import { newId } from "./ulid";
 
 type Vars = { email: string; role: string };
@@ -232,7 +233,7 @@ app.post("/agent/photos/:id/complete", async (c) => {
 
 // ---- photo detail and edits (browser) ----
 
-const PHOTO_COLS = "id, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, rotation_source, copies_v, batch_id, seq, back_of, discarded, faces_total, identified_count, unidentified_count, ignored_count";
+const PHOTO_COLS = "id, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, rotation_source, copies_v, batch_id, seq, back_of, discarded, faces_total, identified_count, unidentified_count, ignored_count, note, note_status";
 
 app.get("/api/photos/:id", async (c) => {
   const id = c.req.param("id");
@@ -258,11 +259,12 @@ app.patch("/api/photos/:id", async (c) => {
   const id = c.req.param("id");
   const b: any = await c.req.json().catch(() => null);
   if (!ID_RE.test(id)) return c.json({ error: "not found" }, 404);
-  const photo = await c.env.DB.prepare("SELECT id, batch_id, rotation, rotation_source FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string; rotation: number; rotation_source: string | null }>();
+  const photo = await c.env.DB.prepare("SELECT id, batch_id, rotation, rotation_source, note FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string; rotation: number; rotation_source: string | null; note: string | null }>();
   if (!photo) return c.json({ error: "not found" }, 404);
   if (!b || typeof b !== "object" ||
       !(b.rotation === undefined || ROTATIONS.includes(b.rotation)) ||
       !(b.discarded === undefined || typeof b.discarded === "boolean") ||
+      !(b.note === undefined || b.note === null || (typeof b.note === "string" && b.note.length <= MAX_NOTE)) ||
       !(b.back_of === undefined || b.back_of === null || (typeof b.back_of === "string" && ID_RE.test(b.back_of))))
     return c.json({ error: "invalid body" }, 400);
   const sets: string[] = [];
@@ -281,11 +283,12 @@ app.patch("/api/photos/:id", async (c) => {
     sets.push("back_of = ?");
     args.push(b.back_of);
   }
-  if (sets.length) {
-    const stmts = [c.env.DB.prepare(`UPDATE photos SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id)];
-    if (b.rotation !== undefined && (b.rotation !== photo.rotation || photo.rotation_source !== "user")) stmts.push(queueFaces(c.env.DB, id));
-    await c.env.DB.batch(stmts);
-  }
+  const note = b.note === undefined ? undefined : (b.note ?? "").trim() || null;
+  const stmts: D1PreparedStatement[] = [];
+  if (sets.length) stmts.push(c.env.DB.prepare(`UPDATE photos SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id));
+  if (b.rotation !== undefined && (b.rotation !== photo.rotation || photo.rotation_source !== "user")) stmts.push(queueFaces(c.env.DB, id));
+  if (note !== undefined && note !== photo.note) stmts.push(...(await noteStatements(c.env.DB, id, note, c.get("email"))));
+  if (stmts.length) await c.env.DB.batch(stmts);
   return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());
 });
 

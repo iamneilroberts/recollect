@@ -42,6 +42,7 @@ Nine slices. M0 to M5 are built in order and each is usable on its own. MC, MR a
 - **Done when:** the context "me and my siblings at the house we lived in from 1972 to 1975 in Thornton, Arizona" yields priors with the right people, place and date range, and every photo in the batch starts with them.
 
 - Added by override, 2026-12-21: move photos between batches, one at a time or several at once. A back moves with its front. A moved photo takes the new batch's priors in place of the old batch's; fields a person locked stay as they are.
+- Added by override, 2026-12-22: a note about one photo, typed on the latest-scan card or in the photo view. The homelab reads it like batch context into people, place, dates and event for that photo. These outrank the batch's priors and never touch a locked field. Clearing or changing the note removes the facts read from the old note. In the photo view, swipe left or right for the next or previous photo of the list it was opened from.
 
 ### M2. People
 
@@ -183,3 +184,4 @@ Rules while locked:
 | 2026-12-18 | Section 6: scan station pinned to fork commit a082085 (slice MC calibration patch). | Claude, after slice MC |
 | 2026-12-20 | Override: automatic enhancement on ingest added to the MVP as slice ME. Parked item 7 narrowed. Trial: `docs/summaries/2026-12-20-enhance-trial.md`. | Neil |
 | 2026-12-21 | Override: moving photos between batches added to M1. | Neil |
+| 2026-12-22 | Override: per-photo notes and swiping between photos added to M1. Rotate added to the photo view as a fix. | Neil |

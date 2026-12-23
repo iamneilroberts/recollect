@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, basisText, imgUrl, type Face, type PersonRow, type PhotoDetail } from "./api";
+import { api, basisText, imgUrl, photoList, usePoll, type Face, type PersonRow, type PhotoDetail } from "./api";
 import { FaceCrop } from "./Faces";
 import { MoveBar } from "./Move";
+import { NoteBox } from "./Note";
 import { reviewQueue } from "./Review";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
@@ -28,14 +29,24 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const load = useCallback(async () => {
     try {
       // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-      const r = await api<{ photo: Omit<PhotoDetail, "faces" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; year_lo: number | null; year_hi: number | null }>("GET", `/api/photos/${id}`);
-      setPhoto({ ...r.photo, faces: r.faces, year_lo: r.year_lo, year_hi: r.year_hi });
+      const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null }>("GET", `/api/photos/${id}`);
+      setPhoto({ ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi });
       setError("");
     } catch (e) {
       setError(`Could not load this photo (${(e as Error).message})`);
     }
   }, [id]);
   useEffect(() => { load(); }, [load]);
+  usePoll(load, 3000, photo?.note_status === "parsing");
+
+  // swipe left / right: next / previous photo of the list this one was opened from
+  const list = review ? reviewQueue : photoList;
+  const at = list.indexOf(id);
+  const go = (d: number) => {
+    const to = at >= 0 ? list[at + d] : undefined;
+    if (to) location.replace(`#/photo/${to}${review ? "?review=1" : ""}`);
+  };
+  const touch = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     const el = stage.current;
@@ -82,6 +93,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     <main className="page photo">
       <p className="topline">
         <a href="#" onClick={(e) => { e.preventDefault(); back(); }}>← Back</a>
+        {at >= 0 && list.length > 1 && <span className="sub"> · {at + 1} of {list.length} · swipe for more</span>}
       </p>
       {error && <p className="error">{error}</p>}
       {review && unknown === 0 && (
@@ -90,7 +102,18 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           <button className="big primary" onClick={next}>Next photo</button>
         </div>
       )}
-      <div className="stage" ref={stage}>
+      <div
+        className="stage"
+        ref={stage}
+        onTouchStart={(e) => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }}
+        onTouchEnd={(e) => {
+          const t = touch.current;
+          touch.current = null;
+          if (!t) return;
+          const dx = e.changedTouches[0].clientX - t.x, dy = e.changedTouches[0].clientY - t.y;
+          if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+        }}
+      >
         <div className="stagebox" style={{ width: dw * s, height: dh * s }}>
           <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
             <img src={imgUrl("web", photo)} alt="" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
@@ -138,6 +161,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         ↻ Rotate
       </button>
       {note && <p className="note">{note}</p>}
+      <NoteBox key={photo.note ?? ""} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onSaved={load} />
       <h4>Move this photo to another batch</h4>
       <MoveBar ids={[photo.id]} onDone={setNote} />
 

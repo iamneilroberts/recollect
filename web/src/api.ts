@@ -39,7 +39,14 @@ export type Batch = {
   active: boolean;
 };
 
-export type BatchPhoto = ImgInfo & Counts & { seq: number; back_of: string | null; width?: number; height?: number };
+export type NoteInfo = { note?: string | null; note_status?: "parsing" | "parsed" | "failed" | null };
+export type Assertion = { field: string; value: unknown; source: string; locked: boolean };
+
+/** The photos of the list a photo was last opened from, in order, so the photo view can swipe through them. */
+export let photoList: string[] = [];
+export const setPhotoList = (ids: string[]) => { photoList = ids; };
+
+export type BatchPhoto = ImgInfo & Counts & NoteInfo & { seq: number; back_of: string | null; width?: number; height?: number };
 
 export const imgUrl = (kind: "thumb" | "web", p: ImgInfo) => `/img/${kind}/${p.id}?v=${p.copies_v ?? 1}`;
 
@@ -73,7 +80,7 @@ export type Face = {
   match_score: number | null; match_basis: Basis | string | null;
 };
 export type Counts = { faces_total?: number; identified_count?: number; unidentified_count?: number; ignored_count?: number };
-export type PhotoDetail = ImgInfo & Counts & { width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[] };
+export type PhotoDetail = ImgInfo & Counts & NoteInfo & { assertions: Assertion[]; width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[] };
 /** Everything FaceCrop needs: the photo (web copy + rotation) and the box in stored 0..1 coordinates. */
 export type Crop = { photo_id: string; copies_v: number; rotation: number; x: number; y: number; w: number; h: number };
 export type PersonRow = {

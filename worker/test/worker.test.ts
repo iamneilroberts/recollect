@@ -894,3 +894,53 @@ describe("M2 users and auth", () => {
     expect((await call("/api/people")).status).toBe(401);
   });
 });
+
+describe("photo notes", () => {
+  const NOTE = { ...PRIORS, people: [{ name: "Jordan", relation: "son" }], place: null, date_earliest: "1994-01-01", date_latest: "1994-12-31", event: "2nd birthday" };
+  const patch = async (id: string, body: unknown) => call(`/api/photos/${id}`, json(await asUser(), body, "PATCH"));
+  const live = async (id: string) =>
+    ((await E.DB.prepare("SELECT field, source, locked FROM assertions WHERE subject_id = ? AND status NOT IN ('superseded','rejected') ORDER BY field, source").bind(id).all()) as any).results;
+
+  it("reads a note into facts for that photo only, outranking the batch's; a locked field stays; a stale parse is not applied", async () => {
+    const id = await photo();
+    const other = await photo();
+    await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, 'event', '\"Easter\"', 'user', 'accepted', 1, 0)").bind(id).run();
+    expect((await patch(id, { note: "  Jordan's 2nd birthday, 1994  " })).status).toBe(200);
+    expect([(await row(id)).note, (await row(id)).note_status]).toEqual(["Jordan's 2nd birthday, 1994", "parsing"]);
+    const j = (await claim())!;
+    expect(j.payload).toMatchObject({ photo_id: id, context: "Jordan's 2nd birthday, 1994", creator: "neil@example.com" });
+    expect(await (await result(j.id, j.claim_token, NOTE)).json()).toEqual({ ok: true, applied: true });
+    expect((await row(id)).note_status).toBe("parsed");
+    expect(await live(id)).toEqual([
+      { field: "date_earliest", source: "user", locked: 0 },
+      { field: "date_latest", source: "user", locked: 0 },
+      { field: "event", source: "user", locked: 1 }, // the locked edit, no fact from the note
+      { field: "people", source: "user", locked: 0 },
+    ]);
+    expect(await live(other)).toEqual([]);
+    const d = (await (await call(`/api/photos/${id}`, { headers: await asUser() })).json()) as any;
+    expect([d.photo.note, d.year_lo]).toEqual(["Jordan's 2nd birthday, 1994", 1994]);
+
+    await patch(id, { note: "first" });
+    const stale = (await claim())!;
+    await patch(id, { note: "second" });
+    expect(await (await result(stale.id, stale.claim_token, NOTE)).json()).toEqual({ ok: true, applied: false });
+    expect((await row(id)).note_status).toBe("parsing");
+  });
+
+  it("clearing a note removes its facts; a parse that fails for good marks the note failed; too long -> 400", async () => {
+    const id = await photo();
+    await patch(id, { note: "Christmas at Mom's" });
+    const j = (await claim())!;
+    await result(j.id, j.claim_token, NOTE);
+    expect((await patch(id, { note: "" })).status).toBe(200);
+    expect([(await row(id)).note, (await row(id)).note_status]).toEqual([null, null]);
+    expect(await live(id)).toEqual([]);
+
+    await patch(id, { note: "Beach trip" });
+    const f = (await claim())!;
+    await call(`/agent/jobs/${f.id}/fail`, json(await asAgent(), { claim_token: f.claim_token, error: "x", retry: false }));
+    expect((await row(id)).note_status).toBe("failed");
+    expect((await patch(id, { note: "x".repeat(2001) })).status).toBe(400);
+  });
+});

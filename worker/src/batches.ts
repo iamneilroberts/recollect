@@ -11,6 +11,19 @@ type BatchRow = {
   priors: string | null; priors_status: string; created_by: string; created_at: number; updated_at: number;
 };
 
+/** The non-null fields of parsed priors, as [field, value, evidence] for assertions. */
+export function priorFields(priors: Priors): [string, unknown, string | null][] {
+  const ev = priors.evidence;
+  const all: [string, unknown, string | null][] = [
+    ["people", priors.people.length ? priors.people : null, ev.people],
+    ["place", priors.place, ev.place],
+    ["date_earliest", priors.date_earliest, ev.dates],
+    ["date_latest", priors.date_latest, ev.dates],
+    ["event", priors.event, ev.event],
+  ];
+  return all.filter(([, v]) => v !== null && v !== undefined);
+}
+
 /**
  * Statements that (re)write the batch_context assertions of the ready photos in a batch
  * (or of some photos): old unlocked ones become superseded, one new one per non-null prior field.
@@ -29,18 +42,9 @@ export async function batchContextStatements(
     ).bind(batchId, ...onlyArgs),
   ];
   if (!priors) return stmts;
-  const ev = priors.evidence;
-  const fields: [string, unknown, string | null][] = [
-    ["people", priors.people.length ? priors.people : null, ev.people],
-    ["place", priors.place, ev.place],
-    ["date_earliest", priors.date_earliest, ev.dates],
-    ["date_latest", priors.date_latest, ev.dates],
-    ["event", priors.event, ev.event],
-  ];
   const hash = await sha256Hex(context);
   const now = Date.now();
-  for (const [field, value, evidence] of fields) {
-    if (value === null || value === undefined) continue;
+  for (const [field, value, evidence] of priorFields(priors)) {
     stmts.push(
       db.prepare(
         `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, inputs_hash, created_by, created_at)
@@ -198,7 +202,7 @@ batches.get("/:id/photos", async (c) => {
   if (!(await getBatchRow(c.env.DB, id))) return c.json({ error: "not found" }, 404);
   const { results } = await c.env.DB.prepare(
     `SELECT id, seq, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, back_of,
-            faces_total, identified_count, unidentified_count, ignored_count
+            faces_total, identified_count, unidentified_count, ignored_count, note, note_status
      FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 ORDER BY seq DESC LIMIT 500`,
   ).bind(id).all();
   return c.json({ photos: results });

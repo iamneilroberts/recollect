@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { batchContextStatements, type HEnv } from "./batches";
 import { applyFacesResult, applyMatchResult, checkFacesResult, checkMatchResult, validateFacesResult, validateMatchResult } from "./faceresults";
 import { queueMatch } from "./faces";
+import { applyNote, markNoteFailed } from "./notes";
 import { sha256Hex, validatePriors } from "./priors";
 
 const STALE_MS = 5 * 60 * 1000;
@@ -16,6 +17,7 @@ export const jobs = new Hono<HEnv>();
 async function markParseFailed(db: D1Database, payload: string) {
   try {
     const p = JSON.parse(payload);
+    if (p.photo_id) return await markNoteFailed(db, p.photo_id, p.context_hash);
     const b = await db.prepare("SELECT context FROM batches WHERE id = ? AND priors_status = 'parsing'").bind(p.batch_id).first<{ context: string }>();
     if (b && (await sha256Hex(b.context)) === p.context_hash)
       await db.prepare("UPDATE batches SET priors_status = 'failed', updated_at = ? WHERE id = ?").bind(Date.now(), p.batch_id).run();
@@ -136,6 +138,7 @@ jobs.post("/:id/result", async (c) => {
   }
   const done = await finish("done", v.value, null).run();
   if (!done.meta.changes) return conflict(c);
+  if (pl.photo_id) return c.json({ ok: true, applied: await applyNote(db, pl.photo_id, pl.context_hash, v.value, pl.creator ?? "") });
 
   // apply only if the context is still the one that was parsed and a person has not edited the priors since
   const batch = await db.prepare("SELECT context, priors_status FROM batches WHERE id = ?")

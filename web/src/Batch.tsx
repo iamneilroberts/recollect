@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, imgUrl, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
+import { api, imgUrl, setPhotoList, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
 import { SelectTools, useSelection } from "./Move";
+import { NoteBox } from "./Note";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -14,6 +15,7 @@ export function Batch({ id }: { id: string }) {
   const [priors, setPriors] = useState<Priors>(emptyPriors);
   const [dirty, setDirty] = useState(false);
   const [photos, setPhotos] = useState<BatchPhoto[]>([]);
+  const [noteId, setNoteId] = useState<string | null>(null);
   const [undo, setUndo] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const sel = useSelection();
@@ -129,6 +131,8 @@ export function Batch({ id }: { id: string }) {
   const shown = photos.filter((p) => !p.back_of);
   const hasBack = new Set(photos.filter((p) => p.back_of).map((p) => p.back_of));
   const newest = photos[0];
+  // the note box stays on the photo being typed about, even if a newer scan arrives before Save
+  const notePhoto = photos.find((p) => p.id === noteId) ?? newest;
   const previous = photos.slice(1).find((p) => !p.back_of);
 
   if (!batch) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
@@ -194,6 +198,15 @@ export function Batch({ id }: { id: string }) {
                   Discard
                 </button>
               </div>
+              <NoteBox
+                key={notePhoto.id}
+                photoId={notePhoto.id}
+                note={notePhoto.note}
+                status={notePhoto.note_status}
+                label={notePhoto.id === newest.id ? undefined : `Note about scan ${notePhoto.seq} (a newer scan arrived)`}
+                onEdit={() => setNoteId(notePhoto.id)}
+                onSaved={() => { setNoteId(null); loadPhotos(); }}
+              />
             </div>
           )}
           {undo && (
@@ -235,7 +248,7 @@ export function Batch({ id }: { id: string }) {
                   {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
                 </button>
               ) : (
-                <a key={p.id} className="cell" href={`#/photo/${p.id}`} aria-label="Open photo">
+                <a key={p.id} className="cell" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(shown.map((x) => x.id))}>
                   <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" />
                   {hasBack.has(p.id) && <span className="badge">+ back</span>}
                   {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}

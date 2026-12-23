@@ -120,3 +120,6 @@ button.chip { position:static; font:inherit; font-size:.9rem; padding:.45rem .8r
 .grid.review { padding:0 0 1rem; }
 .grid.review .cell { position:relative; }
 .grid.review .badge { white-space:nowrap; }
+.notebox { margin:.75rem 0; }
+.notebox .big { margin-top:.5rem; }
+.notebox .sub { margin:.4rem 0 0; }
