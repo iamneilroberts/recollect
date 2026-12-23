@@ -63,7 +63,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const setNat = (v: { w: number; h: number }) => { natural.set(id, v); setNatState(v); };
   const [area, setArea] = useState({ w: 0, h: 0 });
   const stage = useRef<HTMLDivElement>(null);
-  // #34: the enhanced web copy shows by default; the untouched original comes through /img/original (auth + egress check)
+  // #34: the enhanced web copy shows by default; the untouched original comes through /img/original?view=1 (signed-in only; viewing in the app is not egress)
   const [origUrl, setOrigUrl] = useState<string | null>(null);
   const [showOrig, setShowOrig] = useState(false);
   const [origBusy, setOrigBusy] = useState(false);
@@ -141,7 +141,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     if (showOrig || origUrl) return setShowOrig(!showOrig);
     setOrigBusy(true);
     try {
-      const r = await fetch(`/img/original/${id}`);
+      const r = await fetch(`/img/original/${id}?view=1`);
       if (!r.ok) {
         const j = (await r.json().catch(() => null)) as { error?: string } | null;
         return setOrigMsg(`The original can't be shown: ${j?.error ?? `HTTP ${r.status}`}.`);
