@@ -337,6 +337,77 @@ export function mockApi(): Plugin {
     Object.assign(r, next, { status: "confirmed", updated_at: Date.now() });
     return null;
   };
+  // ---- #38 hygiene and #26 bulk apply (the contract in worker/src/hygiene.ts and bulk.ts; matching kept simple here) ----
+  people.push({ id: "kat2", display_name: "Kathleen", full_name: "Kat Rollins", nicknames: [], relation_to_me: null, birth_year: null, death_year: null, notes: null });
+  for (const v of [{ name: "Grandma's house in Thornton AZ", city: null, state: null }, { name: null, city: "Monroe", state: "Arizona" }, { name: "Monroe", city: null, state: null }])
+    places.push({ id: `pl${++recN}`, aliases: [], address: null, country: null, notes: null, status: "confirmed", created_by: ME, created_at: 0, updated_at: 0, ...v });
+  const dismissedPairs = new Set<string>();
+  const pairK = (kind: string, a: string, b: string) => `${kind}|${[a, b].sort().join("|")}`;
+  const hw = (x: string | null | undefined, drop: string[] = []) =>
+    (x ?? "").toLowerCase().replace(/['’.]/g, "").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w && !["the", "in", "at", "al", ...drop].includes(w));
+  const placeWhy = (a: Pl, b: Pl): string[] | null => {
+    const drop = [...hw(a.city), ...hw(b.city), ...hw(a.state), ...hw(b.state)];
+    const [x, y] = [hw(a.name, drop), hw(b.name, drop)];
+    if (norm(a.city) && norm(b.city) && norm(a.city) !== norm(b.city)) return null;
+    if (!x.length || !y.length) return !x.length && !y.length && hw(a.city || a.name).join(" ") === hw(b.city || b.name).join(" ") ? ["the same town"] : null;
+    const [sm, lg] = x.length <= y.length ? [x, y] : [y, x];
+    return sm.every((w) => lg.includes(w)) && (sm.length >= 2 || sm.length === lg.length) ? [sm.length === lg.length ? "same name" : "similar names"] : null;
+  };
+  const personWhy = (a: Pe, b: Pe): string[] | null => {
+    const n = (p: Pe) => [p.display_name, p.full_name, ...p.nicknames].filter(Boolean).map((x) => norm(x));
+    const hit = n(a).find((x) => n(b).includes(x));
+    return hit ? [`both called “${[a.display_name, a.full_name, ...a.nicknames].find((x) => norm(x) === hit)}”`] : null;
+  };
+  const pairsOf = <T extends { id: string }>(kind: string, list: T[], why: (a: T, b: T) => string[] | null, out: (x: T) => any) =>
+    list.flatMap((a, i) => list.slice(i + 1).flatMap((b) => {
+      const r = dismissedPairs.has(pairK(kind, a.id, b.id)) ? null : why(a, b);
+      if (!r) return [];
+      const [x, y] = out(b).photo_count > out(a).photo_count ? [b, a] : [a, b];
+      return [{ a: out(x), b: out(y), reasons: r }];
+    }));
+  const personSide = (x: Pe) => { const r = prow(x); return { ...x, nicknames: x.nicknames, linked: linked(x.id), photo_count: r.confirmed_count, cover: r.cover }; };
+  const hygiene = () => ({ places: pairsOf("place", places, placeWhy, placeOut), people: pairsOf("person", people, personWhy, personSide) });
+  const RANKP = ["allow", "ask", "never"];
+  const bulkApply = (b: any) => {
+    const over = new Set<string>(b.overwrite ?? []);
+    const applied: Record<string, number> = { date: 0, place: 0, event: 0, description: 0, person: 0 };
+    const conflicts: any[] = [];
+    let unchanged = 0;
+    const ps = fronts().filter((p) => b.photo_ids.includes(p.id));
+    const setField = (p: P, field: string, value: any, ref: string | null = null) => {
+      for (const a of asr.filter((x) => x.photo_id === p.id && x.field === field && (x.source === "user" || x.pending))) { a.status = "superseded"; a.pending = false; }
+      put(p.id, field, value, "user", { locked: true, ref });
+    };
+    for (const p of ps) {
+      const decide = (field: string, same: boolean, locked: boolean, current: any) => {
+        if (same && locked) { unchanged++; return false; } // the same AI value is written as yours
+        if (!same && locked && !over.has(p.id)) { conflicts.push({ photo_id: p.id, field, current, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } }); return false; }
+        applied[field]++;
+        return true;
+      };
+      const lo = best(p, "date_earliest"), hi = best(p, "date_latest");
+      if (b.date_earliest && decide("date", lo?.value === b.date_earliest && hi?.value === b.date_latest, !!(lo?.locked || hi?.locked), [lo?.value ?? null, hi?.value ?? null])) {
+        setField(p, "date_earliest", b.date_earliest); setField(p, "date_latest", b.date_latest);
+      }
+      for (const field of ["place", "event"]) {
+        const id = b[`${field}_id`], typed = b[field];
+        if (id === undefined && typed === undefined) continue;
+        const ref = id ?? (field === "place" ? linkPlace(typed, "confirmed") : linkEvent(typed, "confirmed"));
+        const rec: any = (field === "place" ? places : events).find((x) => x.id === ref);
+        const s = best(p, field);
+        if (decide(field, s?.ref === ref, !!s?.locked, s ? valueOf(s) : null)) setField(p, field, field === "place" ? { name: rec.name, city: rec.city, state: rec.state, country: rec.country } : rec.name, ref);
+      }
+      const d = best(p, "description");
+      if (b.description && decide("description", d?.value === b.description, !!d?.locked, d?.value ?? null)) setField(p, "description", b.description);
+      if (b.person_id) {
+        const had = faces.filter((f) => f.photo_id === p.id && f.person_id === b.person_id && ["confirmed", "suggested", "auto"].includes(f.status));
+        if (had.some((f) => f.status === "confirmed")) unchanged++;
+        else if (had.length) { applied.person++; had[0].status = "confirmed"; }
+        else { applied.person++; faces.push({ id: `w${faces.length + 1}x${Date.now() % 1000}`, photo_id: p.id, x: 0, y: 0, w: 1, h: 1, ux: 0, uy: 0, uw: 1, uh: 1, status: "confirmed", person_id: b.person_id, match_score: null, match_basis: null, rejected: new Set(), manual: 1 }); }
+      }
+    }
+    return { applied, unchanged, conflicts, missing: b.photo_ids.length - ps.length };
+  };
   type Nt = { id: string; target_type: string; target_id: string; text: string; status: string; proposals: any[] | null; accepted: number[] | null; created_by: string; created_at: number; applied_by: string | null; applied_at: number | null; parseAt?: number; people: string[]; photos: Map<string, string> };
   const notes: Nt[] = [];
   const target = (type: string, id: string): any =>
@@ -502,6 +573,30 @@ export function mockApi(): Plugin {
           if (!p) return send({ error: "not found" }, 404);
           res.setHeader("content-type", "image/svg+xml");
           return res.end(svg(p, r[1]));
+        }
+        // ---- #38 hygiene, #26 bulk apply ----
+        if (path === "/api/hygiene" && m === "GET") return send(hygiene());
+        if (path === "/api/hygiene/count" && m === "GET") { const h = hygiene(); return send({ places: h.places.length, people: h.people.length, total: h.places.length + h.people.length }); }
+        if (path === "/api/hygiene/dismiss" && m === "POST") { dismissedPairs.add(pairK(body.kind, body.a, body.b)); return send({ ok: true }); }
+        if ((r = path.match(/^\/api\/people\/(\w+)\/merge$/)) && m === "POST") {
+          const from = people.find((x) => x.id === r![1]), into = people.find((x) => x.id === body.into && x.id !== r![1]);
+          if (!from) return send({ error: "not found" }, 404);
+          if (!into) return send({ error: "into must be another existing person" }, 400);
+          if (linked(from.id) && linked(into.id)) return send({ error: "both people have their own sign-in, so they are not the same person" }, 409);
+          for (const f of faces) if (f.person_id === from.id) f.person_id = into.id;
+          for (const k of ["full_name", "relation_to_me", "birth_year", "death_year", "notes", "steward_email"] as const) if ((into as any)[k] == null) (into as any)[k] = (from as any)[k];
+          for (const nck of [from.display_name, from.full_name, ...from.nicknames]) if (nck && ![into.display_name, into.full_name, ...into.nicknames].some((x) => norm(x) === norm(nck))) into.nicknames.push(nck);
+          if (from.egress_pref != null || into.egress_pref != null) into.egress_pref = [prefOf(from), prefOf(into)].sort((x, y) => RANKP.indexOf(y) - RANKP.indexOf(x))[0];
+          if (accounts[from.id]) { accounts[into.id] = accounts[from.id]; delete accounts[from.id]; }
+          if (myPerson === from.id) myPerson = into.id;
+          for (const nt of notes) if (nt.target_type === "person" && nt.target_id === from.id) nt.target_id = into.id;
+          people.splice(people.indexOf(from), 1);
+          return send(into);
+        }
+        if (path === "/api/photos/bulk" && m === "POST") {
+          if (!Array.isArray(body.photo_ids) || !body.photo_ids.length) return send({ error: "invalid body" }, 400);
+          if ((body.date_earliest || body.date_latest) && !(body.date_earliest && body.date_latest && body.date_earliest <= body.date_latest)) return send({ error: "a date range needs date_earliest and date_latest, in order" }, 400);
+          return send(bulkApply(body));
         }
         // ---- M5 routes ----
         if (path === "/api/places" && m === "GET")

@@ -13,6 +13,7 @@ import { Changes } from "./Changes";
 import { PhotoView } from "./PhotoView";
 import { Album, Albums } from "./Albums";
 import { Requests } from "./Sharing";
+import { Tidy } from "./Tidy";
 
 export function App() {
   const [email, setEmail] = useState("");
@@ -30,7 +31,7 @@ export function App() {
   const ev = path.match(/^#\/events\/([^/]+)$/);
   const al = path.match(/^#\/album\/([^/]+)$/);
   const aladd = path.match(/^#\/album\/([^/]+)\/add$/);
-  const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : "gallery";
+  const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : "gallery";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   return (
@@ -54,6 +55,8 @@ export function App() {
         <PlacePage key={pl[1]} id={decodeURIComponent(pl[1])} />
       ) : ev ? (
         <EventPage key={ev[1]} id={decodeURIComponent(ev[1])} />
+      ) : path.startsWith("#/tidy") ? (
+        <Tidy />
       ) : path.startsWith("#/places") ? (
         <Places />
       ) : path.startsWith("#/events") ? (

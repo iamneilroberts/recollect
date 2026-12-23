@@ -112,9 +112,11 @@ export async function applyFacesResult(db: D1Database, photoId: string, r: Faces
   const photo = await db.prepare("SELECT id FROM photos WHERE id = ?").bind(photoId).first();
   if (!photo) return false;
   const { results: kept } = await db.prepare(
-    "SELECT id, x, y, w, h FROM faces WHERE photo_id = ? AND status IN ('confirmed','ignored')",
-  ).bind(photoId).all<{ id: string; x: number; y: number; w: number; h: number }>();
-  const fresh = r.faces.filter((f) => !kept.some((k) => k.id === f.id || iou(f, k) >= 0.5));
+    "SELECT id, x, y, w, h, manual FROM faces WHERE photo_id = ? AND status IN ('confirmed','ignored')",
+  ).bind(photoId).all<{ id: string; x: number; y: number; w: number; h: number; manual: number }>();
+  // a person tagged on the whole photo (bulk apply) has no face box, so it never stands in for a detected face
+  const wholePhoto = (k: { w: number; h: number; manual: number }) => !!k.manual && k.w * k.h >= 1;
+  const fresh = r.faces.filter((f) => !kept.some((k) => k.id === f.id || (!wholePhoto(k) && iou(f, k) >= 0.5)));
   const now = Date.now();
   // Redetection gives new face ids. A "not this person" answer moves to the new face at the same place
   // (boxes are in stored-image coordinates, so they survive a rotation change), and a suggestion of a

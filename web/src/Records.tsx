@@ -2,17 +2,21 @@ import { useCallback, useEffect, useState } from "react";
 import { api, placeName, placeWhere, plural, type Event, type EventDetail, type Place, type PlaceDetail } from "./api";
 import { dateText, isoDay, PhotoGrid, typed } from "./Details";
 import { RememberBox } from "./Remember";
+import { TidyLink } from "./Tidy";
 
 /** People · Places · Events, at the top of each of the three lists (the nav has no room for more tabs). */
 export function RecordTabs({ cur }: { cur: "people" | "places" | "events" }) {
   return (
-    <nav className="seg" aria-label="People, places and events">
-      {(["people", "places", "events"] as const).map((k) => (
-        <a key={k} href={`#/${k}`} className={k === cur ? "on" : ""} aria-current={k === cur ? "page" : undefined}>
-          {k[0].toUpperCase() + k.slice(1)}
-        </a>
-      ))}
-    </nav>
+    <>
+      <nav className="seg" aria-label="People, places and events">
+        {(["people", "places", "events"] as const).map((k) => (
+          <a key={k} href={`#/${k}`} className={k === cur ? "on" : ""} aria-current={k === cur ? "page" : undefined}>
+            {k[0].toUpperCase() + k.slice(1)}
+          </a>
+        ))}
+      </nav>
+      <TidyLink />
+    </>
   );
 }
 
