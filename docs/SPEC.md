@@ -196,3 +196,4 @@ Rules while locked:
 | 2026-12-22 | Override: confidence-controlled auto-tagging (#27) added to M2, as a separate 'auto' status the user reviews. Typed captions built early from M3 (editing a field locks it). | Neil |
 | 2026-12-22 | Override: keyword search box (Gallery, album pages, Add photos) added to M4. Add photos picker for albums built as part of M4 albums. | Neil |
 | 2026-12-22 | Override: answering an AI question on a photo's Details card added to M3 (the answer is saved to the photo note and read into facts; the family question queue stays parked as item 10). | Neil |
+| 2026-12-22 | M5 built and deployed (migration 0010). Status: M0–M5, MC, ME live; MR not built; acceptance checks and §8 success test open. | Claude, after M5 |
