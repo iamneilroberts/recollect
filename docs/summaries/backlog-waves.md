@@ -1,0 +1,33 @@
+# Backlog waves (Neil, 2026-12-22: "Work in the most logical order to group fixes until the backlog is clear. Push and deploy without my ok until further notice." "Use parallel subagents where it makes sense.")
+
+Landing page (#40): signed-in only, the new default tab (Neil).
+
+## Wave 1: four parallel lanes. Each has its own worktree and a reserved migration number.
+| Lane | Issues | Branch / worktree | Migration |
+|---|---|---|---|
+| A faces | #9 unknown-face groups | `faces-groups` | 0011 |
+| B hygiene | #38 place/person hygiene, #26 bulk-apply to selected photos | `hygiene-bulk` | 0012 |
+| C upload | #23 MR remote upload (SPEC §4 MR), #24 folder-watcher uploader | `remote-upload` | 0013 |
+| D viewer | UI review top-5 #1 (eye toggle + name chips) and #2 (view order, More section, folded empty fields); #34 original/enhanced toggle; #37 star + filter chips | `viewer-polish` | 0014 |
+
+## Wave 2: home and navigation (depends on wave 1)
+#40 landing page, UI #4 bottom tab bar, UI #5 Review as one to-do list, #28 needs-attention queue, #10 ask-the-family queue, #33 bored-scrolling feed
+
+## Wave 3: parallel lanes
+- Admin and privacy: #29 admin page, #17 hide-in-vault, #20 sensitive flag, #18 email notifications, #19 second backup
+- Viewing and sharing: #14 timeline/map, #35 slideshow, #36 collage/print, #30 smart galleries, #8 XMP export
+- Automation: #39 overnight backfill, #12 cross-batch inference, #15 natural-language search, #31 Memories, #16 comments/voice, #25 voice review
+
+## Wave 4: hardware and long tail (some need Neil at the scanner)
+#1–#7, #11 GEDCOM, #13 pets, #21 multi-tenant, #22 mobile scanning, #32 one-click install
+
+## Rules for every lane (subagents read this)
+1. Work only in your own worktree: `git worktree add -b <branch> .claude/worktrees/<branch> main`, then `ln -s /home/neil/dev/recollect/web/node_modules web/node_modules` and `ln -s /home/neil/dev/recollect/worker/node_modules worker/node_modules` inside it. Never edit the main clone. Never `git checkout` in the main clone.
+2. Commit to your branch only. Do NOT push, deploy, run `wrangler ... --remote`, or touch live D1/R2. The orchestrator merges and deploys.
+3. Use only your reserved migration number (`worker/migrations/00NN_<slug>.sql`). Migrations must be additive and must apply cleanly after 0010 (and in any order relative to the other lanes' migrations).
+4. Hard rules (CLAUDE.md): originals immutable; AI never overwrites a locked (person-confirmed) field; no LLM identifies a person from a face (identity = local embeddings + human confirmation); R2 stays private, images only through Worker auth/egress checks; homelab makes outbound calls only; the browser never talks to the homelab.
+5. Disk: the system drive is 83% full. No `.venv` in a worktree. For Python: `UV_CACHE_DIR=/media/storage/recollect/uv-cache UV_PROJECT_ENVIRONMENT=/media/storage/recollect/venv-m3 uv run --frozen pytest` from `recollectd/`. Don't add Python deps unless unavoidable; if you must, say so in your report (the venv is shared with other lanes).
+6. Keep `web/dev-mock.ts` working for every new endpoint so `MOCK=1 npx vite` shows the feature. Update `docs/SPEC.md` only if asked; add short notes to `docs/DESIGN.md` for data-model changes.
+7. Tests: `cd worker && npx vitest run`, `cd web && npx tsc --noEmit && npm run build`, pytest as above. Add ~one focused test per stated behavior where the repo already tests that layer. Never mock away the thing under test to get green; if a requirement can't be met, report it instead.
+8. Surgical changes; mobile-first UI matching existing style; plain everyday wording (no jargon).
+9. Report: branch, commit SHAs, migration file, what works and how to see it in the mock, test output summary (actual counts), anything not done or needing the homelab/Neil, and any deploy step beyond the standard order (e.g. recollectd restart, new env key).
