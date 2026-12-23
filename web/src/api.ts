@@ -144,3 +144,19 @@ export async function recheck(body: { photo_ids: string[] } | { batch_id: string
     return `Could not start a re-check (${(e as Error).message})`;
   }
 }
+
+// ---- Albums and sharing (M4) ----
+export type Egress = "allowed" | "pending" | "blocked";
+export type Pref = "allow" | "ask" | "never";
+export type AlbumRow = { id: string; title: string; kind: "batch" | "manual"; batch_id: string | null; photo_count: number; cover: ImgInfo | null; updated_at: number };
+export type AlbumPhoto = ImgInfo & ListMeta & { egress: Egress };
+export type Share = {
+  id: string; target_type: "album" | "photo"; target_id: string; title: string; allow_download: boolean | number;
+  expires_at: number; revoked_at: number | null; created_by: string; created_at: number; view_count: number; last_viewed_at: number | null;
+  visible: number; pending: number; blocked: number;
+};
+export type EgressPerson = { person_id: string; name: string; pref: Pref; pref_is_default: boolean; override: "allow" | "deny" | null; decision: Pref | "deny"; can_edit: boolean };
+export type PhotoEgress = { state: Egress; people: EgressPerson[] };
+export type EgressRequest = { id: string; photo: ImgInfo; person: { id: string; name: string }; purpose: "share" | "download"; share_title: string | null; requested_by: string; created_at: number };
+export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+export const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });

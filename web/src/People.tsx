@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ageLabel, api, basisText, setPhotoList, yearLabel, type FaceTile, type PersonRecord, type PersonRow } from "./api";
 import { FaceCrop } from "./Faces";
+import { PersonSharing } from "./Sharing";
 
 export function People() {
   const [rows, setRows] = useState<PersonRow[] | null>(null);
@@ -35,7 +36,7 @@ export function People() {
   );
 }
 
-type Detail = Partial<PersonRecord> & { person?: PersonRecord; confirmed: FaceTile[]; suggested: FaceTile[] };
+type Detail = Partial<PersonRecord> & { person?: PersonRecord; confirmed: FaceTile[]; suggested: FaceTile[] } & Parameters<typeof PersonSharing>[0]["p"];
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
 const yr = (s: string) => (s.trim() === "" ? null : Number(s));
 
@@ -45,6 +46,7 @@ export function Person({ id }: { id: string }) {
   const [msg, setMsg] = useState("");
   const [f, setF] = useState({ display_name: "", full_name: "", nicknames: "", relation_to_me: "", birth_year: "", death_year: "", notes: "" });
   const [mine, setMine] = useState<string | null | undefined>(undefined); // account's person_id
+  const [admin, setAdmin] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
 
@@ -71,7 +73,7 @@ export function Person({ id }: { id: string }) {
   );
   useEffect(() => {
     load(true);
-    api<{ person_id?: string | null }>("GET", "/api/users/me").then((m) => setMine(m.person_id ?? null)).catch(() => {});
+    api<{ person_id?: string | null; role?: string }>("GET", "/api/users/me").then((m) => { setMine(m.person_id ?? null); setAdmin(m.role === "admin"); }).catch(() => {});
   }, [load]);
 
   async function save(e: React.FormEvent) {
@@ -170,6 +172,8 @@ export function Person({ id }: { id: string }) {
           </div>
         </section>
       )}
+
+      <PersonSharing id={id} name={name} p={d} admin={admin} onSaved={() => load(false)} />
 
       <form className="card" onSubmit={save}>
         <h3>About {name}</h3>

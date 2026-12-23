@@ -4,7 +4,7 @@ import type { Plugin } from "vite";
 type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[]; enrich_status?: string | null; enriched_at?: number | null; stale?: boolean; enrichAt?: number };
 type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number };
 type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number };
-type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
+type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null; egress_pref?: string | null; steward_email?: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; priors: any; priors_status: string; created_at: number; parseAt?: number };
 
 export function mockApi(): Plugin {
@@ -37,6 +37,7 @@ export function mockApi(): Plugin {
   const basis = (year: number, age: number | null) => ({ sample_face_id: "f1", sample_year: year, age_then: age, similarity: 0.6 });
   people.push({ id: "kat", display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife", birth_year: 1968, death_year: null, notes: null });
   people.push({ id: "sal", display_name: "Sal", full_name: null, nicknames: [], relation_to_me: "son", birth_year: 1992, death_year: null, notes: null });
+  people.push({ id: "ruby", display_name: "Ruby", full_name: null, nicknames: [], relation_to_me: "grandmother", birth_year: 1931, death_year: null, notes: null, egress_pref: "never" });
   addPhoto("unsorted", 800, 1100, false, 0, 1994); // portrait
   addPhoto("unsorted", 1100, 800, false, 0, 1996); // landscape
   addPhoto("unsorted", 800, 1100, true, 90, 1998); // stored sideways, rotation fixes it
@@ -53,6 +54,7 @@ export function mockApi(): Plugin {
   addFace("p4", 0.3, 0.45, 0.25);
   addFace("p4", 0.72, 0.5, 0.2, "suggested", "sal", basis(1998, 6));
   addFace("p5", 0.5, 0.35, 0.3, "confirmed", "kat");
+  addFace("p5", 0.5, 0.78, 0.18, "confirmed", "ruby");
   addFace("p6", 0.35, 0.5, 0.2, "confirmed", "kat");
   addFace("p6", 0.7, 0.5, 0.2, "confirmed", "sal");
   // ---- M3 enrichment: assertions, shown values, pending changes ----
@@ -149,6 +151,64 @@ export function mockApi(): Plugin {
     return { id: x.id, display_name: x.display_name, relation_to_me: x.relation_to_me, birth_year: x.birth_year, confirmed_count: new Set(c.map((f) => f.photo_id)).size, suggested_count: faces.filter((f) => f.person_id === x.id && f.status === "suggested").length, cover: t && { photo_id: t.photo_id, copies_v: t.copies_v, rotation: t.rotation, x: t.x, y: t.y, w: t.w, h: t.h } };
   };
 
+  // ---- M4: albums, shares, egress (the contract in docs/summaries/m4-plan.md section 8) ----
+  const ME = "neil@example.com";
+  const accounts: Record<string, string> = { sal: "milo@example.com" }; // people with a users row (plus myPerson -> ME)
+  const linked = (pid: string) => pid === myPerson || !!accounts[pid];
+  const prefOf = (pe: Pe) => (pe.egress_pref ?? (linked(pe.id) ? "ask" : "allow")) as string;
+  const overrides = new Map<string, string>(); // `${photo}|${person}` -> allow | deny
+  type Rq = { id: string; photo_id: string; person_id: string; share_id: string | null; purpose: string; status: string; created_at: number; requested_by: string };
+  const requests: Rq[] = [];
+  const tagged = (pid: string) => [...new Set(faces.filter((f) => f.photo_id === pid && f.person_id && ["confirmed", "suggested", "auto"].includes(f.status)).map((f) => f.person_id!))];
+  const egress = (pid: string, ask?: { share_id: string | null; purpose: string; by: string }) => {
+    let state = "allowed";
+    for (const id of tagged(pid)) {
+      const pe = people.find((x) => x.id === id)!;
+      const d = overrides.get(`${pid}|${id}`) ?? prefOf(pe);
+      if (d === "never" || d === "deny") state = "blocked";
+      else if (d === "ask") {
+        if (state !== "blocked") state = "pending";
+        if (ask && !requests.some((q) => q.photo_id === pid && q.person_id === id && q.status === "pending"))
+          requests.push({ id: `rq${requests.length + 1}`, photo_id: pid, person_id: id, share_id: ask.share_id, purpose: ask.purpose, status: "pending", created_at: Date.now(), requested_by: ask.by });
+      }
+    }
+    return state;
+  };
+  const openRequests = () => requests.filter((q) => q.status === "pending" && !overrides.has(`${q.photo_id}|${q.person_id}`) && prefOf(people.find((x) => x.id === q.person_id)!) === "ask");
+  const egressView = (pid: string) => ({
+    state: egress(pid),
+    people: tagged(pid).map((id) => {
+      const pe = people.find((x) => x.id === id)!;
+      const o = overrides.get(`${pid}|${id}`) ?? null;
+      return { person_id: id, name: pe.display_name, pref: prefOf(pe), pref_is_default: pe.egress_pref == null, override: o, decision: o ?? prefOf(pe), can_edit: true };
+    }),
+  });
+  type Al = { id: string; title: string; photo_ids: string[]; created_at: number; updated_at: number };
+  const albums: Al[] = [];
+  let alN = 0;
+  const fronts = () => photos.filter((p) => !p.discarded && !p.back_of);
+  const albumPhotos = (id: string): P[] | null => {
+    if (id.startsWith("batch:")) return batches.some((b) => b.id === id.slice(6)) ? fronts().filter((p) => p.batch_id === id.slice(6)).sort((a, b) => a.seq - b.seq) : null;
+    const a = albums.find((x) => x.id === id);
+    return a ? a.photo_ids.map((pid) => photos.find((p) => p.id === pid)!).filter((p) => p && !p.discarded) : null;
+  };
+  const albumHead = (id: string) => {
+    if (id.startsWith("batch:")) { const b = batches.find((x) => x.id === id.slice(6))!; return { id, title: b.title, kind: "batch", batch_id: b.id }; }
+    const a = albums.find((x) => x.id === id)!;
+    return { id, title: a.title, kind: "manual", batch_id: null };
+  };
+  const img = (p: P) => ({ id: p.id, copies_v: p.copies_v, rotation: p.rotation });
+  type Sh = { id: string; target_type: string; target_id: string; allow_download: boolean; expires_at: number; revoked_at: number | null; created_by: string; created_at: number; view_count: number; last_viewed_at: number | null };
+  const shares: Sh[] = [];
+  const shareTitle = (s: Sh) => (s.target_type === "album" ? (albumPhotos(s.target_id) ? albumHead(s.target_id).title : "(gone)") : (best(photos.find((p) => p.id === s.target_id)!, "caption")?.value ?? "A photo"));
+  const shareView = (s: Sh) => {
+    const ps = s.target_type === "album" ? albumPhotos(s.target_id) ?? [] : photos.filter((p) => p.id === s.target_id);
+    const st = ps.map((p) => egress(p.id));
+    return { ...s, title: shareTitle(s), visible: st.filter((x) => x === "allowed").length, pending: st.filter((x) => x === "pending").length, blocked: st.filter((x) => x === "blocked").length };
+  };
+  // a request waiting since earlier (Milo shared a link with his photo in it)
+  egress("p6", { share_id: null, purpose: "share", by: "milo@example.com" });
+
   const svg = (p: P, kind: string) => {
     const [w, h] = kind === "thumb" ? [p.w / 4, p.h / 4] : [p.w / 2, p.h / 2];
     // stored image: if sideways, the stored pixels are the upright picture turned by -rotation.
@@ -217,6 +277,75 @@ export function mockApi(): Plugin {
           res.setHeader("content-type", "image/svg+xml");
           return res.end(svg(p, r[1]));
         }
+        // ---- M4 routes ----
+        if (path === "/api/albums" && m === "GET") {
+          const batchAlbums = batches.map((b) => ({ b, ps: albumPhotos(`batch:${b.id}`)! })).filter((x) => x.ps.length)
+            .map(({ b, ps }) => ({ id: `batch:${b.id}`, title: b.title, kind: "batch", batch_id: b.id, photo_count: ps.length, cover: img(ps[0]), updated_at: b.created_at }));
+          const manual = albums.map((a) => { const ps = albumPhotos(a.id)!; return { id: a.id, title: a.title, kind: "manual", batch_id: null, photo_count: ps.length, cover: ps[0] ? img(ps[0]) : null, updated_at: a.updated_at }; });
+          return send({ albums: [...manual, ...batchAlbums].sort((a, b) => b.updated_at - a.updated_at) });
+        }
+        if (path === "/api/albums" && m === "POST") {
+          if (!body.title?.trim()) return send({ error: "title required" }, 400);
+          const a: Al = { id: `al${++alN}`, title: body.title.trim(), photo_ids: [...new Set<string>(body.photo_ids ?? [])].filter((x) => fronts().some((p) => p.id === x)).slice(0, 2000), created_at: Date.now(), updated_at: Date.now() };
+          albums.push(a);
+          return send({ album: albumHead(a.id) });
+        }
+        if ((r = decodeURIComponent(path).match(/^\/api\/albums\/([\w:]+)(\/photos)?$/))) {
+          const id = r[1], ps = albumPhotos(id);
+          if (!ps) return send({ error: "not found" }, 404);
+          const a = albums.find((x) => x.id === id);
+          if (!r[2] && m === "GET") return send({ album: albumHead(id), photos: ps.map((p) => ({ ...pub(p), egress: egress(p.id) })) });
+          if (!a) return send({ error: "batch albums follow their batch" }, 400);
+          a.updated_at = Date.now();
+          if (!r[2] && m === "PATCH") { a.title = body.title?.trim() || a.title; return send({ album: albumHead(id) }); }
+          if (!r[2] && m === "DELETE") { for (const s of shares.filter((x) => x.target_type === "album" && x.target_id === id)) s.revoked_at ??= Date.now(); albums.splice(albums.indexOf(a), 1); return send({ ok: true }); }
+          if (r[2] && m === "POST") {
+            const ids: string[] = body.photo_ids ?? [];
+            if (body.remove) { const before = a.photo_ids.length; a.photo_ids = a.photo_ids.filter((x) => !ids.includes(x)); return send({ count: before - a.photo_ids.length, photo_count: a.photo_ids.length }); }
+            const add = [...new Set(ids)].filter((x) => !a.photo_ids.includes(x) && fronts().some((p) => p.id === x)).slice(0, Math.max(0, 2000 - a.photo_ids.length));
+            a.photo_ids.push(...add);
+            return send({ count: add.length, photo_count: a.photo_ids.length });
+          }
+        }
+        if (path === "/api/shares" && m === "POST") {
+          if (!(body.target_type === "album" ? albumPhotos(String(body.target_id)) : body.target_type === "photo" && fronts().some((p) => p.id === body.target_id))) return send({ error: "unknown target" }, 400);
+          const s: Sh = { id: `sh${shares.length + 1}`, target_type: body.target_type, target_id: body.target_id, allow_download: !!body.allow_download, expires_at: Date.now() + (body.expires_days ?? 30) * 86400000, revoked_at: null, created_by: ME, created_at: Date.now(), view_count: 0, last_viewed_at: null };
+          shares.push(s);
+          // the mock has no public page, so creating a link stands in for its first view: pending photos ask their people
+          for (const p of s.target_type === "album" ? albumPhotos(s.target_id) ?? [] : photos.filter((x) => x.id === s.target_id)) egress(p.id, { share_id: s.id, purpose: "share", by: ME });
+          return send({ share: shareView(s), url: `http://localhost/s/mock${Math.random().toString(36).slice(2, 12)}` });
+        }
+        if (path === "/api/shares" && m === "GET") {
+          const tt = url.searchParams.get("target_type"), ti = url.searchParams.get("target_id");
+          return send({ shares: shares.filter((s) => (!tt || s.target_type === tt) && (!ti || s.target_id === ti)).sort((a, b) => b.created_at - a.created_at).map(shareView) });
+        }
+        if ((r = path.match(/^\/api\/shares\/(\w+)\/revoke$/)) && m === "POST") {
+          const s = shares.find((x) => x.id === r![1]);
+          if (!s) return send({ error: "not found" }, 404);
+          s.revoked_at ??= Date.now();
+          return send({ ok: true });
+        }
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/egress$/))) {
+          if (!photos.some((p) => p.id === r![1])) return send({ error: "not found" }, 404);
+          if (m === "PUT") {
+            const k = `${r[1]}|${body.person_id}`;
+            if (body.decision == null) overrides.delete(k);
+            else {
+              overrides.set(k, body.decision);
+              for (const q of requests.filter((x) => x.photo_id === r![1] && x.person_id === body.person_id && x.status === "pending")) q.status = body.decision === "allow" ? "approved" : "denied";
+            }
+          }
+          return send(egressView(r[1]));
+        }
+        if (path === "/api/requests" && m === "GET")
+          return send({ requests: openRequests().map((q) => ({ id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), person: { id: q.person_id, name: pname(q.person_id) }, purpose: q.purpose, share_title: q.share_id ? shareTitle(shares.find((s) => s.id === q.share_id)!) : null, requested_by: q.requested_by, created_at: q.created_at })) });
+        if ((r = path.match(/^\/api\/requests\/(\w+)$/)) && m === "POST") {
+          const q = requests.find((x) => x.id === r![1] && x.status === "pending");
+          if (!q) return send({ error: "not found" }, 404);
+          q.status = body.decision === "approve" ? "approved" : "denied";
+          overrides.set(`${q.photo_id}|${q.person_id}`, body.decision === "approve" ? "allow" : "deny");
+          return send({ ok: true });
+        }
         if (path === "/api/me") return send({ email: "neil@example.com", role: "admin" });
         if (path === "/api/users/me" && m === "GET") return send({ email: "neil@example.com", role: "admin", person_id: myPerson });
         if (path === "/api/users/me" && m === "PATCH") { myPerson = body.person_id ?? null; return send({ person_id: myPerson }); }
@@ -225,10 +354,18 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/people\/(\w+)$/))) {
           const x = people.find((q) => q.id === r![1]);
           if (!x) return send({ error: "not found" }, 404);
-          if (m === "PATCH") { Object.assign(x, body); return send(x); }
+          if (m === "PATCH") {
+            if (typeof body.steward_email === "string") {
+              body.steward_email = body.steward_email.trim().toLowerCase();
+              if (![ME, ...Object.values(accounts)].includes(body.steward_email)) return send({ error: "steward must be someone with an account" }, 400);
+            }
+            Object.assign(x, body);
+            return send(x);
+          }
+          const eg = { egress_pref: x.egress_pref ?? null, effective_pref: prefOf(x), steward_email: x.steward_email ?? null, can_edit_egress: true };
           const pf = (st: string) => faces.filter((f) => f.person_id === x.id && f.status === st);
           const byTime = (a: Fc, b: Fc) => mid(photos.find((p) => p.id === a.photo_id)!) - mid(photos.find((p) => p.id === b.photo_id)!);
-          return send({ ...x, confirmed: pf("confirmed").sort(byTime).map(tile), suggested: pf("suggested").map(tile) });
+          return send({ ...x, ...eg, confirmed: pf("confirmed").sort(byTime).map(tile), suggested: pf("suggested").map(tile) });
         }
         if (path === "/api/faces/bulk" && m === "POST") {
           for (const f of faces.filter((q) => body.face_ids.includes(q.id) && (q.status === "suggested" || q.status === "auto"))) {
@@ -260,7 +397,7 @@ export function mockApi(): Plugin {
         }
         if (path === "/api/review") {
           const list = photos.filter((p) => !p.discarded && !p.back_of && counts(p).unidentified_count > 0).sort((a, b) => counts(b).unidentified_count - counts(a).unidentified_count || b.ready_at - a.ready_at).map(pub);
-          return send({ photos: list, totals: { photos: list.length, unidentified: list.reduce((t, p) => t + p.unidentified_count, 0), auto: faces.filter((f) => f.status === "auto").length } });
+          return send({ photos: list, totals: { photos: list.length, unidentified: list.reduce((t, p) => t + p.unidentified_count, 0), auto: faces.filter((f) => f.status === "auto").length, requests: openRequests().length } });
         }
         // auto-tags: every suggestion scores 0.55 + a little; the level flips them between suggested and auto
         if (path === "/api/auto" && m === "GET") {
