@@ -31,9 +31,19 @@ class Uploader:
     def get_bytes(self, path: str) -> bytes:
         return self._req("GET", path).content
 
-    def upload(self, p: Prepared, source_name: str, source_mtime: float | None = None) -> str:
-        """Returns the photo id once the Worker reports it ready with our sha256.
-        Raises UploadError / httpx.HTTPError on any failure."""
+    def download(self, path: str, dest) -> None:
+        """Streams a GET body to a file (uploaded scans can be large)."""
+        with self.http.stream("GET", self.cfg.url + path, headers=self.headers) as r:
+            if r.status_code >= 400:
+                raise UploadError(f"GET {path} -> {r.status_code}")
+            with open(dest, "wb") as f:
+                for chunk in r.iter_bytes():
+                    f.write(chunk)
+
+    def upload(self, p: Prepared, source_name: str, source_mtime: float | None = None,
+               upload_id: str | None = None) -> str:
+        """Returns the photo id once the Worker reports it ready with our sha256. With upload_id (a remote
+        upload), the photo goes to that upload's batch. Raises UploadError / httpx.HTTPError on any failure."""
         body = {
             "sha256": p.sha256, "ext": p.ext, "bytes": p.bytes, "width": p.width,
             "height": p.height, "dpi": p.dpi, "source_name": source_name,
@@ -43,6 +53,8 @@ class Uploader:
         }
         if source_mtime is not None:
             body["scanned_at"] = int(source_mtime * 1000)
+        if upload_id is not None:
+            body["upload_id"] = upload_id
         r = self._req("POST", "/agent/photos", json=body).json()
         pid = r["id"]
         if r.get("status") == "ready":

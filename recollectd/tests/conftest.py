@@ -23,6 +23,7 @@ class Fake:
         self.unknown = {"faces": []}  # body of /agent/faces/unknown
         self.enrich_context = None  # body of /agent/enrich/context
         self.note_context = None  # body of /agent/notes/:id/context
+        self.uploads = {}  # upload id -> (meta dict, file bytes) for /agent/uploads/:id[/file]
 
 
 @pytest.fixture
@@ -37,6 +38,14 @@ def fake():
             body = self.rfile.read(n)
             st.requests.append((self.command, self.path, dict(self.headers), body))
             out, code = {}, 200
+            u = re.fullmatch(r"/agent/uploads/([^/]+)(/file)?", self.path)
+            if self.command == "GET" and u and u[2] and u[1] in st.uploads:
+                data = st.uploads[u[1]][1]
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             m = re.fullmatch(r"/agent/photos/([^/]+)(/web)?", self.path)
             if self.command == "GET" and m and m[2]:
                 self.send_response(200)
@@ -44,7 +53,9 @@ def fake():
                 self.end_headers()
                 self.wfile.write(st.web)
                 return
-            if self.command == "GET" and m:
+            if self.command == "GET" and u and not u[2] and u[1] in st.uploads:
+                out = st.uploads[u[1]][0]
+            elif self.command == "GET" and m:
                 out = st.photo_meta[m[1]]
             elif self.command == "GET" and self.path.startswith("/agent/enrich/context?"):
                 out = st.enrich_context

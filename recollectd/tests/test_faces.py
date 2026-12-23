@@ -144,7 +144,7 @@ def test_paused_runner_still_claims_local_kinds(cfg, fake, tmp_path):
     r = JobRunner(cfg, store=FaceStore(tmp_path / "f.sqlite"))
     r.paused_until = r.clock() + 1000
     assert r.poll_once() is True
-    assert json.loads(fake.requests[0][3]) == {"kinds": ["faces", "match", "group"]}
+    assert json.loads(fake.requests[0][3]) == {"kinds": ["faces", "match", "group", "ingest_upload"]}
 
 
 @pytest.mark.skipif(not faces.model_present(DATA) or not list(ORIG.glob("05-*.png")), reason="needs buffalo_l + calibration scan")
