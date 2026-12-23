@@ -24,6 +24,8 @@ import { notesAgent, notesApi } from "./remember";
 import { publicShares } from "./sharepage";
 import { withListFields } from "./shown";
 import { newId } from "./ulid";
+import { exportImg, originalResponse, viewingApi } from "./viewing";
+import { galleriesApi } from "./galleries";
 import { keyUploads, madeByUpload, uploadsAgent, uploadsApi } from "./uploads";
 import { homeApi } from "./home";
 
@@ -88,6 +90,9 @@ app.route("/api", bulkApi);
 app.route("/api", notesApi);
 app.route("/agent", notesAgent);
 app.route("/s", publicShares);
+app.route("/api", viewingApi);
+app.route("/api/galleries", galleriesApi);
+app.route("/img", exportImg);
 app.route("/api", uploadsApi);
 app.route("/agent", uploadsAgent);
 app.route("/u", keyUploads);
@@ -145,16 +150,24 @@ app.get("/img/:kind/:id", async (c) => {
     if (state !== "allowed")
       return c.json({ error: state === "blocked" ? "someone in this photo does not allow it to leave" : "waiting for someone in this photo to allow it", state }, 403);
   }
+  const cache = /^\d+$/.test(c.req.query("v") ?? "") ? "private, max-age=31536000, immutable" : "private, no-cache";
+  if (kind === "original" && !viewOnly) {
+    // a download is a copy with the photo's details embedded (#8); the original in R2 is never changed
+    const res = await originalResponse(c.env, id, row.ext, { "Cache-Control": "private, no-store" });
+    if (!res) return c.notFound();
+    await audit(c.env.DB, c.get("email"), "download", "photo", id).run();
+    return res;
+  }
   const key = kind === "original" ? `originals/${id}.${row.ext}` : `${kind}/${id}.webp`;
   const obj = await c.env.BUCKET.get(key);
   if (!obj) return c.notFound();
-  if (kind === "original") await audit(c.env.DB, c.get("email"), viewOnly ? "view_original" : "download", "photo", id).run();
+  if (kind === "original") await audit(c.env.DB, c.get("email"), "view_original", "photo", id).run();
   return new Response(obj.body, {
     headers: {
       "Content-Type": kind === "original" ? EXT_TYPES[row.ext] : "image/webp",
       "Content-Length": String(obj.size),
       // ?v=<copies_v> makes the URL unique per copy, so it can be cached for good; without it always revalidate
-      "Cache-Control": /^\d+$/.test(c.req.query("v") ?? "") ? "private, max-age=31536000, immutable" : "private, no-cache",
+      "Cache-Control": cache,
     },
   });
 });

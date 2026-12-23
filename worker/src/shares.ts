@@ -32,6 +32,9 @@ async function shareOut(db: D1Database, s: ShareRow) {
   };
 }
 
+/** A smart gallery's link is read-only: never any download of originals (#30). */
+const readOnly = (b: { target_id: string }) => b.target_id.startsWith("gallery:");
+
 export const sharesApi = new Hono<HEnv>();
 
 sharesApi.post("/", async (c) => {
@@ -52,8 +55,8 @@ sharesApi.post("/", async (c) => {
     db.prepare(
       `INSERT INTO shares (id, token_hash, target_type, target_id, allow_download, expires_at, created_by, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, await sha256Hex(token), b.target_type, b.target_id, b.allow_download ? 1 : 0, expires, email, now),
-    audit(db, email, "share_create", "share", id, { target_type: b.target_type, target_id: b.target_id, expires_at: expires, allow_download: !!b.allow_download }),
+    ).bind(id, await sha256Hex(token), b.target_type, b.target_id, readOnly(b) ? 0 : b.allow_download ? 1 : 0, expires, email, now),
+    audit(db, email, "share_create", "share", id, { target_type: b.target_type, target_id: b.target_id, expires_at: expires, allow_download: !readOnly(b) && !!b.allow_download }),
   ]);
   // the people a photo waits on are asked now, before anyone opens the link
   await checkEgress(db, ids, "share", { requested_by: email, share_id: id });

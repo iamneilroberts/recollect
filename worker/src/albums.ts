@@ -3,6 +3,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { audit, egressStates } from "./egress";
+import { galleryPhotoIds, getGallery } from "./galleries";
 import { shownValues, withListFields } from "./shown";
 import { newId } from "./ulid";
 import { isSensitive, notHidden } from "./visibility";
@@ -44,6 +45,7 @@ export async function targetPhotoIds(db: D1Database, type: string, id: string): 
     const p = await db.prepare(`SELECT p.id FROM photos p WHERE p.id = ? AND ${FRONT}`).bind(id).first<{ id: string }>();
     return p ? [p.id] : null;
   }
+  if (id.startsWith("gallery:")) return galleryPhotoIds(db, id.slice(8)); // a smart gallery (#30)
   const a = await getAlbum(db, id);
   return a ? (await albumPhotos<{ id: string }>(db, a, "p.id")).map((p) => p.id) : null;
 }
@@ -51,6 +53,7 @@ export async function targetPhotoIds(db: D1Database, type: string, id: string): 
 /** Whether a photo is (still) in a share target. */
 export async function inTarget(db: D1Database, type: string, id: string, photoId: string): Promise<boolean> {
   if (type === "photo") return id === photoId && (await targetPhotoIds(db, "photo", id)) !== null;
+  if (id.startsWith("gallery:")) return !!(await galleryPhotoIds(db, id.slice(8)))?.includes(photoId);
   const row = id.startsWith("batch:")
     ? await db.prepare(`SELECT 1 AS x FROM photos p WHERE p.id = ? AND p.batch_id = ? AND ${FRONT}`).bind(photoId, id.slice(6)).first()
     : await db.prepare(`SELECT 1 AS x FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = ? AND p.id = ? AND ${FRONT}`)
@@ -60,6 +63,7 @@ export async function inTarget(db: D1Database, type: string, id: string, photoId
 
 /** An album's title, or for a photo its shown caption (else "Photo"); null when the target is gone. */
 export async function targetTitle(db: D1Database, type: string, id: string): Promise<string | null> {
+  if (type === "album" && id.startsWith("gallery:")) return (await getGallery(db, id.slice(8)))?.title ?? null;
   if (type === "album") return (await getAlbum(db, id))?.title ?? null;
   const caption = (await shownValues(db, [id], ["caption"])).get(id)?.caption?.value;
   return typeof caption === "string" ? caption : "Photo";
@@ -195,3 +199,6 @@ albums.post("/:id/photos", async (c) => {
     .bind(a.id).first<{ n: number }>();
   return c.json({ count, photo_count: total!.n });
 });
+
+// the "listed in the vault" condition, so new lists (timeline, map, slideshow) follow any change to it
+export { FRONT };
