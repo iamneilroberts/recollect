@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { sha256Hex } from "./priors";
 import { newToken } from "./shares";
+import { NO_BATCH, stationKeyRow, stationKeyUsed } from "./stations";
 import { newId } from "./ulid";
 import { unseenIds } from "./visibility";
 
@@ -184,13 +185,16 @@ uploadsApi.delete("/upload-keys/:id", async (c) => {
 
 // ---- the folder uploader (/u): an upload key, not Access, is the credential ----
 
-type KeyVars = { Bindings: HEnv["Bindings"]; Variables: { key: { id: string; email: string; batch_id: string; title: string } } };
+// a scan station key (rs_, stations.ts) sends into whichever batch its member scans into; that may be none (null)
+type KeyVars = { Bindings: HEnv["Bindings"]; Variables: { key: { id: string; email: string; batch_id: string | null; title: string | null; station?: boolean } } };
 export const keyUploads = new Hono<KeyVars>();
 
 keyUploads.use("*", async (c, next) => {
-  const key = /^Bearer (rk_[A-Za-z0-9_-]{10,100})$/.exec(c.req.header("Authorization") ?? "")?.[1];
+  const key = /^Bearer (r[ks]_[A-Za-z0-9_-]{10,100})$/.exec(c.req.header("Authorization") ?? "")?.[1];
   // the key's owner must still be a member and its batch must still exist
-  const row = key
+  const row = key?.startsWith("rs_")
+    ? await stationKeyRow(c.env.DB, key).then((r) => r && { ...r, station: true })
+    : key
     ? await c.env.DB.prepare(
         `SELECT k.id, k.email, k.batch_id, b.title FROM upload_keys k JOIN users u ON u.email = k.email JOIN batches b ON b.id = k.batch_id
          WHERE k.token_hash = ? AND k.revoked_at IS NULL`,
@@ -205,13 +209,15 @@ keyUploads.get("/check", (c) => c.json({ batch_title: c.get("key").title }));
 
 keyUploads.put("/upload", async (c) => {
   const k = c.get("key");
+  if (!k.batch_id) return c.json({ error: NO_BATCH }, 409);
   // checked before the body is read
   const used = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM uploads WHERE key_id = ? AND created_at > ?")
     .bind(k.id, Date.now() - 86_400_000).first<{ n: number }>();
   if ((used?.n ?? 0) >= KEY_DAILY_CAP)
     return c.json({ error: `this key has sent ${KEY_DAILY_CAP} files today, the most it can; try again tomorrow` }, 429);
   const res = await receive(c, k.batch_id, k.email, k.id);
-  if (res.status === 200) await c.env.DB.prepare("UPDATE upload_keys SET last_used_at = ? WHERE id = ?").bind(Date.now(), k.id).run();
+  if (res.status === 200)
+    await (k.station ? stationKeyUsed(c.env.DB, k.id) : c.env.DB.prepare("UPDATE upload_keys SET last_used_at = ? WHERE id = ?").bind(Date.now(), k.id).run());
   return res;
 });
 

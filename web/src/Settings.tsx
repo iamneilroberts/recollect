@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type ImgInfo, type ListMeta, type Privacy } from "./api";
 import { PhotoGrid } from "./Details";
+import { StationKeys } from "./Station";
 
 type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean };
 const NOTIFY: [keyof Prefs, string][] = [
@@ -52,6 +53,7 @@ export function Settings() {
         {preview !== null && <pre className="notify-preview">{preview}</pre>}
         {error && <p className="error">{error}</p>}
       </section>
+      <StationKeys />
       <section className="card">
         <p><a href="#/hidden">Hidden photos</a></p>
         {admin && <p><a href="#/admin">Admin: people with access</a></p>}
