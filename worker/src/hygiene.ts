@@ -241,6 +241,26 @@ hygieneApi.post("/hygiene/dismiss", async (c) => {
 });
 
 const PREF_RANK: Record<Pref, number> = { allow: 0, ask: 1, never: 2 };
+
+type Override = { photo_id: string; person_id: string; decision: "allow" | "deny"; decided_by: string; decided_at: number };
+/**
+ * The merged person's per-photo sharing choices ("never" means never, for anything). Per photo, each of the two decides
+ * by their own choice for it, else by their preference. A "deny" from either stays. An "allow" stays only when both
+ * allowed that photo; otherwise it is dropped, so the merged (stricter) preference decides.
+ */
+async function mergedOverrides(db: D1Database, fromId: string, intoId: string, fromPref: Pref, intoPref: Pref): Promise<Override[]> {
+  const { results } = await db.prepare("SELECT * FROM egress_overrides WHERE person_id IN (?, ?) ORDER BY decision = 'deny' DESC, decided_at")
+    .bind(fromId, intoId).all<Override>();
+  const out: Override[] = [];
+  for (const photo of new Set(results.map((o) => o.photo_id))) {
+    const rows = results.filter((o) => o.photo_id === photo);
+    const said = (id: string, pref: Pref) => rows.find((o) => o.person_id === id)?.decision ?? pref;
+    const deny = rows.find((o) => o.decision === "deny");
+    if (deny) out.push(deny);
+    else if (said(fromId, fromPref) === "allow" && said(intoId, intoPref) === "allow") out.push(rows[0]);
+  }
+  return out;
+}
 const lc = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 
 /**
@@ -285,6 +305,7 @@ hygieneApi.post("/people/:id/merge", async (c) => {
      WHERE f.status IN ('suggested','auto') AND ((f.person_id = ?1 AND r.person_id = ?2) OR (f.person_id = ?2 AND r.person_id = ?1))`,
   ).bind(from.id, into.id).all<{ id: string }>();
   const refusedIds = JSON.stringify(refused.map((r) => r.id));
+  const overrides = await mergedOverrides(db, from.id, into.id, effectivePref(from.egress_pref, fromUser), effectivePref(into.egress_pref, intoUser));
   const t = Date.now();
   await db.batch([
     db.prepare(
@@ -300,13 +321,10 @@ hygieneApi.post("/people/:id/merge", async (c) => {
     db.prepare("DELETE FROM face_rejections WHERE person_id = ?").bind(from.id),
     // a face a person confirmed as one of them is that person, whatever was said about the other
     db.prepare("DELETE FROM face_rejections WHERE person_id = ?1 AND face_id IN (SELECT id FROM faces WHERE person_id = ?1 AND status = 'confirmed')").bind(into.id),
-    // per-photo sharing choices: a "deny" from either wins
-    db.prepare(
-      `UPDATE egress_overrides SET decision = 'deny' WHERE person_id = ?1 AND decision = 'allow'
-         AND photo_id IN (SELECT photo_id FROM egress_overrides WHERE person_id = ?2 AND decision = 'deny')`,
-    ).bind(into.id, from.id),
-    db.prepare("UPDATE OR IGNORE egress_overrides SET person_id = ? WHERE person_id = ?").bind(into.id, from.id),
-    db.prepare("DELETE FROM egress_overrides WHERE person_id = ?").bind(from.id),
+    db.prepare("DELETE FROM egress_overrides WHERE person_id IN (?, ?)").bind(from.id, into.id),
+    ...overrides.map((o) =>
+      db.prepare("INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(o.photo_id, into.id, o.decision, o.decided_by, o.decided_at)),
     db.prepare("UPDATE OR IGNORE egress_requests SET person_id = ? WHERE person_id = ?").bind(into.id, from.id),
     db.prepare("DELETE FROM egress_requests WHERE person_id = ?").bind(from.id), // only a second pending request for the same photo is left
     db.prepare("UPDATE users SET person_id = ? WHERE person_id = ?").bind(into.id, from.id),

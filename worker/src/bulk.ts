@@ -70,10 +70,13 @@ bulkApi.post("/photos/bulk", async (c) => {
   const applied = { date: 0, place: 0, event: 0, description: 0, person: 0 };
   const conflicts: { photo_id: string; field: string; current: unknown; photo: { id: string; copies_v: number; rotation: number } }[] = [];
   let unchanged = 0;
-  /** Whether to write: not when the photo already shows it, nor over a different value a person confirmed (a conflict). */
-  const decide = (p: (typeof photos)[number], field: keyof typeof applied, same: boolean, locked: boolean, current: unknown) => {
-    if (same) { unchanged++; return false; }
-    if (locked && !overwrite.has(p.id)) { conflicts.push({ photo_id: p.id, field, current, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } }); return false; }
+  /**
+   * Whether to write: not when a person already confirmed this same value (`done`), nor over a different value a person
+   * confirmed (a conflict). The same value from the AI or the batch is written, so it becomes a person's and locked.
+   */
+  const decide = (p: (typeof photos)[number], field: keyof typeof applied, equal: boolean, done: boolean, locked: boolean, current: unknown) => {
+    if (done) { unchanged++; return false; }
+    if (!equal && locked && !overwrite.has(p.id)) { conflicts.push({ photo_id: p.id, field, current, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } }); return false; }
     applied[field]++;
     return true;
   };
@@ -82,21 +85,24 @@ bulkApi.post("/photos/bulk", async (c) => {
     const s: Record<string, Shown> = shown.get(p.id) ?? {};
     const lo = dates ? b.date_earliest : (s.date_earliest?.value as string | undefined), hi = dates ? b.date_latest : (s.date_latest?.value as string | undefined);
     const where = { batch: p.batch_id, lo, hi };
-    if (dates && decide(p, "date", s.date_earliest?.value === lo && s.date_latest?.value === hi, !!(s.date_earliest?.locked || s.date_latest?.locked),
-        [s.date_earliest?.value ?? null, s.date_latest?.value ?? null])) {
+    const dl = s.date_earliest, dh = s.date_latest, dEqual = dl?.value === lo && dh?.value === hi;
+    if (dates && decide(p, "date", dEqual, dEqual && !!dl?.locked && !!dh?.locked, !!(dl?.locked || dh?.locked), [dl?.value ?? null, dh?.value ?? null])) {
       write("date_earliest", lo, null, p.id);
       write("date_latest", hi, null, p.id);
     }
     if (doPlace) {
       const ref = placeRec ? placeRec.id : await link.place(place as any, where);
       const value = placeRec ? { name: placeRec.name, city: placeRec.city, state: placeRec.state, country: placeRec.country } : place;
-      if (decide(p, "place", !!ref && s.place?.ref_id === ref, !!s.place?.locked, s.place?.value ?? null)) write("place", value, ref, p.id);
+      const eq = !!ref && s.place?.ref_id === ref;
+      if (decide(p, "place", eq, eq && !!s.place?.locked, !!s.place?.locked, s.place?.value ?? null)) write("place", value, ref, p.id);
     }
     if (doEvent) {
       const ref = eventRec ? eventRec.id : await link.event(event, where);
-      if (decide(p, "event", !!ref && s.event?.ref_id === ref, !!s.event?.locked, s.event?.value ?? null)) write("event", eventRec ? eventRec.name : event, ref, p.id);
+      const eq = !!ref && s.event?.ref_id === ref;
+      if (decide(p, "event", eq, eq && !!s.event?.locked, !!s.event?.locked, s.event?.value ?? null)) write("event", eventRec ? eventRec.name : event, ref, p.id);
     }
-    if (description !== undefined && decide(p, "description", s.description?.value === description, !!s.description?.locked, s.description?.value ?? null))
+    const deq = s.description?.value === description;
+    if (description !== undefined && decide(p, "description", deq, deq && !!s.description?.locked, !!s.description?.locked, s.description?.value ?? null))
       write("description", description, null, p.id);
   }
 
@@ -119,12 +125,20 @@ bulkApi.post("/photos/bulk", async (c) => {
 
   if (personId !== undefined && photos.length) {
     const { results: have } = await db.prepare(
-      "SELECT DISTINCT photo_id FROM faces WHERE person_id = ? AND status = 'confirmed' AND photo_id IN (SELECT value FROM json_each(?))",
-    ).bind(personId, JSON.stringify(photos.map((p) => p.id))).all<{ photo_id: string }>();
-    const tagged = new Set(have.map((r) => r.photo_id));
-    const add = photos.filter((p) => !tagged.has(p.id)).map((p) => p.id);
-    unchanged += tagged.size;
-    applied.person = add.length;
+      `SELECT id, photo_id, status FROM faces WHERE person_id = ? AND status IN ('confirmed','suggested','auto')
+         AND photo_id IN (SELECT value FROM json_each(?)) ORDER BY status = 'confirmed' DESC, match_score DESC, id`,
+    ).bind(personId, JSON.stringify(photos.map((p) => p.id))).all<{ id: string; photo_id: string; status: string }>();
+    // per photo: already confirmed, or the face the matcher already put them on (a person now says they are there)
+    const best = new Map<string, { id: string; status: string }>();
+    for (const f of have) if (!best.has(f.photo_id)) best.set(f.photo_id, f);
+    const confirm = [...best.values()].filter((f) => f.status !== "confirmed").map((f) => f.id);
+    const add = photos.filter((p) => !best.has(p.id)).map((p) => p.id);
+    unchanged += best.size - confirm.length;
+    applied.person = add.length + confirm.length;
+    const touched = photos.filter((p) => !best.has(p.id) || confirm.includes(best.get(p.id)!.id)).map((p) => p.id);
+    if (confirm.length)
+      stmts.push(db.prepare("UPDATE faces SET status = 'confirmed', confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?))")
+        .bind(email, now, now, JSON.stringify(confirm)));
     if (add.length) {
       const { x, y, w, h } = WHOLE_PHOTO;
       stmts.push(
@@ -132,10 +146,9 @@ bulkApi.post("/photos/bulk", async (c) => {
           `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, manual, confirmed_by, confirmed_at, created_at, updated_at)
            SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, ?3, ?4, ?5, 0, 'confirmed', ?6, 1, ?7, ?8, ?8, ?8 FROM json_each(?1)`,
         ).bind(JSON.stringify(add.map((id) => [newId(now), id])), x, y, w, h, personId, email, now),
-        recountPhotos(db, add),
-        markStale(db, "id IN (SELECT value FROM json_each(?))", JSON.stringify(add)),
       );
     }
+    if (touched.length) stmts.push(recountPhotos(db, touched), markStale(db, "id IN (SELECT value FROM json_each(?))", JSON.stringify(touched)));
   }
   if (stmts.length) await db.batch(stmts);
   return c.json({ applied, unchanged, conflicts, missing: ids.length - photos.length });

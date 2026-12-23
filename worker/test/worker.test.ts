@@ -2361,6 +2361,42 @@ describe("#38 merges keep confirmed facts, provenance and privacy", () => {
   });
 });
 
+describe("#38 person merge never lets out a photo either person blocks", () => {
+  const state = async (photo: string) => (await apiJson(`/api/photos/${photo}/egress`)).state;
+  const allowOn = (photo: string, person: string) =>
+    E.DB.prepare("INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at) VALUES (?, ?, 'allow', 'neil@example.com', 0)").bind(photo, person).run();
+  it("the kept person's allow on a photo does not outlast the other's never", async () => {
+    const never = await newPerson({ display_name: "Ruby" }), keep = await newPerson({ display_name: "Rubie" });
+    await api(`/api/people/${never.id}`, { egress_pref: "never" }, "PATCH");
+    await api(`/api/people/${keep.id}`, { egress_pref: "ask" }, "PATCH");
+    const [x] = await mkPhotos(1);
+    await faceOf(x, never.id, "suggested", null);
+    await faceOf(x, keep.id);
+    await allowOn(x, keep.id);
+    await apiJson(`/api/people/${never.id}/merge`, { into: keep.id });
+    expect(await state(x)).toBe("blocked");
+    expect(await E.DB.prepare("SELECT 1 FROM egress_overrides WHERE photo_id = ?").bind(x).first()).toBeNull();
+  });
+  it("the merged-in person's allow does not move onto a person who never shares; an allow both gave stays", async () => {
+    const gone = await newPerson({ display_name: "Ann" }), keep = await newPerson({ display_name: "Annie" });
+    await api(`/api/people/${keep.id}`, { egress_pref: "never" }, "PATCH");
+    const [x, y] = await mkPhotos(2);
+    await faceOf(x, gone.id);
+    await allowOn(x, gone.id);
+    await apiJson(`/api/people/${gone.id}/merge`, { into: keep.id });
+    expect(await state(x)).toBe("blocked");
+    // both allowed this photo: it may still leave
+    const a = await newPerson({ display_name: "Bo" }), b = await newPerson({ display_name: "Bobby" });
+    await api(`/api/people/${a.id}`, { egress_pref: "ask" }, "PATCH");
+    await api(`/api/people/${b.id}`, { egress_pref: "ask" }, "PATCH");
+    await faceOf(y, a.id);
+    await allowOn(y, a.id);
+    await allowOn(y, b.id);
+    await apiJson(`/api/people/${a.id}/merge`, { into: b.id });
+    expect(await state(y)).toBe("allowed");
+  });
+});
+
 describe("#26 bulk apply to selected photos", () => {
   it("fills empty and AI values as a person's; leaves a different value a person confirmed and lists it; overwrite is per photo", async () => {
     const [empty, ai, mine, same] = await mkPhotos(4);
@@ -2394,13 +2430,23 @@ describe("#26 bulk apply to selected photos", () => {
       expect((await api("/api/photos/bulk", bad)).status).toBe(400);
   });
 
+  it("an AI value equal to the bulk value becomes a person's locked value, so a re-run cannot replace it", async () => {
+    const [p] = await mkPhotos(1);
+    await enrichOnce([p], () => ({ description: F("a lake trip") }));
+    const r = await apiJson("/api/photos/bulk", { photo_ids: [p], description: "a lake trip" });
+    expect([r.applied.description, r.unchanged]).toEqual([1, 0]);
+    expect((await detail(p)).shown.description).toMatchObject({ value: "a lake trip", source: "user", locked: true });
+  });
+
   it("tags a person on every photo once, as a person's tag for the whole photo; their sharing choice then applies", async () => {
     const ruby = await newPerson({ display_name: "Ruby" });
     await api(`/api/people/${ruby.id}`, { egress_pref: "never" }, "PATCH");
-    const [a, b] = await mkPhotos(2);
+    const [a, b, c] = await mkPhotos(3);
     await faceOf(a, ruby.id);
-    const r = await apiJson("/api/photos/bulk", { photo_ids: [a, b], person_id: ruby.id });
-    expect([r.applied.person, r.unchanged]).toEqual([1, 1]);
+    const sug = await faceOf(c, ruby.id, "suggested", null); // the matcher already put her on a face: that face is confirmed, no second tag
+    const r = await apiJson("/api/photos/bulk", { photo_ids: [a, b, c], person_id: ruby.id });
+    expect([r.applied.person, r.unchanged]).toEqual([2, 1]);
+    expect(await E.DB.prepare("SELECT id, status FROM faces WHERE photo_id = ?").bind(c).all().then((x: any) => x.results)).toEqual([{ id: sug, status: "confirmed" }]);
     expect(await E.DB.prepare("SELECT x, y, w, h, status, manual, confirmed_by FROM faces WHERE photo_id = ?").bind(b).first())
       .toEqual({ x: 0, y: 0, w: 1, h: 1, status: "confirmed", manual: 1, confirmed_by: "neil@example.com" });
     expect((await row(b)).identified_count).toBe(1);

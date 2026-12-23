@@ -375,8 +375,8 @@ export function mockApi(): Plugin {
     };
     for (const p of ps) {
       const decide = (field: string, same: boolean, locked: boolean, current: any) => {
-        if (same) { unchanged++; return false; }
-        if (locked && !over.has(p.id)) { conflicts.push({ photo_id: p.id, field, current, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } }); return false; }
+        if (same && locked) { unchanged++; return false; } // the same AI value is written as yours
+        if (!same && locked && !over.has(p.id)) { conflicts.push({ photo_id: p.id, field, current, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } }); return false; }
         applied[field]++;
         return true;
       };
@@ -395,7 +395,9 @@ export function mockApi(): Plugin {
       const d = best(p, "description");
       if (b.description && decide("description", d?.value === b.description, !!d?.locked, d?.value ?? null)) setField(p, "description", b.description);
       if (b.person_id) {
-        if (faces.some((f) => f.photo_id === p.id && f.person_id === b.person_id && f.status === "confirmed")) unchanged++;
+        const had = faces.filter((f) => f.photo_id === p.id && f.person_id === b.person_id && ["confirmed", "suggested", "auto"].includes(f.status));
+        if (had.some((f) => f.status === "confirmed")) unchanged++;
+        else if (had.length) { applied.person++; had[0].status = "confirmed"; }
         else { applied.person++; faces.push({ id: `w${faces.length + 1}x${Date.now() % 1000}`, photo_id: p.id, x: 0, y: 0, w: 1, h: 1, ux: 0, uy: 0, uw: 1, uh: 1, status: "confirmed", person_id: b.person_id, match_score: null, match_basis: null, rejected: new Set(), manual: 1 }); }
       }
     }
