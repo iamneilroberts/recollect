@@ -12,8 +12,11 @@ export function Albums() {
   const [error, setError] = useState("");
   const [title, setTitle] = useState("");
   const [adding, setAdding] = useState(false);
+  const [admin, setAdmin] = useState(false);
+  const [made, setMade] = useState("");
 
   useEffect(() => {
+    api<{ role: string }>("GET", "/api/me").then((r) => setAdmin(r.role === "admin")).catch(() => {});
     api<{ albums: AlbumRow[] }>("GET", "/api/albums").then((r) => setAlbums(r.albums)).catch((e) => setError(`Could not load albums (${e.message})`));
   }, []);
 
@@ -42,6 +45,13 @@ export function Albums() {
           </div>
         </form>
       )}
+      {admin && (
+        <button className="big" onClick={async () => {
+          try { const r = await api<{ queued: boolean }>("POST", "/api/memories/refresh"); setMade(r.queued ? "Queued: new memories will appear after the homelab builds them." : "Nothing new to make right now."); }
+          catch (e2) { setError(`Could not start it (${(e2 as Error).message})`); }
+        }}>Make new memories</button>
+      )}
+      {made && <p className="note">{made}</p>}
       {error && <p className="error">{error}</p>}
       {albums && albums.length === 0 && <p className="empty">No albums yet.</p>}
       <ul className="list albums">
@@ -51,7 +61,7 @@ export function Albums() {
               <span className="cthumb">{a.cover && <Blur on={a.cover.sensitive}><img src={imgUrl("thumb", a.cover)} style={{ transform: `rotate(${a.cover.rotation}deg)` }} alt="" loading="lazy" /></Blur>}</span>
               <span>
                 <strong>{a.title}</strong>
-                <span className="sub">{plural(a.photo_count, "photo")} · {a.kind === "batch" ? "batch" : "your album"}</span>
+                <span className="sub">{plural(a.photo_count, "photo")} · {a.kind === "batch" ? "batch" : a.kind === "memory" ? "memory" : "your album"}</span>
               </span>
             </a>
           </li>
@@ -65,11 +75,12 @@ export function Albums() {
 const MARK = { blocked: "won't be shared", pending: "waiting for OK" } as const;
 
 export function Album({ id }: { id: string }) {
-  const [d, setD] = useState<{ album: { id: string; title: string; kind: "batch" | "manual"; batch_id: string | null }; photos: AlbumPhoto[] } | null>(null);
+  const [d, setD] = useState<{ album: { id: string; title: string; kind: "batch" | "manual" | "memory"; batch_id: string | null; intro?: string | null }; photos: AlbumPhoto[] } | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [admin, setAdmin] = useState(false);
   const sel = useSelection();
   const search = useSearch();
 
@@ -82,6 +93,7 @@ export function Album({ id }: { id: string }) {
     }
   }, [id]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { api<{ role: string }>("GET", "/api/me").then((r) => setAdmin(r.role === "admin")).catch(() => {}); }, []);
   useEffect(() => { const n = sessionStorage.getItem("albumNote"); if (n) { setNote(n); sessionStorage.removeItem("albumNote"); } }, []);
 
   if (!d) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
@@ -100,6 +112,11 @@ export function Album({ id }: { id: string }) {
   });
   const remove = () => run("Could not delete", async () => {
     if (!confirm(`Delete the album "${d.album.title}"? Its share links stop working. The photos stay in the vault.`)) return;
+    await api("DELETE", `/api/albums/${id}`);
+    location.hash = "#/albums";
+  });
+  const removeMemory = () => run("Could not remove", async () => {
+    if (!confirm(`Remove the memory "${d.album.title}"? The photos stay in the vault.`)) return;
     await api("DELETE", `/api/albums/${id}`);
     location.hash = "#/albums";
   });
@@ -128,6 +145,12 @@ export function Album({ id }: { id: string }) {
         {out > 0 && ` · ${out} won't go out in a link yet`}
         {d.album.kind === "batch" && d.album.batch_id && <> · <a href={`#/batches/${d.album.batch_id}`}>open the batch</a></>}
       </p>
+      {d.album.kind === "memory" && (
+        <>
+          {d.album.intro && <p>{d.album.intro}</p>}
+          <p className="hint">Made automatically from what the family has written about these photos. Only family members signed in can see it.</p>
+        </>
+      )}
       {error && <p className="error">{error}</p>}
       {d.photos.length > 0 && search.bar(null, search.searching ? `${view.length} of ${d.photos.length}` : undefined)}
       {!sel.on ? (
@@ -139,6 +162,7 @@ export function Album({ id }: { id: string }) {
           {manual && <button className="big" disabled={!d.photos.length} onClick={() => sel.setOn(true)}>Select</button>}
           {manual && <button className="big" onClick={() => setRenaming(d.album.title)}>Rename</button>}
           {manual && <button className="big danger" onClick={remove}>Delete</button>}
+          {d.album.kind === "memory" && admin && <button className="big danger" onClick={removeMemory}>Remove this memory</button>}
         </div>
       ) : (
         <div className="tools selecting">

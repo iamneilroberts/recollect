@@ -1,5 +1,5 @@
 """Job runner: polls the Worker for jobs (parse_priors, parse_note, enrich, faces, match, group,
-ingest_upload), runs them, posts the result."""
+ingest_upload, scenes, memories), runs them, posts the result."""
 import logging
 import threading
 import time
@@ -13,16 +13,18 @@ from PIL import Image
 from recollectd import faces as facelib
 from recollectd import groups as grouplib
 from recollectd import match as matchlib
+from recollectd import scenes as sceneslib
 from recollectd.config import Config
 from recollectd.enrich import enrich
+from recollectd.memories import memories
 from recollectd.priors import UsageLimit, parse_priors
 from recollectd.remote import Unreadable, ingest_upload
 from recollectd.remember import parse_note
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload"]
-LOCAL_KINDS = ["faces", "match", "group", "ingest_upload"]  # no Claude needed: still claimed while the usage pause is on
+KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories"]
+LOCAL_KINDS = ["faces", "match", "group", "ingest_upload", "scenes"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
 
@@ -39,6 +41,7 @@ class JobRunner:
         self.paused_until = 0.0
         self.analyzer = analyzer or (lambda im: facelib.analyze(im, cfg.data))
         self._store = store
+        self._scene_store = None
         self.stop = threading.Event()
 
     def _post(self, path: str, body: dict) -> dict:
@@ -94,6 +97,10 @@ class JobRunner:
                 result = self.match_job(p)
             elif kind == "group":
                 result = self.group_job()
+            elif kind == "scenes":
+                result = self.scenes_job()
+            elif kind == "memories":
+                result = memories(self.up)
             elif kind == "enrich":
                 result = self.enricher(p)
             elif kind == "parse_note":
@@ -164,6 +171,38 @@ class JobRunner:
         faces = self.up.get_json("/agent/faces/unknown")["faces"]
         emb = self.store.get_many(f["face_id"] for f in faces)
         return {"groups": grouplib.group_faces(faces, emb, self.cfg.group_t)}
+
+    def scenes_job(self) -> dict:
+        """Cross-batch scene pairs (issue #12). Fingerprints at most MAX_NEW new photos per run; posts ids and scores only,
+        or {"unchanged": true} when nothing new was fingerprinted."""
+        photos = self.up.get_json("/agent/scenes/photos")["photos"]
+        st = self.scene_store
+        new = 0
+        for p in photos:
+            pid, cv, rot = p["id"], p.get("copies_v"), p.get("rotation") or 0
+            if st.current(pid, cv, rot) or new >= sceneslib.MAX_NEW:
+                continue
+            try:
+                g, desc, kp = sceneslib.fingerprint(sceneslib.decode(self.up.get_bytes(f"/agent/photos/{pid}/web")), rot)
+            except Exception as e:
+                log.warning("scenes: photo %s skipped: %s", pid, e)
+                continue
+            st.put(pid, cv, rot, g, desc, kp)
+            new += 1
+        if not new:
+            return {"unchanged": True}  # the Worker keeps the pairs it has
+        fps = {}
+        for p in photos:
+            fp = st.get(p["id"])
+            if fp:
+                fps[p["id"]] = (p["batch_id"], *fp)
+        return {"pairs": sceneslib.pair_photos(fps)}
+
+    @property
+    def scene_store(self) -> sceneslib.SceneStore:
+        if self._scene_store is None:
+            self._scene_store = sceneslib.SceneStore(self.cfg.data / "scenes.sqlite")
+        return self._scene_store
 
     def _suggest(self, opens: list[dict], labels: dict) -> list[dict]:
         ids = {c["face_id"] for c in labels["confirmed"]} | {o["face_id"] for o in opens}

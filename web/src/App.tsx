@@ -20,6 +20,7 @@ import { Feed } from "./Feed";
 import { GalleryPage } from "./Galleries";
 import { Layouts } from "./Layouts";
 import { PlaceMap, Timeline } from "./Timeline";
+import { Overnight, Scenes } from "./Overnight";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -121,6 +122,10 @@ export function App() {
         <UnknownFaces />
       ) : path.startsWith("#/review/auto") ? (
         <AutoTags />
+      ) : path.startsWith("#/review/overnight") ? (
+        <Overnight />
+      ) : path.startsWith("#/review/scenes") ? (
+        <Scenes />
       ) : sec === "review" ? (
         <Review />
       ) : sec === "gallery" ? (

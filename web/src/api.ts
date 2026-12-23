@@ -149,7 +149,7 @@ export async function recheck(body: { photo_ids: string[] } | { batch_id: string
 // ---- Albums and sharing (M4) ----
 export type Egress = "allowed" | "pending" | "blocked";
 export type Pref = "allow" | "ask" | "never";
-export type AlbumRow = { id: string; title: string; kind: "batch" | "manual"; batch_id: string | null; photo_count: number; cover: ImgInfo | null; updated_at: number };
+export type AlbumRow = { id: string; title: string; kind: "batch" | "manual" | "memory"; intro?: string | null; batch_id: string | null; photo_count: number; cover: ImgInfo | null; updated_at: number };
 export type AlbumPhoto = ImgInfo & ListMeta & { egress: Egress };
 export type Share = {
   id: string; target_type: "album" | "photo"; target_id: string; title: string; allow_download: boolean | number;
@@ -184,3 +184,24 @@ export type NoteDetail = Note & { changed: { photo: Item; how: "linked" | "sugge
 /** "Grandma's house", or the town for a place without a name. */
 export const placeName = (p: { name: string | null; city: string | null }) => p.name || p.city || "A place";
 export const placeWhere = (p: { name: string | null; city: string | null; state: string | null }) => [p.name ? p.city : null, p.state].filter(Boolean).join(", ");
+
+// ---- Overnight check and look-alike photos ----
+export type Fix = {
+  id: string; run_id: string; photo_id: string; field: string; old_value: unknown; new_value: unknown; confidence: number | null;
+  evidence: string[]; created_at: number; reverted_at: number | null; photo: ImgInfo;
+};
+const FIELD_NAMES: Record<string, string> = {
+  date_earliest: "Earliest date", date_latest: "Latest date", place: "Place", event: "Event", occasion: "Occasion", category: "Kind of photo",
+  caption: "Caption", description: "Description", setting: "Setting", scene: "Scene", tags: "Tags", color_type: "Color",
+};
+export const fieldName = (f: string) => FIELD_NAMES[f] ?? f;
+/** A field value as one short line: places join their parts, lists join with commas, nothing shows as (empty). */
+export function showValue(v: unknown): string {
+  if (v == null || v === "") return "(empty)";
+  if (Array.isArray(v)) return v.map((x) => showValue(x)).join(", ") || "(empty)";
+  if (typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return ["name", "city", "state", "country"].map((k) => o[k]).filter((x) => typeof x === "string" && x).join(", ") || "(empty)";
+  }
+  return String(v);
+}

@@ -31,7 +31,9 @@
     // Application Audience (AUD) tag of the Access application
     "ACCESS_AUD": "d0e8d605ff97dc15e8ca1b6110052cfa0e6d1598f6448aa438f2db75874c9c2e",
     // Client ID of the homelab's Access service token
-    "AGENT_CLIENT_ID": "e9b04b3bf0f4738467d5b0b9a7df9d8c.access"
+    "AGENT_CLIENT_ID": "e9b04b3bf0f4738467d5b0b9a7df9d8c.access",
+    // overnight re-checks (#39): UTC hours "start-end"; 7-12 is 1-6 am Central (2-7 am in summer). Empty = off.
+    "BACKFILL_HOURS_UTC": "7-12"
   }
   // Secret (not here): AGENT_KEY  ->  npx wrangler secret put AGENT_KEY
 }

@@ -23,6 +23,7 @@ export function useSearch({ browse = false } = {}) {
   }, []);
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [understood, setUnderstood] = useState<{ decade: number | null; words: string[] } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const t = q.trim();
@@ -35,8 +36,8 @@ export function useSearch({ browse = false } = {}) {
     if (!qs.toString()) { setHits(null); setError(""); return; }
     let live = true;
     const timer = setTimeout(() => {
-      api<{ photos: Hit[]; total: number }>("GET", `/api/search?${qs}`)
-        .then((r) => { if (live) { setHits(r.photos); setTotal(r.total); setError(""); } })
+      api<{ photos: Hit[]; total: number; understood?: { decade: number | null; words: string[] } }>("GET", `/api/search?${qs}`)
+        .then((r) => { if (live) { setHits(r.photos); setTotal(r.total); setUnderstood(r.understood ?? null); setError(""); } })
         .catch((e) => live && setError(`Search failed (${e.message})`));
     }, 250);
     return () => { live = false; clearTimeout(timer); };
@@ -59,7 +60,7 @@ export function useSearch({ browse = false } = {}) {
           <input
             type="search"
             aria-label="Search photos"
-            placeholder="Search names, places, years"
+            placeholder="Search: kids at the lake in the 70s"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             enterKeyHint="search"
@@ -101,6 +102,9 @@ export function useSearch({ browse = false } = {}) {
         <div className="chips fchips">
           {active.map((a) => <button key={a.label} className="chip on" onClick={a.off} aria-label={`Turn off filter: ${a.label}`}>{a.label} ✕</button>)}
         </div>
+      )}
+      {q.trim() && understood && (understood.decade != null || understood.words.length > 0) && (
+        <p className="sub">Looking for: {[...(understood.decade != null ? [`${understood.decade}s`] : []), ...understood.words].join(" · ")}</p>
       )}
       {error && <p className="error">{error}</p>}
     </div>

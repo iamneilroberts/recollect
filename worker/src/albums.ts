@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { audit, egressStates } from "./egress";
 import { galleryPhotoIds, getGallery } from "./galleries";
+import { dismissMemory } from "./memories";
 import { shownValues, withListFields } from "./shown";
 import { newId } from "./ulid";
 import { isSensitive, notHidden } from "./visibility";
@@ -13,7 +14,8 @@ const FRONT = `p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND 
 const MAX_ALBUM = 2000;
 const MAX_ADD = 500;
 
-export type Album = { id: string; title: string; kind: "batch" | "manual"; batch_id: string | null };
+// a memory (#31) is an album the homelab made: read-only, removable by an admin
+export type Album = { id: string; title: string; kind: "batch" | "manual" | "memory"; batch_id: string | null; intro?: string | null };
 
 export async function getAlbum(db: D1Database, id: string): Promise<Album | null> {
   if (id.startsWith("batch:")) {
@@ -21,8 +23,8 @@ export async function getAlbum(db: D1Database, id: string): Promise<Album | null
     return b ? { id, title: b.title, kind: "batch", batch_id: b.id } : null;
   }
   if (!ID_RE.test(id)) return null;
-  const a = await db.prepare("SELECT id, title FROM albums WHERE id = ?").bind(id).first<{ id: string; title: string }>();
-  return a ? { id: a.id, title: a.title, kind: "manual", batch_id: null } : null;
+  const a = await db.prepare("SELECT id, title, kind, intro FROM albums WHERE id = ?").bind(id).first<{ id: string; title: string; kind: "manual" | "memory"; intro: string | null }>();
+  return a ? { id: a.id, title: a.title, kind: a.kind, batch_id: null, ...(a.kind === "memory" ? { intro: a.intro } : {}) } : null;
 }
 
 /** The album's ready, kept front photos in album order: scan order for a batch, position for a manual album. */
@@ -87,7 +89,7 @@ albums.get("/", async (c) => {
        LEFT JOIN photos cp ON cp.id = (SELECT p.id FROM photos p WHERE p.batch_id = b.id AND ${FRONT} ORDER BY p.seq LIMIT 1)`,
     ).all<any>(),
     db.prepare(
-      `SELECT a.id, a.title, a.updated_at,
+      `SELECT a.id, a.title, a.kind, a.intro, a.updated_at,
               (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND ${FRONT}) AS photo_count,
               cp.id AS c_id, cp.copies_v AS c_v, cp.rotation AS c_rot, ${isSensitive("cp")} AS c_sens
        FROM albums a
@@ -100,7 +102,10 @@ albums.get("/", async (c) => {
       id: `batch:${r.id}`, title: r.title, kind: "batch", batch_id: r.id, photo_count: r.photo_count, cover: cover(r),
       updated_at: Math.max(r.updated_at, r.last_ready ?? 0),
     })),
-    ...manual.results.map((r) => ({ id: r.id, title: r.title, kind: "manual", batch_id: null, photo_count: r.photo_count, cover: cover(r), updated_at: r.updated_at })),
+    ...manual.results.filter((r) => r.kind === "manual" || r.photo_count > 0).map((r) => ({
+      id: r.id, title: r.title, kind: r.kind, batch_id: null, photo_count: r.photo_count, cover: cover(r), updated_at: r.updated_at,
+      ...(r.kind === "memory" ? { intro: r.intro } : {}),
+    })),
   ].sort((a, b) => b.updated_at - a.updated_at || (a.id < b.id ? 1 : -1));
   return c.json({ albums: list });
 });
@@ -150,7 +155,7 @@ albums.post("/", async (c) => {
 async function manualAlbum(c: any): Promise<Album | Response> {
   const a = await getAlbum(c.env.DB, c.req.param("id"));
   if (!a) return c.json({ error: "not found" }, 404);
-  if (a.kind !== "manual") return c.json({ error: "a batch album follows its batch" }, 400);
+  if (a.kind !== "manual") return c.json({ error: a.kind === "memory" ? "a memory cannot be changed" : "a batch album follows its batch" }, 400);
   return a;
 }
 
@@ -164,12 +169,13 @@ albums.patch("/:id", async (c) => {
 });
 
 albums.delete("/:id", async (c) => {
-  const a = await manualAlbum(c);
+  const found = await getAlbum(c.env.DB, c.req.param("id"));
+  const a = found?.kind === "memory" ? found : await manualAlbum(c);
   if (a instanceof Response) return a;
   const db = c.env.DB;
   const email = c.get("email");
   const owner = await db.prepare("SELECT created_by FROM albums WHERE id = ?").bind(a.id).first<{ created_by: string }>();
-  if (owner!.created_by !== email && c.get("role") !== "admin") return c.json({ error: "forbidden" }, 403);
+  if ((a.kind === "memory" || owner!.created_by !== email) && c.get("role") !== "admin") return c.json({ error: "forbidden" }, 403);
   const now = Date.now();
   const { results: live } = await db.prepare("SELECT id FROM shares WHERE target_type = 'album' AND target_id = ? AND revoked_at IS NULL")
     .bind(a.id).all<{ id: string }>();
@@ -179,6 +185,7 @@ albums.delete("/:id", async (c) => {
     ...live.map((s) => audit(db, email, "share_revoke", "share", s.id, { reason: "album deleted" })),
     db.prepare("DELETE FROM album_photos WHERE album_id = ?").bind(a.id),
     db.prepare("DELETE FROM albums WHERE id = ?").bind(a.id),
+    ...(a.kind === "memory" ? [dismissMemory(db, a.title, email)] : []),
   ]);
   return c.json({ ok: true });
 });
