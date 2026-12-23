@@ -136,6 +136,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
 
   const back = () => (history.length > 1 ? history.back() : (location.hash = review ? "#/review" : "#/"));
 
+  const live = useRef(true);
+  useEffect(() => () => { live.current = false; }, []);
+
   async function toggleOriginal() {
     setOrigMsg("");
     if (showOrig || origUrl) return setShowOrig(!showOrig);
@@ -146,8 +149,11 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         const j = (await r.json().catch(() => null)) as { error?: string } | null;
         return setOrigMsg(`The original can't be shown: ${j?.error ?? `HTTP ${r.status}`}.`);
       }
-      setOrigUrl(URL.createObjectURL(await r.blob()));
+      const url = URL.createObjectURL(await r.blob());
+      if (!live.current) return URL.revokeObjectURL(url); // swiped away while it loaded
+      setOrigUrl(url);
       setShowOrig(true);
+      setPlacing(false);
     } catch (e) {
       setOrigMsg(`Could not load the original (${(e as Error).message})`);
     } finally {
@@ -233,14 +239,14 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
         }}
       >
-        <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing ? placeAt : undefined}>
+        <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing && !showOrig ? placeAt : undefined}>
           <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
             {showOrig && origUrl ? (
-              <img src={origUrl} alt="" onError={() => { setShowOrig(false); setOrigMsg("This browser can't show the original file. Showing the enhanced copy."); }} />
+              <img src={origUrl} alt="" style={{ objectFit: "contain" }} onError={() => { setShowOrig(false); setOrigMsg("This browser can't show the original file. Showing the enhanced copy."); }} />
             ) : (
               <img src={imgUrl("web", photo)} alt="" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
             )}
-            {boxes && visible.map((f) => (
+            {boxes && !showOrig && visible.map((f) => (
               <button
                 key={f.id}
                 className={"fbox " + cls(f)}
@@ -298,7 +304,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             {showIgnored ? "Hide ignored" : `${ignored} ignored`}
           </button>
         )}
-        {!placing && <button className="chip" onClick={() => setPlacing(true)}>+ Tag someone missed</button>}
+        {!placing && <button className="chip" onClick={() => { setShowOrig(false); setPlacing(true); }}>+ Tag someone missed</button>}
       </div>
       {placing && (
         <div className="card placebar">

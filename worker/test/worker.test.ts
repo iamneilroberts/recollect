@@ -1640,7 +1640,7 @@ describe("M4 share links", () => {
     expect((await pub(s.path)).status).toBe(429);
   });
 
-  it("viewing an original in the app (?view=1) skips the egress check and the audit (#34)", async () => {
+  it("viewing an original in the app (?view=1) skips the egress check and is audited as a view (#34)", async () => {
     const tanya = await mkPerson("Tanya");
     await mkUser("tanya@example.com", "member", tanya.id);
     const p = await photo();
@@ -1650,6 +1650,7 @@ describe("M4 share links", () => {
     expect((await call(`/img/original/${p}?view=1`, { headers: u })).status).toBe(200);
     expect((await call(`/img/original/${p}`, { headers: u })).status).toBe(403);
     expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM egress_requests").first("n")).toBe(0);
+    expect(await auditActions()).toContain("view_original");
     expect(await auditActions()).not.toContain("download");
   });
 

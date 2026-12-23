@@ -106,7 +106,7 @@ app.get("/img/:kind/:id", async (c) => {
   if (!row) return c.notFound();
   // an original leaves the vault, so it passes the egress check, for members too (members see thumb and web freely)
   // a back has no faces of its own, so it follows its front
-  // ?view=1 is the in-app Original/Enhanced toggle (#34): viewing inside the vault is not egress, so no check and no audit
+  // ?view=1 is the in-app Original/Enhanced toggle (#34): viewing inside the vault is not egress, so no check; it is audited as view_original
   const viewOnly = kind === "original" && c.req.query("view") === "1";
   if (kind === "original" && !viewOnly) {
     const front = row.back_of ?? id;
@@ -117,7 +117,7 @@ app.get("/img/:kind/:id", async (c) => {
   const key = kind === "original" ? `originals/${id}.${row.ext}` : `${kind}/${id}.webp`;
   const obj = await c.env.BUCKET.get(key);
   if (!obj) return c.notFound();
-  if (kind === "original" && !viewOnly) await audit(c.env.DB, c.get("email"), "download", "photo", id).run();
+  if (kind === "original") await audit(c.env.DB, c.get("email"), viewOnly ? "view_original" : "download", "photo", id).run();
   return new Response(obj.body, {
     headers: {
       "Content-Type": kind === "original" ? EXT_TYPES[row.ext] : "image/webp",
