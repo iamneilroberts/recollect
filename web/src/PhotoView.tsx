@@ -30,8 +30,8 @@ const loaded = new Map<string, Loaded>();
 const natural = new Map<string, { w: number; h: number }>();
 async function fetchPhoto(id: string): Promise<Loaded> {
   // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich }>("GET", `/api/photos/${id}`);
-  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich } };
+  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich }>("GET", `/api/photos/${id}`);
+  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich } };
   loaded.set(id, v);
   return v;
 }
@@ -63,6 +63,12 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const setNat = (v: { w: number; h: number }) => { natural.set(id, v); setNatState(v); };
   const [area, setArea] = useState({ w: 0, h: 0 });
   const stage = useRef<HTMLDivElement>(null);
+  // #34: the enhanced web copy shows by default; the untouched original comes through /img/original?view=1 (signed-in only; viewing in the app is not egress)
+  const [origUrl, setOrigUrl] = useState<string | null>(null);
+  const [showOrig, setShowOrig] = useState(false);
+  const [origBusy, setOrigBusy] = useState(false);
+  const [origMsg, setOrigMsg] = useState("");
+  useEffect(() => () => { if (origUrl) URL.revokeObjectURL(origUrl); }, [origUrl]);
 
   const load = useCallback(async () => {
     try {
@@ -130,6 +136,48 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
 
   const back = () => (history.length > 1 ? history.back() : (location.hash = review ? "#/review" : "#/"));
 
+  const live = useRef(true);
+  useEffect(() => () => { live.current = false; }, []);
+
+  async function toggleOriginal() {
+    setOrigMsg("");
+    if (showOrig || origUrl) return setShowOrig(!showOrig);
+    setOrigBusy(true);
+    try {
+      const r = await fetch(`/img/original/${id}?view=1`);
+      if (!r.ok) {
+        const j = (await r.json().catch(() => null)) as { error?: string } | null;
+        return setOrigMsg(`The original can't be shown: ${j?.error ?? `HTTP ${r.status}`}.`);
+      }
+      const url = URL.createObjectURL(await r.blob());
+      if (!live.current) return URL.revokeObjectURL(url); // swiped away while it loaded
+      setOrigUrl(url);
+      setShowOrig(true);
+      setPlacing(false);
+    } catch (e) {
+      setOrigMsg(`Could not load the original (${(e as Error).message})`);
+    } finally {
+      setOrigBusy(false);
+    }
+  }
+
+  async function toggleStar() {
+    if (!photo) return;
+    const starred = !photo.starred;
+    const set = (v: boolean) => {
+      setPhoto((p) => (p ? { ...p, starred: v } : p));
+      const c = loaded.get(id);
+      if (c) c.photo = { ...c.photo, starred: v };
+    };
+    set(starred);
+    try {
+      await api("PUT", `/api/photos/${id}/star`, { starred });
+    } catch (e) {
+      set(!starred);
+      setError(`Could not change the star (${(e as Error).message})`);
+    }
+  }
+
   if (!photo) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
 
   const rot = ((photo.rotation % 360) + 360) % 360;
@@ -138,9 +186,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [dw, dh] = sideways ? [sh, sw] : [sw, sh];
   const s = area.w && area.h ? Math.min(area.w / dw, area.h / dh) : 0;
   const faces = photo.faces ?? [];
-  const named = faces.filter((f) => f.status === "confirmed").length;
   const unknown = faces.filter((f) => f.status === "unknown" || f.status === "suggested").length;
-  const autoN = faces.filter((f) => f.status === "auto").length;
   const ignored = faces.filter((f) => f.status === "ignored").length;
   const visible = faces.filter((f) => showIgnored || f.status !== "ignored");
   const sheetFace = faces.find((f) => f.id === sheetId) ?? null;
@@ -160,14 +206,13 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     setDraft(boxAt(draft.x + draft.w / 2, draft.y + draft.h / 2, draft.w * f, draft.h * f));
   };
   const stopPlacing = () => { setPlacing(false); setDraft(null); setDraftOpen(false); };
-  const parts = [`${named} named`, `${unknown} unknown`];
-  if (autoN) parts.push(`${autoN} auto-tagged`);
-  if (ignored) parts.push(`${ignored} ignored`);
   const shownCap = m3.shown.caption;
   const typedCaption = String(photo.assertions.find((a) => a.field === "caption" && a.source === "user")?.value ?? (shownCap?.source === "user" ? shownCap.value : ""));
   const aiCaption = !typedCaption && shownCap && shownCap.source !== "user" ? String(shownCap.value ?? "") : "";
   const boxes = showFaces || review || placing; // the face review queue and tagging always show them
   const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "auto" ? "auto" : f.status === "ignored" ? "ign" : "unk");
+  const chipText = (f: Face) =>
+    f.status === "confirmed" ? `${f.person_name} ✓` : f.status === "suggested" ? `${f.person_name ?? "Someone"}?` : f.status === "auto" ? `${f.person_name} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
 
   return (
     <main className="page photo">
@@ -194,10 +239,14 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
         }}
       >
-        <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing ? placeAt : undefined}>
+        <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing && !showOrig ? placeAt : undefined}>
           <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
-            <img src={imgUrl("web", photo)} alt="" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
-            {boxes && visible.map((f) => (
+            {showOrig && origUrl ? (
+              <img src={origUrl} alt="" style={{ objectFit: "contain" }} onError={() => { setShowOrig(false); setOrigMsg("This browser can't show the original file. Showing the enhanced copy."); }} />
+            ) : (
+              <img src={imgUrl("web", photo)} alt="" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+            )}
+            {boxes && !showOrig && visible.map((f) => (
               <button
                 key={f.id}
                 className={"fbox " + cls(f)}
@@ -219,7 +268,25 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             );
           })}
         </div>
+        <div className="stagetools">
+          <button className={"tool" + (photo.starred ? " on" : "")} onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
+            {photo.starred ? "★" : "☆"}
+          </button>
+          <button className={"tool wide" + (showOrig ? " on" : "")} onClick={toggleOriginal} disabled={origBusy} aria-pressed={showOrig}
+            aria-label={showOrig ? "Showing the original scan. Tap for the enhanced copy" : "Showing the enhanced copy. Tap for the original scan"}>
+            {origBusy ? "Loading…" : showOrig ? "Original" : "Enhanced"}
+          </button>
+          {faces.length > 0 && !review && (
+            <button className={"tool" + (showFaces ? " on" : "")} onClick={() => setShowFaces(!showFaces)} aria-pressed={showFaces} aria-label={showFaces ? "Hide face boxes" : "Show face boxes"}>
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" />
+                {!showFaces && <path d="M4 4l16 16" />}
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
+      {origMsg && <p className="sub">{origMsg}</p>}
 
       <CaptionBox
         key={"caption:" + typedCaption + "|" + aiCaption}
@@ -228,21 +295,18 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         ai={aiCaption || null}
         onSaved={load}
       />
-      <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
-      <p className="counts">{faces.length ? parts.join(" · ") : "No faces found in this photo."}</p>
-      {faces.length > 0 && !review && (
-        <label className="check">
-          <input type="checkbox" checked={showFaces} onChange={(e) => setShowFaces(e.target.checked)} /> Show face boxes
-        </label>
-      )}
-      {boxes && ignored > 0 && (
-        <label className="check">
-          <input type="checkbox" checked={showIgnored} onChange={(e) => setShowIgnored(e.target.checked)} /> Show ignored
-        </label>
-      )}
-      {!placing ? (
-        <button className="big" onClick={() => setPlacing(true)}>+ Tag someone the app missed</button>
-      ) : (
+      <div className="chips pchips" aria-label="People in this photo">
+        {visible.map((f) => (
+          <button key={f.id} className={"chip " + cls(f)} onClick={() => setSheetId(f.id)}>{chipText(f)}</button>
+        ))}
+        {ignored > 0 && (
+          <button className={"chip" + (showIgnored ? " on" : "")} aria-pressed={showIgnored} onClick={() => setShowIgnored(!showIgnored)}>
+            {showIgnored ? "Hide ignored" : `${ignored} ignored`}
+          </button>
+        )}
+        {!placing && <button className="chip" onClick={() => { setShowOrig(false); setPlacing(true); }}>+ Tag someone missed</button>}
+      </div>
+      {placing && (
         <div className="card placebar">
           <p className="sub">{draft ? "Tap again to move the box. Size it to their face or head." : "Tap the person's face, or where it would be."}</p>
           <div className="row">
@@ -253,28 +317,32 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           </div>
         </div>
       )}
-      <button
-        className="big"
-        onClick={async () => {
-          try {
-            await api("PATCH", `/api/photos/${photo.id}`, { rotation: (rot + 90) % 360 });
-            setNote("Rotated. Faces are found again in about a minute.");
-            await load();
-          } catch (e) {
-            setError(`Could not rotate this photo (${(e as Error).message})`);
-          }
-        }}
-      >
-        ↻ Rotate
-      </button>
-      {note && <p className="note">{note}</p>}
       <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
-      <h4>Move this photo to another batch</h4>
-      <MoveBar ids={[photo.id]} onDone={setNote} />
-      <h4>Add to an album</h4>
-      <AlbumBar ids={[photo.id]} onDone={setNote} />
-      <PhotoSharing key={faces.map((f) => f.id + f.status + f.person_id).join()} id={photo.id} />
-      <button className="big primary" onClick={() => setSharing(true)}>Share this photo</button>
+      <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
+      <details className="card more">
+        <summary>More: rotate, move, albums, sharing</summary>
+        <button
+          className="big"
+          onClick={async () => {
+            try {
+              await api("PATCH", `/api/photos/${photo.id}`, { rotation: (rot + 90) % 360 });
+              setNote("Rotated. Faces are found again in about a minute.");
+              await load();
+            } catch (e) {
+              setError(`Could not rotate this photo (${(e as Error).message})`);
+            }
+          }}
+        >
+          ↻ Rotate
+        </button>
+        {note && <p className="note">{note}</p>}
+        <h4>Move this photo to another batch</h4>
+        <MoveBar ids={[photo.id]} onDone={setNote} />
+        <h4>Add to an album</h4>
+        <AlbumBar ids={[photo.id]} onDone={setNote} />
+        <PhotoSharing key={faces.map((f) => f.id + f.status + f.person_id).join()} id={photo.id} />
+        <button className="big primary" onClick={() => setSharing(true)}>Share this photo</button>
+      </details>
       {sharing && <ShareSheet target_type="photo" target_id={photo.id} title={aiCaption || typedCaption || "A photo"} onClose={() => setSharing(false)} />}
 
       {sheetFace && (

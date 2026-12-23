@@ -10,6 +10,7 @@ import { jobs } from "./jobs";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { egressApi, sharesApi } from "./shares";
 import { search } from "./search";
+import { isStarred, starsApi } from "./stars";
 import { recordsApi } from "./records";
 import { notesAgent, notesApi } from "./remember";
 import { publicShares } from "./sharepage";
@@ -62,6 +63,7 @@ app.route("/agent", enrichAgent);
 app.route("/api", enrichApi);
 app.route("/api/albums", albums);
 app.route("/api", search);
+app.route("/api", starsApi);
 app.route("/api/shares", sharesApi);
 app.route("/api", egressApi);
 app.route("/api", recordsApi);
@@ -104,7 +106,9 @@ app.get("/img/:kind/:id", async (c) => {
   if (!row) return c.notFound();
   // an original leaves the vault, so it passes the egress check, for members too (members see thumb and web freely)
   // a back has no faces of its own, so it follows its front
-  if (kind === "original") {
+  // ?view=1 is the in-app Original/Enhanced toggle (#34): viewing inside the vault is not egress, so no check; it is audited as view_original
+  const viewOnly = kind === "original" && c.req.query("view") === "1";
+  if (kind === "original" && !viewOnly) {
     const front = row.back_of ?? id;
     const state = (await checkEgress(c.env.DB, [front], "download", { requested_by: c.get("email") })).get(front);
     if (state !== "allowed")
@@ -113,7 +117,7 @@ app.get("/img/:kind/:id", async (c) => {
   const key = kind === "original" ? `originals/${id}.${row.ext}` : `${kind}/${id}.webp`;
   const obj = await c.env.BUCKET.get(key);
   if (!obj) return c.notFound();
-  if (kind === "original") await audit(c.env.DB, c.get("email"), "download", "photo", id).run();
+  if (kind === "original") await audit(c.env.DB, c.get("email"), viewOnly ? "view_original" : "download", "photo", id).run();
   return new Response(obj.body, {
     headers: {
       "Content-Type": kind === "original" ? EXT_TYPES[row.ext] : "image/webp",
@@ -283,7 +287,8 @@ app.get("/api/photos/:id", async (c) => {
   ).bind(id).all<any>();
   const faces = faceRows.map((f) => ({ ...f, match_basis: f.match_basis ? JSON.parse(f.match_basis) : null }));
   const years = (await photoYears(c.env.DB, [id])).get(id);
-  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, ...(await enrichDetail(c.env.DB, id)) });
+  const starred = await isStarred(c.env.DB, c.get("email"), id);
+  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, starred, ...(await enrichDetail(c.env.DB, id)) });
 });
 
 app.patch("/api/photos/:id", async (c) => {

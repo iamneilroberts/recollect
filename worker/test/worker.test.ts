@@ -1640,6 +1640,20 @@ describe("M4 share links", () => {
     expect((await pub(s.path)).status).toBe(429);
   });
 
+  it("viewing an original in the app (?view=1) skips the egress check and is audited as a view (#34)", async () => {
+    const tanya = await mkPerson("Tanya");
+    await mkUser("tanya@example.com", "member", tanya.id);
+    const p = await photo();
+    await mkFace(p, { status: "confirmed", person_id: tanya.id });
+    await setPref(tanya.id, "never", "tanya@example.com");
+    const u = await asUser();
+    expect((await call(`/img/original/${p}?view=1`, { headers: u })).status).toBe(200);
+    expect((await call(`/img/original/${p}`, { headers: u })).status).toBe(403);
+    expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM egress_requests").first("n")).toBe(0);
+    expect(await auditActions()).toContain("view_original");
+    expect(await auditActions()).not.toContain("download");
+  });
+
   it("originals are gated by egress for members and need allow_download on a link", async () => {
     const tanya = await mkPerson("Tanya");
     await mkUser("tanya@example.com", "member", tanya.id);
@@ -1767,6 +1781,60 @@ describe("keyword search", () => {
     const hit = ((await (await call(`/api/search?q=dock`, { headers: await asUser() })).json()) as any).photos[0];
     expect(hit).toMatchObject({ id: a, caption: "Kids on the dock at the lake", date_label: "1985" });
     expect((await call("/api/search?q=lake")).status).toBe(401);
+  });
+});
+
+describe("stars and filter chips (#37)", () => {
+  beforeEach(async () => { await E.DB.exec("DELETE FROM stars;"); });
+  const star = async (id: string, starred: unknown, email = "neil@example.com") =>
+    call(`/api/photos/${id}/star`, json(await asUser(email), { starred }, "PUT"));
+
+  it("a star is per user, shows on the photo, and can be taken off", async () => {
+    await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('kat@example.com', 'member', 0)").run();
+    const [a] = await mkPhotos(1);
+    expect((await detail(a)).starred).toBe(false);
+    expect(await (await star(a, true)).json()).toEqual({ starred: true });
+    expect((await star(a, true)).status).toBe(200); // starring twice is fine
+    expect((await detail(a)).starred).toBe(true);
+    const katDetail = await (await call(`/api/photos/${a}`, { headers: await asUser("kat@example.com") })).json() as any;
+    expect(katDetail.starred).toBe(false);
+    await star(a, false);
+    expect((await detail(a)).starred).toBe(false);
+    expect((await star(a, "yes")).status).toBe(400);
+    expect((await star("0".repeat(26), true)).status).toBe(404);
+    expect((await call(`/api/photos/${a}/star`, { method: "PUT", body: "{}" })).status).toBe(401);
+  });
+
+  it("starred, unnamed faces, a person and a decade each narrow the search and combine with words", async () => {
+    const [a, b, c2, d] = await mkPhotos(4);
+    await call(`/api/photos/${a}`, json(await asUser(), { caption: "At the lake" }, "PATCH"));
+    await call(`/api/photos/${b}`, json(await asUser(), { caption: "Lake house" }, "PATCH"));
+    await star(a, true);
+    await star(c2, true);
+    await mkFace(b, { status: "unknown" });
+    await mkFace(d, { status: "suggested", person_id: (await mkPerson("Sal")).id, match_score: 0.6 });
+    const kat = await mkPerson("Kat");
+    await mkFace(c2, { status: "confirmed", person_id: kat.id });
+    await mkFace(d, { status: "suggested", person_id: kat.id, match_score: 0.6 }); // a guess is not a match for the person filter
+    await editField(b, { field: "date_earliest", value: "1984-01-01" });
+    await editField(b, { field: "date_latest", value: "1991-12-31" });
+    await editField(c2, { field: "date_earliest", value: "1975-07-04" });
+    const find = async (qs: string) => {
+      const r = await call(`/api/search?${qs}`, { headers: await asUser() });
+      expect(r.status).toBe(200);
+      return ((await r.json()) as any).photos.map((p: any) => p.id).sort();
+    };
+    expect(await find("starred=1")).toEqual([a, c2].sort());
+    expect(await find("starred=1&q=lake")).toEqual([a]);
+    expect(await find("unnamed=1")).toEqual([b, d].sort());
+    expect(await find("unnamed=1&q=lake")).toEqual([b]);
+    expect(await find(`person=${kat.id}`)).toEqual([c2]);
+    expect(await find("decade=1980")).toEqual([b]);
+    expect(await find("decade=1990&unnamed=1")).toEqual([b]);
+    expect(await find("decade=1970&starred=1")).toEqual([c2]);
+    expect(await find("decade=2000")).toEqual([]);
+    expect((await call("/api/search?decade=1985", { headers: await asUser() })).status).toBe(400);
+    expect((await call("/api/search?person=nope", { headers: await asUser() })).status).toBe(400);
   });
 });
 

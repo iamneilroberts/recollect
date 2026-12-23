@@ -18,6 +18,7 @@ export function mockApi(): Plugin {
   let n = 0;
   const people: Pe[] = [];
   const faces: Fc[] = [];
+  const stars = new Set<string>(); // #37: the dev user's starred photo ids
   let myPerson: string | null = null;
   let fn = 0;
   const addPhoto = (batch_id: string, w: number, h: number, sideways = false, rotation = 0, year: number | null = null) => {
@@ -257,10 +258,10 @@ export function mockApi(): Plugin {
   egress("p6", { share_id: null, purpose: "share", by: "milo@example.com" });
 
   const svg = (p: P, kind: string) => {
-    const [w, h] = kind === "thumb" ? [p.w / 4, p.h / 4] : [p.w / 2, p.h / 2];
+    const [w, h] = kind === "thumb" ? [p.w / 4, p.h / 4] : kind === "original" ? [p.w, p.h] : [p.w / 2, p.h / 2];
     // stored image: if sideways, the stored pixels are the upright picture turned by -rotation.
     const sw = p.sideways ? h : w, sh = p.sideways ? w : h;
-    const inner = `<rect width="${w}" height="${h}" fill="hsl(${(Number(p.id.slice(1)) * 47) % 360} 40% 55%)"/><text x="${w / 2}" y="${h / 2}" font-size="${h / 2}" text-anchor="middle" fill="#fff" font-family="sans-serif" dominant-baseline="central">F</text><text x="8" y="${h / 8}" font-size="${h / 9}" fill="#000">${p.id} ${p.w > p.h ? "land" : "port"}</text>`;
+    const inner = `<rect width="${w}" height="${h}" fill="hsl(${(Number(p.id.slice(1)) * 47) % 360} ${kind === "original" ? "12% 62%" : "40% 55%"})"/><text x="${w / 2}" y="${h / 2}" font-size="${h / 2}" text-anchor="middle" fill="#fff" font-family="sans-serif" dominant-baseline="central">F</text><text x="8" y="${h / 8}" font-size="${h / 9}" fill="#000">${p.id} ${p.w > p.h ? "land" : "port"}</text>`;
     const glyphs = faces.filter((f) => f.photo_id === p.id).map((f) => {
       const cx = (f.ux + f.uw / 2) * w, cy = (f.uy + f.uh / 2) * h, rx = (f.uw * w) / 2, ry = (f.uh * h) / 2;
       return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="#f4d3b0" stroke="#7a5230" stroke-width="2"/><circle cx="${cx - rx / 3}" cy="${cy - ry / 5}" r="${rx / 9}" fill="#333"/><circle cx="${cx + rx / 3}" cy="${cy - ry / 5}" r="${rx / 9}" fill="#333"/><path d="M${cx - rx / 3} ${cy + ry / 3} Q${cx} ${cy + ry * 0.65} ${cx + rx / 3} ${cy + ry / 3}" stroke="#333" fill="none" stroke-width="2"/>`;
@@ -491,7 +492,7 @@ export function mockApi(): Plugin {
         }
         const path = url.pathname, m = req.method;
         let r: RegExpMatchArray | null;
-        if ((r = path.match(/^\/img\/(thumb|web)\/(\w+)$/))) {
+        if ((r = path.match(/^\/img\/(thumb|web|original)\/(\w+)$/))) { // the original is drawn faded, like an untouched scan
           const p = photos.find((x) => x.id === r![2]);
           if (!p) return send({ error: "not found" }, 404);
           res.setHeader("content-type", "image/svg+xml");
@@ -701,7 +702,12 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "GET") {
           const p = photos.find((x) => x.id === r![1]);
           if (!p) return send({ error: "not found" }, 404);
-          return send({ photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale } }); // same shape as the Worker
+          return send({ photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale } }); // same shape as the Worker
+        }
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/star$/)) && m === "PUT") {
+          if (!photos.some((x) => x.id === r![1])) return send({ error: "not found" }, 404);
+          if (body.starred) stars.add(r[1]); else stars.delete(r[1]);
+          return send({ starred: !!body.starred });
         }
         if ((r = path.match(/^\/api\/photos\/(\w+)\/fields$/)) && m === "PATCH") {
           const p = photos.find((x) => x.id === r![1]);
@@ -753,8 +759,12 @@ export function mockApi(): Plugin {
         if (path === "/api/search") {
           // dev only: word match on caption, date label, note and tagged names, like the Worker's /api/search
           const words = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-          if (!words.length) return send({ photos: [], total: 0 });
-          const hits = photos.filter((p) => !p.discarded && !p.back_of).map(pub).filter((v) => {
+          const sp = url.searchParams, person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : null;
+          if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null) return send({ photos: [], total: 0 });
+          const hits = photos.filter((p) => !p.discarded && !p.back_of)
+            .filter((p) => (sp.get("starred") !== "1" || stars.has(p.id)) && (decade === null || (p.year !== null && p.year >= decade && p.year <= decade + 9))
+              && (!person || faces.some((f) => f.photo_id === p.id && f.person_id === person && (f.status === "confirmed" || f.status === "auto"))))
+            .map(pub).filter((v) => (sp.get("unnamed") !== "1" || v.unidentified_count > 0)).filter((v) => {
             const names = faces.filter((f) => f.photo_id === v.id && f.person_id && f.status !== "ignored").map((f) => pname(f.person_id) ?? "");
             const text = [v.caption ?? "", v.date_label ?? "", v.note ?? "", ...names].join(" ").toLowerCase();
             return words.every((w) => text.includes(w));

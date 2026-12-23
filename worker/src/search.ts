@@ -2,12 +2,15 @@
 // Every word must match: captions, descriptions, places, events, tags and text read from the print,
 // people tagged in it (confirmed, auto or suggested), the batch title and the photo's note.
 // A four-digit year ("1985") or a decade ("1980s") matches photos whose date range overlaps it.
+// Filter chips (#37) narrow the same search and work with or without words: starred=1 (this user's stars),
+// unnamed=1 (a face still to name), person=<id> (a confirmed or auto-tagged face), decade=1980 (date range overlaps).
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { liveAssertions, resolve, withListFields } from "./shown";
 
 const TEXT_FIELDS = ["caption", "description", "place", "event", "occasion", "scene", "setting", "tags", "visible_text", "back_text", "category"];
 const MAX_Q = 200;
+const ID_RE = /^[0-9A-Z]{26}$/;
 
 const flatten = (v: unknown): string =>
   v == null ? "" : typeof v === "string" ? v : Array.isArray(v) ? v.map(flatten).join(" ") : typeof v === "object" ? Object.values(v as object).map(flatten).join(" ") : String(v);
@@ -18,14 +21,23 @@ export const search = new Hono<HEnv>();
 search.get("/search", async (c) => {
   const q = (c.req.query("q") ?? "").trim().toLowerCase().slice(0, MAX_Q);
   const words = q.split(/\s+/).filter(Boolean).slice(0, 10);
-  if (!words.length) return c.json({ photos: [] });
+  const starred = c.req.query("starred") === "1", unnamed = c.req.query("unnamed") === "1";
+  const person = c.req.query("person") || null, decadeQ = c.req.query("decade") || null;
+  const decade = decadeQ && /^\d{3}0$/.test(decadeQ) ? Number(decadeQ) : null;
+  if ((person && !ID_RE.test(person)) || (decadeQ && decade === null)) return c.json({ error: "bad filter" }, 400);
+  if (!words.length && !starred && !unnamed && !person && decade === null) return c.json({ photos: [] });
   const db = c.env.DB;
+  let where = "";
+  const args: string[] = [];
+  if (starred) { where += " AND p.id IN (SELECT photo_id FROM stars WHERE email = ?)"; args.push(c.get("email")); }
+  if (unnamed) where += " AND p.unidentified_count > 0";
+  if (person) { where += " AND p.id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status IN ('confirmed','auto'))"; args.push(person); }
   const { results: photos } = await db.prepare(
     `SELECT p.id, p.ready_at, p.rotation, p.copies_v, p.batch_id, p.faces_total, p.identified_count, p.unidentified_count, p.ignored_count,
             p.enrich_status, p.note, b.title AS batch_title
        FROM photos p LEFT JOIN batches b ON b.id = p.batch_id
-      WHERE p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL`,
-  ).all<{ id: string; ready_at: number; note: string | null; batch_title: string | null; [k: string]: unknown }>();
+      WHERE p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL${where}`,
+  ).bind(...args).all<{ id: string; ready_at: number; note: string | null; batch_title: string | null; [k: string]: unknown }>();
   const ids = photos.map((p) => p.id);
   const shown = resolve(await liveAssertions(db, ids, [...TEXT_FIELDS, "date_earliest", "date_latest"]));
   const { results: names } = await db.prepare(
@@ -43,6 +55,7 @@ search.get("/search", async (c) => {
     const text = [p.note ?? "", p.batch_title ?? "", ...(people.get(p.id) ?? []), ...TEXT_FIELDS.map((f) => flatten(s[f]?.value))].join(" ").toLowerCase();
     const lo = yearOf(s.date_earliest?.value) ?? yearOf(s.date_latest?.value);
     const hi = yearOf(s.date_latest?.value) ?? lo;
+    if (decade !== null && (lo === null || hi === null || lo > decade + 9 || hi < decade)) return false;
     return words.every((w) => {
       const y = /^(\d{4})$/.exec(w), d = /^(\d{3})0'?s$/.exec(w);
       if ((y || d) && lo !== null && hi !== null) {

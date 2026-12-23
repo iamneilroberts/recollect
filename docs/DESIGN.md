@@ -129,6 +129,7 @@ Results are written as assertions (section 4.2). The Worker recomputes the curre
 | `shares` | hashed token, target, expiry, revoked, allow download |
 | `jobs` | kind, status, payload, progress, result, claim token, heartbeat, attempts |
 | `audit_log` | who did what: tags, permission changes, shares, downloads |
+| `stars` | per-user favourite: email, photo (0014, #37). Private to that user; feeds the Starred search filter |
 
 Face and image embeddings stay in the homelab SQLite file. They can be recomputed from the originals and the stored face boxes.
 
