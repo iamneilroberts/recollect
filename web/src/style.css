@@ -634,3 +634,40 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .fanswers { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; margin-top:auto; padding-top:.35rem; }
 .fanswers .big { margin:0; min-height:3.5rem; font-size:1.1rem; font-weight:700; border-radius:14px; }
 .fanswers .big.primary:not(:disabled) { background:var(--ok); border-color:var(--ok); color:var(--on-ok); }
+/* phone photo view (issue #1 step 2, mockup photo-view-mobile): a dark full-screen viewer with pinch-zoom, a
+   mini-map while zoomed, a filmstrip, and the details in a sheet that starts half open. Wider screens read as before:
+   the sheet is display:contents and the phone-only parts are hidden. */
+.pbar, .pstrip, .pgrab, .zhint { display:none; }
+.psheet { display:contents; }
+/* face boxes and labels zoom with the photo; their lines and text stay the same size on screen */
+.stagebox .fbox { border-width:calc(3px / var(--z, 1)); }
+.stagebox .flabel { transform-origin:0 0; transform:scale(calc(1 / var(--z, 1))) translate(-50%, 2px); }
+.zpill { position:absolute; top:.5rem; left:.5rem; z-index:2; min-height:2.75rem; padding:0 .9rem; border:0; border-radius:999px; background:rgba(27,24,21,.86); color:#f1ebe2; font:inherit; font-size:.95rem; font-weight:700; cursor:pointer; }
+.minimap { position:absolute; right:.6rem; bottom:.6rem; z-index:2; overflow:hidden; border:1px solid rgba(250,247,242,.6); border-radius:4px; background:#111; touch-action:none; cursor:grab; }
+.mframe { position:absolute; box-sizing:border-box; border:2px solid #faf7f2; box-shadow:0 0 0 99px rgba(27,24,21,.45); pointer-events:none; }
+@keyframes zhint { to { opacity:0; visibility:hidden; } }
+@media (max-width:699px) {
+  .page.photo { position:fixed; inset:0; z-index:20; max-width:none; margin:0; padding:0; display:flex; flex-direction:column; overflow:hidden; background:#111; color:#f1ebe2; }
+  .page.photo > .topline { display:none; }
+  .page.photo > .error, .page.photo > .sub { flex:none; margin:.25rem .75rem; padding:0; text-align:left; color:#f1ebe2; }
+  .page.photo > .card { flex:none; margin:.25rem .5rem; color:var(--fg); }
+  .page.photo .backdrop { color:var(--fg); } /* the face and share sheets open over the dark viewer */
+  .pbar { display:flex; flex:none; align-items:center; gap:.4rem; box-sizing:border-box; height:calc(3.25rem + env(safe-area-inset-top)); padding:env(safe-area-inset-top) .5rem 0 .25rem; }
+  .pbar a { display:flex; align-items:center; gap:.2rem; min-height:2.75rem; padding:0 .5rem; color:#f1ebe2; font-weight:700; text-decoration:none; }
+  .ppos { margin:0 auto; color:#d8cfc4; font-size:.95rem; }
+  .ptool { flex:none; width:2.75rem; height:2.75rem; display:flex; align-items:center; justify-content:center; border:1px solid #5e554c; border-radius:10px; background:none; color:#f1ebe2; cursor:pointer; }
+  .ptool[aria-pressed="true"] { color:#e8a06a; border-color:#e8a06a; }
+  .page.photo .stage { flex:none; width:100%; height:38dvh; min-height:12rem; max-height:none; border-radius:0; touch-action:none; }
+  .stagetools .tool.star { display:none; }
+  .zhint { display:block; position:absolute; left:.6rem; bottom:.6rem; padding:.2rem .7rem; border-radius:999px; background:rgba(27,24,21,.86); color:#f1ebe2; font-size:.85rem; white-space:nowrap; pointer-events:none; animation:zhint .4s 4s forwards; }
+  .pstrip { display:grid; flex:none; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:6px; padding:8px 12px; }
+  .pstrip a { position:relative; display:block; height:44px; border-radius:3px; overflow:hidden; background:#2b2621; }
+  .pstrip a[aria-current] { outline:3px solid #e8a06a; outline-offset:1px; }
+  .pstrip img { display:block; width:100%; height:100%; object-fit:cover; }
+  .pstrip .sens-label { display:none; }
+  .psheet { display:block; flex:1 1 0; min-height:0; position:relative; z-index:3; overflow-y:auto; overscroll-behavior:contain; padding:0 .75rem calc(1rem + env(safe-area-inset-bottom)); border-top:1px solid var(--line); border-radius:18px 18px 0 0; background:var(--bg); color:var(--fg); box-shadow:0 -8px 24px rgba(0,0,0,.35); }
+  .psheet.full { position:absolute; left:0; right:0; bottom:0; top:calc(3.25rem + env(safe-area-inset-top)); }
+  .pgrab { display:flex; position:sticky; top:0; z-index:1; align-items:center; justify-content:center; width:calc(100% + 1.5rem); height:2.75rem; margin:0 -.75rem; padding:0; border:0; border-radius:18px 18px 0 0; background:var(--bg); cursor:grab; touch-action:none; }
+  .pgrab span { width:44px; height:5px; border-radius:999px; background:var(--muted); }
+  .psheet details.more { scroll-margin-top:3rem; }
+}
