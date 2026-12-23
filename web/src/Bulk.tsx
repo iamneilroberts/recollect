@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, imgUrl, plural, type ImgInfo, type PersonRow } from "./api";
 import { fmt, isoDay, Picks } from "./Details";
+import { Blur } from "./Sensitive";
 
 type Conflict = { photo_id: string; field: "date" | "place" | "event" | "description"; current: unknown; photo: ImgInfo };
 type Result = { applied: Record<string, number>; unchanged: number; conflicts: Conflict[]; missing: number };
@@ -107,7 +108,7 @@ export function BulkSheet({ ids, onDone }: { ids: string[]; onDone: (note: strin
                 const cs = open.filter((c) => c.photo_id === pid);
                 return (
                   <li key={pid} className="row">
-                    <img className="cthumb" src={imgUrl("thumb", cs[0].photo)} style={{ transform: `rotate(${cs[0].photo.rotation}deg)` }} alt="" />
+                    <Blur box on={cs[0].photo.sensitive}><img className="cthumb" src={imgUrl("thumb", cs[0].photo)} style={{ transform: `rotate(${cs[0].photo.rotation}deg)` }} alt="" /></Blur>
                     <span className="grow">
                       {cs.map((c) => <span key={c.field} className="sub">Has {WORDS[c.field]}: {fmt(c.field, c.current) || "—"}</span>)}
                     </span>

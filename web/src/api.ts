@@ -18,7 +18,7 @@ export async function api<T = unknown>(method: string, url: string, body?: unkno
 }
 
 export type Rot = 0 | 90 | 180 | 270;
-export type ImgInfo = { id: string; rotation: number; copies_v: number };
+export type ImgInfo = { id: string; rotation: number; copies_v: number; sensitive?: boolean };
 
 export type Priors = {
   people: { name: string; relation: string | null }[];
@@ -86,7 +86,7 @@ export type Face = {
 export type Counts = { faces_total?: number; identified_count?: number; unidentified_count?: number; ignored_count?: number; auto_count?: number };
 export type PhotoDetail = ImgInfo & Counts & NoteInfo & { assertions: Assertion[]; width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[]; starred?: boolean; privacy?: Privacy };
 /** Everything FaceCrop needs: the photo (web copy + rotation) and the box in stored 0..1 coordinates. */
-export type Crop = { photo_id: string; copies_v: number; rotation: number; x: number; y: number; w: number; h: number };
+export type Crop = { photo_id: string; copies_v: number; rotation: number; x: number; y: number; w: number; h: number; sensitive?: boolean };
 export type PersonRow = {
   id: string; display_name: string; relation_to_me: string | null; birth_year: number | null;
   confirmed_count: number; suggested_count: number; cover: Crop | null;

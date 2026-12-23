@@ -61,7 +61,9 @@ adminApi.post("/users", async (c) => {
   return c.json({ user: await userOut(db, email) });
 });
 
-const adminCount = (db: D1Database) => db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first<{ n: number }>();
+/** SQL guard, part of the write itself so two racing admins can't both pass it: this row is not the last admin. */
+const NOT_LAST_ADMIN = "(role != 'admin' OR (SELECT COUNT(*) FROM users o WHERE o.role = 'admin' AND o.email != users.email) >= 1)";
+const LAST_ADMIN = { error: "there must be at least one admin" };
 
 adminApi.patch("/users/:email", async (c) => {
   const email = decodeURIComponent(c.req.param("email")).toLowerCase();
@@ -73,14 +75,13 @@ adminApi.patch("/users/:email", async (c) => {
     return c.json({ error: "invalid body" }, 400);
   const bad = await personProblem(db, b.person_id, email);
   if (bad) return c.json({ error: bad[0] }, bad[1]);
-  if (b.role === "member" && cur.role === "admin" && (await adminCount(db))!.n <= 1) return c.json({ error: "there must be at least one admin" }, 409);
   const sets: string[] = [], args: unknown[] = [];
   if (b.role !== undefined) { sets.push("role = ?"); args.push(b.role); }
   if (b.person_id !== undefined) { sets.push("person_id = ?"); args.push(b.person_id); }
-  await db.batch([
-    db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE email = ?`).bind(...args, email),
-    audit(db, c.get("email"), "user_change", "user", email, { role: b.role, person_id: b.person_id }),
-  ]);
+  const guard = b.role === "member" ? ` AND ${NOT_LAST_ADMIN}` : "";
+  const r = await db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE email = ?${guard}`).bind(...args, email).run();
+  if (!r.meta.changes) return c.json(LAST_ADMIN, 409);
+  await audit(db, c.get("email"), "user_change", "user", email, { role: b.role, person_id: b.person_id }).run();
   return c.json({ user: await userOut(db, email) });
 });
 
@@ -90,8 +91,9 @@ adminApi.delete("/users/:email", async (c) => {
   const db = c.env.DB;
   const cur = await db.prepare("SELECT role FROM users WHERE email = ?").bind(email).first<{ role: string }>();
   if (!cur) return c.json({ error: "not found" }, 404);
+  const r = await db.prepare(`DELETE FROM users WHERE email = ? AND ${NOT_LAST_ADMIN}`).bind(email).run();
+  if (!r.meta.changes) return c.json(LAST_ADMIN, 409);
   await db.batch([
-    db.prepare("DELETE FROM users WHERE email = ?").bind(email),
     db.prepare("DELETE FROM notify_prefs WHERE email = ?").bind(email),
     audit(db, c.get("email"), "user_remove", "user", email, { role: cur.role }),
   ]);

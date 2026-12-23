@@ -1,13 +1,14 @@
 // Hide-in-vault (#17) and the sensitive flag (#20).
 // Hidden: left out of every list, search, album, count and share for everyone; only the person who hid it and the
 // admins can open it (from the Hidden photos page). Who can hide: anyone who decides for a person tagged in the photo
-// (the linked user or the steward) and any admin. Who can unhide: the person who hid it, or an admin.
+// (the linked user or the steward), when someone else confirmed that tag, and any admin. Who can unhide: the person who hid it, or an admin.
 // Sensitive: any member can flag it; it stays listed (blurred until tapped); only an admin clears it.
 // Both block every egress path (egress.ts flaggedPhotos). A back follows its front.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { audit, decidable } from "./egress";
 import { withListFields } from "./shown";
+import { notFlagged } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 
@@ -25,11 +26,15 @@ export const frontFlags = (db: D1Database, id: string) =>
 /** Whether this user may open the photo at all. */
 export const canSee = (f: Flags, email: string, role: string) => f.hidden_at === null || role === "admin" || f.hidden_by === email;
 
+/**
+ * Admins always. Otherwise only for a person confirmed in the photo by someone else (so tagging any face as yourself
+ * and then hiding the photo doesn't work), and only if this user is that person's linked account or steward.
+ */
 async function canHide(db: D1Database, photoId: string, email: string, role: string) {
   if (role === "admin") return true;
   const { results } = await db.prepare(
-    "SELECT DISTINCT person_id FROM faces WHERE photo_id = ? AND person_id IS NOT NULL AND status IN ('suggested','auto','confirmed')",
-  ).bind(photoId).all<{ person_id: string }>();
+    "SELECT DISTINCT person_id FROM faces WHERE photo_id = ? AND person_id IS NOT NULL AND status = 'confirmed' AND confirmed_by IS NOT ?",
+  ).bind(photoId, email).all<{ person_id: string }>();
   return (await decidable(db, results.map((r) => r.person_id), email, role)).size > 0;
 }
 
@@ -57,6 +62,18 @@ export const privacyApi = new Hono<HEnv>();
 type Change = (db: D1Database, f: Flags, email: string, role: string) =>
   Promise<{ forbidden?: true; stmt?: D1PreparedStatement; action?: string }>;
 
+/**
+ * The AI does not read a hidden or sensitive photo: one waiting to be read stops waiting, and one never read goes back
+ * in line once neither flag is set.
+ */
+const enrichFollows = (db: D1Database, id: string) => [
+  db.prepare(`UPDATE photos SET enrich_status = NULL WHERE id = ? AND enrich_status = 'queued' AND NOT ${notFlagged("photos")}`).bind(id),
+  db.prepare(
+    `UPDATE photos SET enrich_status = 'queued' WHERE id = ? AND enrich_status IS NULL AND enriched_at IS NULL
+       AND status = 'ready' AND discarded = 0 AND back_of IS NULL AND ${notFlagged("photos")}`,
+  ).bind(id),
+];
+
 /** A flag change on the photo's front: 404 when the user can't see it, audited, answers with the new privacy block. */
 function change(fn: Change) {
   return async (c: any) => {
@@ -66,7 +83,7 @@ function change(fn: Change) {
     if (!f || !canSee(f, email, role)) return c.json({ error: "not found" }, 404);
     const r = await fn(db, f, email, role);
     if (r.forbidden) return c.json({ error: "forbidden" }, 403);
-    if (r.stmt) await db.batch([r.stmt, audit(db, email, r.action!, "photo", f.id)]);
+    if (r.stmt) await db.batch([r.stmt, audit(db, email, r.action!, "photo", f.id), ...enrichFollows(db, f.id)]);
     return c.json({ privacy: await privacyOf(db, (await frontFlags(db, f.id))!, email, role) });
   };
 }

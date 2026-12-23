@@ -8,6 +8,7 @@ import { PhotoSharing } from "./Sharing";
 import { CaptionBox, NoteBox } from "./Note";
 import { PrivacyBadges, PrivacyControls } from "./Settings";
 import { reviewQueue, setReviewQueue } from "./Review";
+import { Blur } from "./Sensitive";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -241,6 +242,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
         }}
       >
+        <Blur on={photo.privacy?.sensitive}>
         <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing && !showOrig ? placeAt : undefined}>
           <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
             {showOrig && origUrl ? (
@@ -287,6 +289,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             </button>
           )}
         </div>
+        </Blur>
       </div>
       {origMsg && <p className="sub">{origMsg}</p>}
 
@@ -412,7 +415,7 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
     }
   }
 
-  const crop = { photo_id: photo.id, copies_v: photo.copies_v, rotation: photo.rotation, x: face.x, y: face.y, w: face.w, h: face.h };
+  const crop = { photo_id: photo.id, copies_v: photo.copies_v, rotation: photo.rotation, x: face.x, y: face.y, w: face.w, h: face.h, sensitive: photo.privacy?.sensitive };
   const who = face.person_name ?? "this person";
   const list = people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(q.trim().toLowerCase()));
 

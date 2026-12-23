@@ -7,6 +7,7 @@ import { audit, decidable, effectivePref, type Pref } from "./egress";
 import { queueMatch, recountOfFaces } from "./faces";
 import { ID_RE, parseList, shownLinks } from "./records";
 import { markStale } from "./shown";
+import { isSensitive, notHidden } from "./visibility";
 
 // ---- matching ----
 
@@ -175,7 +176,7 @@ async function placePairs(db: D1Database) {
   });
 }
 
-const VISIBLE = "photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0 AND hidden_at IS NULL)";
+const VISIBLE = `photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0 AND ${notHidden("photos")})`;
 
 /**
  * Likely duplicate people, the one with more photos first in each pair. Never suggested: two people who each have
@@ -186,7 +187,7 @@ async function personPairs(db: D1Database) {
     db.prepare(
       `SELECT pe.*, EXISTS (SELECT 1 FROM users u WHERE u.person_id = pe.id) AS linked,
               (SELECT COUNT(DISTINCT f.photo_id) FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed' AND f.${VISIBLE}) AS photo_count,
-              cf.photo_id AS c_photo, cp.copies_v AS c_v, cp.rotation AS c_rot, cf.x AS c_x, cf.y AS c_y, cf.w AS c_w, cf.h AS c_h
+              cf.photo_id AS c_photo, cp.copies_v AS c_v, cp.rotation AS c_rot, cf.x AS c_x, cf.y AS c_y, cf.w AS c_w, cf.h AS c_h, ${isSensitive("cp")} AS c_sens
        FROM people pe
        LEFT JOIN faces cf ON cf.id = (SELECT f.id FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed' AND f.${VISIBLE}
                                       ORDER BY f.w * f.h >= 1, f.w * f.h DESC, f.id LIMIT 1)
@@ -204,7 +205,7 @@ async function personPairs(db: D1Database) {
   const out = (r: any) => ({
     id: r.id, display_name: r.display_name, full_name: r.full_name, nicknames: parseList(r.nicknames), relation_to_me: r.relation_to_me,
     birth_year: r.birth_year, death_year: r.death_year, linked: !!r.linked, photo_count: r.photo_count,
-    cover: r.c_photo ? { photo_id: r.c_photo, copies_v: r.c_v, rotation: r.c_rot, x: r.c_x, y: r.c_y, w: r.c_w, h: r.c_h } : null,
+    cover: r.c_photo ? { photo_id: r.c_photo, copies_v: r.c_v, rotation: r.c_rot, x: r.c_x, y: r.c_y, w: r.c_w, h: r.c_h, sensitive: !!r.c_sens } : null,
   });
   const skip = (a: string, b: string) => gone.has(pairKey(a, b)) || seen.has(pairKey(a, b)) || (linked.has(a) && linked.has(b));
   return pairsOf(results.map(prepPerson), personReasons, skip).map(([a, b, reasons]) => {

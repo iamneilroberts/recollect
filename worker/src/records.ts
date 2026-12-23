@@ -7,6 +7,7 @@ import { audit } from "./egress";
 import { validDate } from "./priors";
 import { liveAssertions, markStale, resolve, withListFields } from "./shown";
 import { newId } from "./ulid";
+import { notHidden } from "./visibility";
 
 export const ID_RE = /^[0-9A-Z]{26}$/;
 const norm = (s: unknown) => (typeof s === "string" ? s.trim().toLowerCase() : "");
@@ -174,7 +175,7 @@ export async function shownLinks(db: D1Database, field: "place" | "event", ids?:
   const { results } = await db.prepare(
     `SELECT DISTINCT a.subject_id AS id FROM assertions a JOIN photos p ON p.id = a.subject_id
      WHERE a.subject_type = 'photo' AND a.field = ?1 AND a.ref_id IS NOT NULL AND a.status NOT IN ('superseded','rejected') AND a.pending = 0
-       AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND p.hidden_at IS NULL${only}`,
+       AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND ${notHidden("p")}${only}`,
   ).bind(field, ...(ids ? [JSON.stringify(ids)] : [])).all<{ id: string }>();
   const out = new Map<string, string[]>();
   for (const [photo, s] of resolve(await liveAssertions(db, results.map((r) => r.id), [field]))) {
@@ -255,7 +256,7 @@ export async function photoItems(db: D1Database, ids: string[]) {
   if (!ids.length) return [];
   const { results } = await db.prepare(
     `SELECT id, ready_at, width, height, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count, enrich_status
-     FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0 AND hidden_at IS NULL
+     FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0 AND ${notHidden("photos")}
      ORDER BY ready_at DESC, id DESC LIMIT 500`,
   ).bind(JSON.stringify(ids)).all<{ id: string }>();
   return withListFields(db, results);

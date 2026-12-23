@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, imgUrl, placeName, placeWhere, plural, recheck, setPhotoList, type Enrich, type Event, type ImgInfo, type Item, type ListMeta, type Pending, type Place, type Shown } from "./api";
+import { Blur } from "./Sensitive";
 
 const CATEGORIES = ["candid people", "posed group", "portrait", "baby or child", "event", "scenery", "building", "vehicle", "pet or animal", "document or other"];
 const OCCASIONS = ["Christmas", "Easter", "Thanksgiving", "birthday", "wedding", "graduation", "vacation", "reunion", "funeral", "holiday other", "none"];
@@ -119,7 +120,7 @@ export function ChangeItem({ c, onDone }: { c: ChangeRow; onDone: () => void }) 
     <div className="change">
       {c.photo && (
         <a href={`#/photo/${c.photo.id}`} className="cthumb" aria-label="Open photo">
-          <img src={imgUrl("thumb", c.photo)} style={{ transform: `rotate(${c.photo.rotation}deg)` }} alt="" loading="lazy" />
+          <Blur on={c.photo.sensitive}><img src={imgUrl("thumb", c.photo)} style={{ transform: `rotate(${c.photo.rotation}deg)` }} alt="" loading="lazy" /></Blur>
         </a>
       )}
       <div className="cbody">
@@ -174,13 +175,10 @@ export function PhotoGrid({ photos, badge }: { photos: Item[]; badge?: (p: Item)
 
 /** Grid tile body: thumbnail (with any badges as children), then date and caption (up to 2 lines). */
 export function TileBody({ p, children }: { p: ImgInfo & ListMeta; children?: React.ReactNode }) {
-  const [shown, setShown] = useState(false);
-  const blur = !!p.sensitive && !shown;
   return (
     <>
-      <span className="th" onClick={blur ? (e) => { e.preventDefault(); e.stopPropagation(); setShown(true); } : undefined}>
-        <img className={blur ? "blurred" : undefined} src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
-        {blur && <span className="sens-label">Sensitive · tap to show</span>}
+      <span className="th">
+        <Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" /></Blur>
         {children}
       </span>
       <span className="meta">

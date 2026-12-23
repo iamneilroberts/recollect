@@ -15,6 +15,7 @@ import { jobs } from "./jobs";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { notifyApi, runNotifications } from "./notify";
 import { canSee, frontFlags, photoGuard, privacyApi, privacyOf } from "./privacy";
+import { notHidden, unseenIds } from "./visibility";
 import { egressApi, sharesApi } from "./shares";
 import { search } from "./search";
 import { isStarred, starsApi } from "./stars";
@@ -105,7 +106,7 @@ app.get("/api/photos", async (c) => {
   // cursor is "<ready_at>:<id>" so photos sharing a ready_at are not skipped
   const before = c.req.query("before");
   let sql =
-    "SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count, enrich_status FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL AND hidden_at IS NULL";
+    `SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count, enrich_status FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL AND ${notHidden("photos")}`;
   const args: (string | number)[] = [];
   if (before) {
     const m = /^(\d+):([0-9A-Z]{26})$/.exec(before);
@@ -350,7 +351,8 @@ app.patch("/api/photos/:id", async (c) => {
     if (b.back_of !== null) {
       if (b.back_of === id) return c.json({ error: "a photo cannot be the back of itself" }, 400);
       const front = await c.env.DB.prepare("SELECT batch_id, back_of FROM photos WHERE id = ?").bind(b.back_of).first<{ batch_id: string; back_of: string | null }>();
-      if (!front || front.batch_id !== photo.batch_id) return c.json({ error: "front must be a photo in the same batch" }, 400);
+      const unseen = await unseenIds(c.env.DB, [b.back_of], c.get("email"), c.get("role")); // hidden from this user: as if unknown
+      if (!front || unseen.size || front.batch_id !== photo.batch_id) return c.json({ error: "front must be a photo in the same batch" }, 400);
       if (front.back_of) return c.json({ error: "front is itself a back" }, 400);
       const hasBack = await c.env.DB.prepare("SELECT 1 AS x FROM photos WHERE back_of = ? LIMIT 1").bind(id).first();
       if (hasBack) return c.json({ error: "this photo already has a back" }, 400);

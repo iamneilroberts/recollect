@@ -1,6 +1,7 @@
 // The egress rule (docs/summaries/m4-plan.md §2): a photo leaves the vault only if every tagged person allows it.
 // Checked on every request; nothing here is cached, so a preference change, an approval or a revoke applies at once.
 import { newId } from "./ulid";
+import { notFlagged } from "./visibility";
 
 export type Pref = "allow" | "ask" | "never";
 export type Decision = Pref | "deny";
@@ -142,7 +143,7 @@ export async function myRequests(db: D1Database, email: string, role: string) {
     `SELECT r.id, r.photo_id, r.person_id, pe.display_name AS name, r.purpose, r.share_id, r.requested_by, r.created_at,
             p.copies_v, p.rotation
      FROM egress_requests r JOIN people pe ON pe.id = r.person_id JOIN photos p ON p.id = r.photo_id
-     WHERE r.status = 'pending' AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL AND p.sensitive_at IS NULL
+     WHERE r.status = 'pending' AND p.status = 'ready' AND p.discarded = 0 AND ${notFlagged("p")}
        AND (?2 = 'admin' OR pe.steward_email = ?1 OR EXISTS (SELECT 1 FROM users u WHERE u.person_id = pe.id AND u.email = ?1))
      ORDER BY r.created_at DESC, r.id DESC LIMIT 500`,
   ).bind(email, role).all<any>();

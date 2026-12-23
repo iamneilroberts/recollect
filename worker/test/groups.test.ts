@@ -101,7 +101,7 @@ describe("group jobs", () => {
     const big = [f[4], f[5], f[6]].sort(), small = [f[2], f[3]].sort(); // ids made in one millisecond are not in order
     expect(r.groups.map((g: any) => g.faces.map((x: any) => x.face_id))).toEqual([big, small]);
     expect(r.groups[0]).toMatchObject({ id: big[0], size: 3 });
-    expect(Object.keys(r.groups[0].faces[0]).sort()).toEqual(["copies_v", "face_id", "h", "photo_id", "rotation", "w", "x", "y"]);
+    expect(Object.keys(r.groups[0].faces[0]).sort()).toEqual(["copies_v", "face_id", "h", "photo_id", "rotation", "sensitive", "w", "x", "y"]);
     expect(r.totals).toEqual({ groups: 2, grouped_faces: 5, to_name: 7 });
     expect(await get("/api/face-groups/count")).toEqual({ groups: 2, grouped_faces: 5, to_name: 7 });
   });

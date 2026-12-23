@@ -3,6 +3,7 @@ import type { HEnv } from "./batches";
 import { audit, canDecide, egressFields, myRequests, personEgress } from "./egress";
 import { type AssertionRow, liveAssertions, markStale, resolve } from "./shown";
 import { newId } from "./ulid";
+import { isSensitive, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 
@@ -242,7 +243,7 @@ export function insertPerson(db: D1Database, v: PersonIn, email: string) {
   };
 }
 
-const VISIBLE = "photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0 AND hidden_at IS NULL)";
+const VISIBLE = `photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0 AND ${notHidden("photos")})`;
 
 faceApi.get("/people", async (c) => {
   const { results } = await c.env.DB.prepare(
@@ -250,7 +251,7 @@ faceApi.get("/people", async (c) => {
             (SELECT COUNT(*) FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed' AND f.${VISIBLE}) AS confirmed_count,
             (SELECT COUNT(*) FROM faces f WHERE f.person_id = pe.id AND f.status = 'suggested' AND f.${VISIBLE}) AS suggested_count,
             (SELECT COUNT(*) FROM faces f WHERE f.person_id = pe.id AND f.status = 'auto' AND f.${VISIBLE}) AS auto_count,
-            cf.photo_id AS c_photo, cp.copies_v AS c_v, cp.rotation AS c_rot, cf.x AS c_x, cf.y AS c_y, cf.w AS c_w, cf.h AS c_h
+            cf.photo_id AS c_photo, cp.copies_v AS c_v, cp.rotation AS c_rot, cf.x AS c_x, cf.y AS c_y, cf.w AS c_w, cf.h AS c_h, ${isSensitive("cp")} AS c_sens
      FROM people pe
      LEFT JOIN faces cf ON cf.id = (SELECT f.id FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed' AND f.${VISIBLE}
                                     ORDER BY f.w * f.h >= 1, f.w * f.h DESC, f.id LIMIT 1)
@@ -260,7 +261,7 @@ faceApi.get("/people", async (c) => {
   return c.json(results.map((r) => ({
     id: r.id, display_name: r.display_name, relation_to_me: r.relation_to_me, birth_year: r.birth_year,
     confirmed_count: r.confirmed_count, suggested_count: r.suggested_count, auto_count: r.auto_count,
-    cover: r.c_photo ? { photo_id: r.c_photo, copies_v: r.c_v, rotation: r.c_rot, x: r.c_x, y: r.c_y, w: r.c_w, h: r.c_h } : null,
+    cover: r.c_photo ? { photo_id: r.c_photo, copies_v: r.c_v, rotation: r.c_rot, x: r.c_x, y: r.c_y, w: r.c_w, h: r.c_h, sensitive: !!r.c_sens } : null,
   })));
 });
 
@@ -319,15 +320,16 @@ faceApi.get("/people/:id", async (c) => {
   const person = ID_RE.test(id) ? await db.prepare("SELECT * FROM people WHERE id = ?").bind(id).first<any>() : null;
   if (!person) return c.json({ error: "not found" }, 404);
   const { results } = await db.prepare(
-    `SELECT f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h, f.status, f.match_score, f.match_basis
+    `SELECT f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h, f.status, f.match_score, f.match_basis,
+            ${isSensitive("p")} AS sensitive
      FROM faces f JOIN photos p ON p.id = f.photo_id
-     WHERE f.person_id = ? AND f.status IN ('confirmed','suggested','auto') AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL`,
+     WHERE f.person_id = ? AND f.status IN ('confirmed','suggested','auto') AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}`,
   ).bind(id).all<any>();
   const years = await photoYears(db, [...new Set(results.map((r) => r.photo_id as string))]);
   const withYears = results.map((r) => {
     const y = years.get(r.photo_id) ?? NO_YEARS;
     const { status, match_score, match_basis, ...face } = r;
-    return { status, face: { ...face, year_lo: y.year_lo, year_hi: y.year_hi }, match_score, match_basis };
+    return { status, face: { ...face, sensitive: !!face.sensitive, year_lo: y.year_lo, year_hi: y.year_hi }, match_score, match_basis };
   });
   const t = (f: { year_lo: number | null; year_hi: number | null }) => (f.year_lo === null ? Infinity : (f.year_lo + (f.year_hi as number)) / 2);
   const confirmed = withYears.filter((r) => r.status === "confirmed").map((r) => r.face)
@@ -484,16 +486,16 @@ faceApi.post("/photos/:id/faces", async (c) => {
 
 faceApi.get("/review", async (c) => {
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "200", 10) || 200, 1), 500);
-  const where = "status = 'ready' AND discarded = 0 AND back_of IS NULL AND hidden_at IS NULL AND unidentified_count > 0";
+  const where = `status = 'ready' AND discarded = 0 AND back_of IS NULL AND ${notHidden("photos")} AND unidentified_count > 0`;
   const [list, totals] = await Promise.all([
     c.env.DB.prepare(
       `SELECT id, ready_at, width, height, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count,
-              sensitive_at IS NOT NULL AS sensitive
+              ${isSensitive("photos")} AS sensitive
        FROM photos WHERE ${where} ORDER BY unidentified_count DESC, ready_at DESC, id DESC LIMIT ?`,
     ).bind(limit).all(),
     c.env.DB.prepare(
       `SELECT COUNT(*) AS photos, COALESCE(SUM(unidentified_count), 0) AS unidentified,
-              (SELECT COALESCE(SUM(auto_count), 0) FROM photos WHERE status = 'ready' AND discarded = 0 AND hidden_at IS NULL) AS auto
+              (SELECT COALESCE(SUM(auto_count), 0) FROM photos WHERE status = 'ready' AND discarded = 0 AND ${notHidden("photos")}) AS auto
        FROM photos WHERE ${where}`,
     ).first(),
   ]);
@@ -540,7 +542,7 @@ faceApi.get("/auto", async (c) => {
     db.prepare(`SELECT f.match_score AS s FROM faces f WHERE ${ELIGIBLE} ORDER BY f.match_score DESC`).bind(AUTO_MIN_MARGIN, AUTO_MIN_SAMPLES).all<{ s: number }>(),
     db.prepare(
       `SELECT f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h, f.match_score, f.match_basis,
-              pe.id AS person_id, pe.display_name, pe.relation_to_me
+              pe.id AS person_id, pe.display_name, pe.relation_to_me, ${isSensitive("p")} AS sensitive
        FROM faces f JOIN photos p ON p.id = f.photo_id JOIN people pe ON pe.id = f.person_id
        WHERE f.status = 'auto' AND f.${VISIBLE}
        ORDER BY pe.display_name COLLATE NOCASE, pe.id, f.match_score DESC, f.id LIMIT 2000`,
@@ -549,7 +551,7 @@ faceApi.get("/auto", async (c) => {
   const people = new Map<string, any>();
   for (const r of tags.results) {
     const p = people.get(r.person_id) ?? { id: r.person_id, display_name: r.display_name, relation_to_me: r.relation_to_me, faces: [] };
-    p.faces.push({ face_id: r.face_id, photo_id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation, x: r.x, y: r.y, w: r.w, h: r.h,
+    p.faces.push({ face_id: r.face_id, photo_id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation, x: r.x, y: r.y, w: r.w, h: r.h, sensitive: !!r.sensitive,
       match_score: r.match_score, match_basis: r.match_basis ? JSON.parse(r.match_basis) : null });
     people.set(r.person_id, p);
   }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, imgUrl, recheck, type ReviewPhoto } from "./api";
 import { loadTodo, type Card } from "./todo";
+import { Blur } from "./Sensitive";
 
 /** The order of the last Review list, so "Next photo" can follow it. */
 export let reviewQueue: string[] = [];
@@ -24,7 +25,6 @@ export function Review() {
   const [photos, setPhotos] = useState<ReviewPhoto[] | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
-  const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [email, setEmail] = useState("");
 
   useEffect(() => {
@@ -61,10 +61,8 @@ export function Review() {
       )}
       <div className="grid review">
         {photos?.map((p) => (
-          <a key={p.id} className="cell" href={`#/photo/${p.id}?review=1`} aria-label="Open photo"
-            onClick={p.sensitive && !revealed.has(p.id) ? (e) => { e.preventDefault(); setRevealed(new Set(revealed).add(p.id)); } : undefined}>
-            <img className={p.sensitive && !revealed.has(p.id) ? "blurred" : undefined} src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
-            {p.sensitive && !revealed.has(p.id) && <span className="sens-label">Sensitive · tap to show</span>}
+          <a key={p.id} className="cell" href={`#/photo/${p.id}?review=1`} aria-label="Open photo">
+            <Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" /></Blur>
             <span className="badge">{p.unidentified_count} to name</span>
           </a>
         ))}

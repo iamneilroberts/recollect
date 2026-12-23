@@ -5,6 +5,7 @@ import { SelectTools, useSelection } from "./Move";
 import { NoteBox } from "./Note";
 import { RememberBox } from "./Remember";
 import { UploadBox } from "./Upload";
+import { Blur } from "./Sensitive";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -189,7 +190,7 @@ export function Batch({ id }: { id: string }) {
           {newest && batch.active && (
             <div className="card actions">
               <p className="sub">Latest scan</p>
-              <img className="latest" src={imgUrl("thumb", newest)} style={{ transform: `rotate(${newest.rotation}deg)` }} alt="" />
+              <Blur key={newest.id} box on={newest.sensitive}><img className="latest" src={imgUrl("thumb", newest)} style={{ transform: `rotate(${newest.rotation}deg)` }} alt="" /></Blur>
               <div className="row scanacts">
                 <button className="big" onClick={() => patchPhoto(newest.id, { rotation: (newest.rotation + 90) % 360 })}>
                   ↻ Rotate

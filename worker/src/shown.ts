@@ -1,6 +1,7 @@
 // The value a photo shows for each field, resolved from its assertions (docs/summaries/m3-plan.md "Apply rules").
 // One place for the order: locked first, then source, then confidence, then newest. Pending, rejected and
 // superseded assertions never show.
+import { isSensitive } from "./visibility";
 
 export const SOURCE_RANK: Record<string, number> = { user: 0, batch_context: 1, rule: 2, face_match: 3, claude: 4, jev: 5 };
 
@@ -122,7 +123,7 @@ export async function withListFields<T extends { id: string; enrich_status?: str
   const [shown, flagged] = await Promise.all([
     shownValues(db, ids, ["caption", "date_earliest", "date_latest"]),
     ids.length
-      ? db.prepare("SELECT id FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND sensitive_at IS NOT NULL").bind(JSON.stringify(ids)).all<{ id: string }>()
+      ? db.prepare(`SELECT id FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND ${isSensitive("photos")}`).bind(JSON.stringify(ids)).all<{ id: string }>()
       : Promise.resolve({ results: [] as { id: string }[] }),
   ]);
   const sensitive = new Set(flagged.results.map((r) => r.id));

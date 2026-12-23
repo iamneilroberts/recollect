@@ -807,7 +807,7 @@ export function mockApi(): Plugin {
           const live = fronts().sort((a, b) => b.ready_at - a.ready_at);
           const named = people.map((pe) => ({ id: pe.id, name: pe.display_name, photos: new Set(faces.filter((f) => f.person_id === pe.id && f.status === "confirmed").map((f) => f.photo_id)).size })).filter((x) => x.photos).sort((a, b) => b.photos - a.photos).slice(0, 3);
           return send({
-            name: people.find((x) => x.id === myPerson)?.display_name ?? null, added: live.length, recent: live.slice(0, 8).map(img),
+            name: people.find((x) => x.id === myPerson)?.display_name ?? null, added: live.length, recent: live.slice(0, 8).map((p) => ({ ...img(p), sensitive: sens.has(p.id) })),
             enriched: live.filter((p) => p.enriched_at).length, named,
             places: places.slice(-2).map(({ id, name, city, state }) => ({ id, name, city, state })), events: events.slice(-1).map(({ id, name }) => ({ id, name })),
             notes: notes.filter((x) => x.status === "applied").slice(-2).map((x) => ({ id: x.id, text: x.text, target_type: x.target_type, target_id: x.target_id, photos: x.photos.size })),

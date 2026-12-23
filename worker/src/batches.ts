@@ -5,6 +5,7 @@ import { type Priors, sha256Hex, validatePriors } from "./priors";
 import { markStale, withListFields } from "./shown";
 import { getPlace, Linker } from "./records";
 import { newId } from "./ulid";
+import { notHidden, unseenIds } from "./visibility";
 
 export type HEnv = { Bindings: Env; Variables: { email: string; role: string } };
 
@@ -88,7 +89,7 @@ batches.get("/", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT b.id, b.title, b.physical_source, b.priors_status, b.created_at,
             EXISTS (SELECT 1 FROM batch_activations a WHERE a.batch_id = b.id AND a.stopped_at IS NULL) AS active,
-            (SELECT COUNT(*) FROM photos p WHERE p.batch_id = b.id AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL) AS photo_count
+            (SELECT COUNT(*) FROM photos p WHERE p.batch_id = b.id AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}) AS photo_count
      FROM batches b ORDER BY (b.id = 'unsorted'), b.created_at DESC, b.id DESC`,
   ).all<any>();
   return c.json({ batches: results.map((r) => ({ ...r, active: !!r.active })) });
@@ -218,7 +219,7 @@ batches.get("/:id/photos", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT id, seq, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, back_of,
             faces_total, identified_count, unidentified_count, ignored_count, note, note_status, enrich_status
-     FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 AND hidden_at IS NULL ORDER BY seq DESC LIMIT 500`,
+     FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 AND ${notHidden("photos")} ORDER BY seq DESC LIMIT 500`,
   ).bind(id).all<{ id: string }>();
   return c.json({ photos: await withListFields(c.env.DB, results) });
 });
@@ -246,7 +247,8 @@ batches.post("/:id/photos", async (c) => {
         OR back_of IN (SELECT value FROM json_each(?1))
         OR id IN (SELECT back_of FROM photos WHERE id IN (SELECT value FROM json_each(?1)))`,
   ).bind(sel).all<{ id: string; batch_id: string; status: string }>();
-  const found = new Set(results.map((r) => r.id));
+  const unseen = await unseenIds(c.env.DB, results.map((r) => r.id), c.get("email"), c.get("role")); // hidden from this user: as if unknown
+  const found = new Set(results.map((r) => r.id).filter((x) => !unseen.has(x)));
   if (!ids.every((x: string) => found.has(x))) return c.json({ error: "unknown photo" }, 400);
   const moving = results.filter((r) => r.status === "ready" && r.batch_id !== id).map((r) => r.id);
   if (!moving.length) return c.json({ moved: 0, batch_id: id });

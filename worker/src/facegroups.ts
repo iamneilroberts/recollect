@@ -6,6 +6,7 @@ import type { HEnv } from "./batches";
 import { insertPerson, queueMatchFocus, recountOfFaces, validatePerson } from "./faces";
 import { markStale } from "./shown";
 import { newId } from "./ulid";
+import { isSensitive, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const MAX_GROUPED = 50000;
@@ -64,7 +65,7 @@ export async function applyGroupResult(db: D1Database, groups: string[][]): Prom
 
 export const groupAgent = new Hono<HEnv>();
 
-const SHOWN = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND p.hidden_at IS NULL";
+const SHOWN = `p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND ${notHidden("p")}`;
 
 /** The faces to group: unknown faces on photos that are shown. */
 groupAgent.get("/faces/unknown", async (c) => {
@@ -79,7 +80,7 @@ groupAgent.get("/faces/unknown", async (c) => {
 
 export const groupApi = new Hono<HEnv>();
 
-const LIVE = `SELECT g.group_id, f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h
+const LIVE = `SELECT g.group_id, f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h, ${isSensitive("p")} AS sensitive
   FROM face_groups g JOIN faces f ON f.id = g.face_id JOIN photos p ON p.id = f.photo_id
   WHERE f.status = 'unknown' AND ${SHOWN}`;
 
@@ -98,7 +99,7 @@ groupApi.get("/face-groups", async (c) => {
   const db = c.env.DB;
   const [{ results }, t] = await Promise.all([db.prepare(`${LIVE} ORDER BY g.group_id, f.id`).all<any>(), totals(db)]);
   const byGroup = new Map<string, any[]>();
-  for (const { group_id, ...face } of results) byGroup.set(group_id, [...(byGroup.get(group_id) ?? []), face]);
+  for (const { group_id, ...face } of results) byGroup.set(group_id, [...(byGroup.get(group_id) ?? []), { ...face, sensitive: !!face.sensitive }]);
   const groups = [...byGroup].filter(([, fs]) => fs.length >= 2)
     .sort(([a, fa], [b, fb]) => fb.length - fa.length || (a < b ? -1 : 1))
     .slice(0, LIST_GROUPS)

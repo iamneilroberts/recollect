@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import type { Env } from "./env";
 import { myRequests } from "./egress";
+import { notHidden } from "./visibility";
 
 export const KINDS = ["share_request", "question", "new_photo_of_me"] as const;
 type Kind = (typeof KINDS)[number];
@@ -48,7 +49,7 @@ export async function buildDigest(db: D1Database, email: string, since: number):
     const r = await db.prepare(
       `SELECT COUNT(DISTINCT f.photo_id) AS n FROM users u JOIN faces f ON f.person_id = u.person_id JOIN photos p ON p.id = f.photo_id
        WHERE u.email = ? AND f.status IN ('confirmed','auto') AND f.updated_at > ?
-         AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL`,
+         AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}`,
     ).bind(email, since).first<{ n: number }>();
     if (r?.n) {
       items += r.n;

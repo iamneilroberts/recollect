@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
+import { materializeStatements } from "../src/enrich";
 import { runNotifications, type Sender } from "../src/notify";
 import { newId } from "../src/ulid";
 
@@ -24,7 +25,7 @@ beforeAll(async () => {
 const ADMIN = "neil@example.com", MOM = "mom@example.com", KID = "kid@example.com";
 
 beforeEach(async () => {
-  await E.DB.exec("DELETE FROM faces; DELETE FROM album_photos; DELETE FROM albums; DELETE FROM shares; DELETE FROM egress_overrides; DELETE FROM egress_requests; DELETE FROM audit_log; DELETE FROM share_hits; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM notify_prefs; DELETE FROM notify_outbox;");
+  await E.DB.exec("DELETE FROM faces; DELETE FROM album_photos; DELETE FROM albums; DELETE FROM shares; DELETE FROM egress_overrides; DELETE FROM egress_requests; DELETE FROM audit_log; DELETE FROM share_hits; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM notify_prefs; DELETE FROM notify_outbox; DELETE FROM jobs;");
   await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES (?, 'admin', 0), (?, 'member', 0), (?, 'member', 0)").bind(ADMIN, MOM, KID).run();
 });
 
@@ -56,9 +57,9 @@ async function mkPerson(name: string, linkedEmail?: string) {
   if (linkedEmail) await E.DB.prepare("UPDATE users SET person_id = ? WHERE email = ?").bind(id, linkedEmail).run();
   return id;
 }
-const tag = (photoId: string, personId: string, status = "confirmed") => E.DB.prepare(
-  "INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, created_at, updated_at) VALUES (?, ?, 0.1, 0.1, 0.2, 0.2, 0.9, ?, ?, 0, ?)",
-).bind(newId(), photoId, status, personId, Date.now()).run();
+const tag = (photoId: string, personId: string, status = "confirmed", confirmedBy: string | null = null) => E.DB.prepare(
+  "INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, confirmed_by, created_at, updated_at) VALUES (?, ?, 0.1, 0.1, 0.2, 0.2, 0.9, ?, ?, ?, 0, ?)",
+).bind(newId(), photoId, status, personId, confirmedBy, Date.now()).run();
 const galleryIds = async (email: string) => ((await get(email, "/api/photos")).photos as any[]).map((p) => p.id);
 async function share(photoIds: string[]) {
   const album = ((await (await req(ADMIN, "/api/albums", { title: "A", photo_ids: photoIds })).json()) as any).album;
@@ -129,6 +130,88 @@ describe("hide in vault (#17)", () => {
   });
 });
 
+describe("hidden: backs and ids in a request body", () => {
+  it("the back of a hidden front is hidden too: batch list and count, changes, home", async () => {
+    const front = await mkPhoto(), other = await mkPhoto();
+    const back = await mkPhoto({ back_of: front });
+    await E.DB.prepare(
+      "INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, pending, created_at) VALUES ('photo', ?, 'caption', '\"x\"', 'claude', 0.9, '[]', 'proposed', 0, 1, 0)",
+    ).bind(back).run();
+    expect((await get(KID, "/api/batches/unsorted/photos")).photos.map((x: any) => x.id).sort()).toEqual([front, other, back].sort());
+    await req(ADMIN, `/api/photos/${front}/hide`, {});
+    expect((await get(KID, "/api/batches/unsorted/photos")).photos.map((x: any) => x.id)).toEqual([other]);
+    expect((await get(KID, "/api/batches")).batches.find((b: any) => b.id === "unsorted").photo_count).toBe(1);
+    expect((await get(KID, "/api/changes")).changes).toEqual([]);
+    const home = await get(KID, "/api/home");
+    expect([home.added, home.recent.map((x: any) => x.id)]).toEqual([1, [other]]);
+  });
+
+  it("a hidden id in a request body behaves exactly like an unknown id", async () => {
+    const [p, q] = [await mkPhoto(), await mkPhoto()];
+    await req(ADMIN, `/api/photos/${p}/hide`, {});
+    const nope = newId();
+    const bulk = async (id: string) => (await (await req(KID, "/api/photos/bulk", { photo_ids: [id, q], description: "Beach" })).json()) as any;
+    await bulk(nope); // q now has the value, so the next two calls see the same state
+    const hidden = await bulk(p);
+    expect(hidden).toEqual(await bulk(nope));
+    expect(hidden.missing).toBe(1);
+    expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM assertions WHERE subject_id = ?").bind(p).first()).toEqual({ n: 0 });
+    expect(await (await req(KID, "/api/enrich", { photo_ids: [p] })).json()).toEqual({ queued: 0 });
+    const move = async (id: string) => { const r = await req(KID, "/api/batches/unsorted/photos", { photo_ids: [id] }); return [r.status, await r.json()]; };
+    expect(await move(p)).toEqual(await move(nope));
+    const back = async (id: string) => { const r = await req(KID, `/api/photos/${q}`, { back_of: id }, "PATCH"); return [r.status, await r.json()]; };
+    expect(await back(p)).toEqual(await back(nope));
+    expect((await req(ADMIN, `/api/photos/${q}`, { back_of: p }, "PATCH")).status).toBe(200); // admins still can
+  });
+
+  it("can't be hidden by someone who tagged themselves in it", async () => {
+    const p = await mkPhoto();
+    const kid = await mkPerson("Kid", KID);
+    await tag(p, kid, "confirmed", KID);
+    expect((await req(KID, `/api/photos/${p}/hide`, {})).status).toBe(403);
+    await tag(p, kid, "suggested");
+    expect((await req(KID, `/api/photos/${p}/hide`, {})).status).toBe(403);
+    await tag(p, kid, "confirmed", MOM);
+    expect((await req(KID, `/api/photos/${p}/hide`, {})).status).toBe(200);
+  });
+});
+
+describe("the AI does not read hidden or sensitive photos", () => {
+  const ready = (id: string) => E.DB.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id = ?").bind(id).run();
+  const statusOf = async (id: string) => (await E.DB.prepare("SELECT enrich_status FROM photos WHERE id = ?").bind(id).first()).enrich_status;
+
+  it("flagging takes it out of the queue; no job includes it; clearing puts a never-read photo back", async () => {
+    const [p, q] = [await mkPhoto(), await mkPhoto()];
+    await ready(p); await ready(q);
+    await req(KID, `/api/photos/${p}/sensitive`, {});
+    expect(await statusOf(p)).toBeNull();
+    await ready(p); // queued again some other way: still never handed out
+    await E.DB.batch(materializeStatements(E.DB, Date.now() + 10 * 60_000));
+    const jobs = (await E.DB.prepare("SELECT payload FROM jobs WHERE kind = 'enrich'").all()).results.map((j: any) => JSON.parse(j.payload).photo_ids);
+    expect(jobs).toEqual([[q]]);
+    await E.DB.prepare("UPDATE photos SET enrich_status = NULL WHERE id = ?").bind(p).run();
+    await req(ADMIN, `/api/photos/${p}/sensitive`, undefined, "DELETE");
+    expect(await statusOf(p)).toBe("queued");
+  });
+
+  it("the enrich context leaves flagged photos out, as chunk photos and as neighbours", async () => {
+    const [a, b, c] = [await mkPhoto(), await mkPhoto(), await mkPhoto()];
+    await req(ADMIN, `/api/photos/${b}/hide`, {});
+    await req(KID, `/api/photos/${c}/sensitive`, {});
+    const ctx = (await (await call(`/agent/enrich/context?ids=${a},${b}`, { headers: await agent() })).json()) as any;
+    expect(ctx.photos.map((x: any) => x.id)).toEqual([a]);
+    expect(ctx.neighbours.map((x: any) => x.id)).toEqual([]);
+  });
+
+  it("a note on a flagged photo is saved but not read", async () => {
+    const p = await mkPhoto();
+    await req(KID, `/api/photos/${p}/sensitive`, {});
+    await req(KID, `/api/photos/${p}`, { note: "Bath time, 1985" }, "PATCH");
+    expect(await E.DB.prepare("SELECT note, note_status FROM photos WHERE id = ?").bind(p).first()).toEqual({ note: "Bath time, 1985", note_status: null });
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'parse_priors'").first()).n).toBe(0);
+  });
+});
+
 describe("sensitive flag (#20)", () => {
   it("any member flags it; it stays listed, marked sensitive; only an admin clears it", async () => {
     const p = await mkPhoto();
@@ -186,6 +269,24 @@ describe("admin page (#29)", () => {
     expect((await req(ADMIN, `/api/admin/users/${encodeURIComponent(ADMIN)}`, { role: "member" }, "PATCH")).status).toBe(409);
     expect((await req(ADMIN, `/api/admin/users/${encodeURIComponent(ADMIN)}`, undefined, "DELETE")).status).toBe(400);
     expect(((await (await req(ADMIN, `/api/admin/users/${encodeURIComponent(MOM)}`, { role: "admin" }, "PATCH")).json()) as any).user.role).toBe("admin");
+  });
+
+  it("two admins demoting or removing each other at once leave one admin", async () => {
+    await E.DB.prepare("UPDATE users SET role = 'admin' WHERE email = ?").bind(MOM).run();
+    const admins = async () => (await E.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first()).n;
+    const demote = await Promise.all([
+      req(ADMIN, `/api/admin/users/${encodeURIComponent(MOM)}`, { role: "member" }, "PATCH"),
+      req(MOM, `/api/admin/users/${encodeURIComponent(ADMIN)}`, { role: "member" }, "PATCH"),
+    ]);
+    expect(demote.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await admins()).toBe(1);
+    await E.DB.prepare("UPDATE users SET role = 'admin' WHERE email IN (?, ?)").bind(MOM, ADMIN).run();
+    const remove = await Promise.all([
+      req(ADMIN, `/api/admin/users/${encodeURIComponent(MOM)}`, undefined, "DELETE"),
+      req(MOM, `/api/admin/users/${encodeURIComponent(ADMIN)}`, undefined, "DELETE"),
+    ]);
+    expect(remove.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await admins()).toBe(1);
   });
 
   it("removing a user keeps what they added and ends their access", async () => {
