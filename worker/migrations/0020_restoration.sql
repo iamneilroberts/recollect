@@ -6,7 +6,7 @@ CREATE TABLE restorations (
   id         TEXT PRIMARY KEY,
   photo_id   TEXT NOT NULL,
   request    TEXT NOT NULL,   -- JSON {"fixes": [...], "base": "enhanced" | "plain"} as the person asked
-  status     TEXT NOT NULL CHECK (status IN ('working', 'ready', 'failed', 'kept', 'dropped')),
+  status     TEXT NOT NULL CHECK (status IN ('working', 'ready', 'failed', 'keeping', 'kept', 'dropped')),
   settings   TEXT,            -- JSON from the homelab: everything needed to make the same copies again
   width      INTEGER,         -- the full-size restored copy
   height     INTEGER,

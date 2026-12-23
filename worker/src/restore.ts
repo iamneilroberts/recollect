@@ -13,6 +13,7 @@ export const FIXES = ["dust", "fade", "colorize", "upscale"];
 const BASES = ["enhanced", "plain"];
 const PARTS: Record<string, [string, string]> = { full: ["full.jpg", "image/jpeg"], web: ["web.webp", "image/webp"], thumb: ["thumb.webp", "image/webp"] };
 const MAX_SETTINGS = 4096;
+const KEEP_STALE_MS = 60_000;
 const partKey = (rid: string, part: string) => `restore/${rid}/${PARTS[part][0]}`;
 const plainKey = (kind: string, id: string) => `plain/${kind}/${id}.webp`;
 
@@ -98,24 +99,39 @@ restoreApi.post("/photos/:id/restore", async (c) => {
 
 restoreApi.post("/photos/:id/restore/:rid/keep", async (c) => {
   const db = c.env.DB, bucket = c.env.BUCKET;
-  const p = ID_RE.test(c.req.param("id")) ? await photoRow(db, c.req.param("id")) : null;
-  const r = p && (await db.prepare("SELECT id, status FROM restorations WHERE id = ? AND photo_id = ?").bind(c.req.param("rid"), p.id).first<Row>());
-  if (!p || !r) return c.json({ error: "not found" }, 404);
-  if (r.status !== "ready") return c.json({ error: "This restoration is not ready to keep." }, 409);
-  // the plain enhanced copies are saved once, before the first kept restoration replaces them
-  if (!(await bucket.head(plainKey("web", p.id))))
-    if (!(await copy(bucket, `thumb/${p.id}.webp`, plainKey("thumb", p.id))) || !(await copy(bucket, `web/${p.id}.webp`, plainKey("web", p.id))))
-      return c.json({ error: "this photo's copies are missing" }, 409);
-  if (!(await copy(bucket, partKey(r.id, "web"), `web/${p.id}.webp`)) || !(await copy(bucket, partKey(r.id, "thumb"), `thumb/${p.id}.webp`)))
-    return c.json({ error: "the restored copies are missing; try again" }, 409);
+  const id = c.req.param("id"), rid = c.req.param("rid");
+  if (!ID_RE.test(id) || !ID_RE.test(rid)) return c.json({ error: "not found" }, 404);
+  // claim first, so two Keeps (or a Keep and a retry) never both copy: only one is 'keeping' per photo at a time.
+  // A claim older than KEEP_STALE_MS (a crashed Keep) can be taken over.
   const now = Date.now();
-  await db.batch([
-    db.prepare("UPDATE photos SET restoration_id = ?, copies_v = copies_v + 1 WHERE id = ?").bind(r.id, p.id),
-    db.prepare("UPDATE restorations SET status = 'kept', updated_at = ? WHERE id = ?").bind(now, r.id),
-    db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ? WHERE id = ? AND id <> ?").bind(now, p.restoration_id, r.id),
-    audit(db, c.get("email"), "restore_keep", "photo", p.id, { restoration_id: r.id }),
+  const claim = await db.prepare(
+    `UPDATE restorations SET status = 'keeping', updated_at = ?1 WHERE id = ?2 AND photo_id = ?3
+       AND (status = 'ready' OR (status = 'keeping' AND updated_at < ?4))
+       AND NOT EXISTS (SELECT 1 FROM restorations o WHERE o.photo_id = ?3 AND o.id <> ?2 AND o.status = 'keeping' AND o.updated_at >= ?4)`,
+  ).bind(now, rid, id, now - KEEP_STALE_MS).run();
+  if (!claim.meta.changes) {
+    const r = await db.prepare("SELECT status FROM restorations WHERE id = ? AND photo_id = ?").bind(rid, id).first<{ status: string }>();
+    return r ? c.json({ error: "This restoration is not ready to keep." }, 409) : c.json({ error: "not found" }, 404);
+  }
+  const p = (await photoRow(db, id))!;
+  const unclaim = async (error: string) => {
+    await db.prepare("UPDATE restorations SET status = 'ready' WHERE id = ? AND status = 'keeping'").bind(rid).run();
+    return c.json({ error }, 409);
+  };
+  // the plain enhanced copies are saved once, while no restoration is kept, before the first one replaces them
+  if (!p.restoration_id && !(await bucket.head(plainKey("web", p.id))))
+    if (!(await copy(bucket, `thumb/${p.id}.webp`, plainKey("thumb", p.id))) || !(await copy(bucket, `web/${p.id}.webp`, plainKey("web", p.id))))
+      return unclaim("this photo's copies are missing");
+  if (!(await copy(bucket, partKey(rid, "web"), `web/${p.id}.webp`)) || !(await copy(bucket, partKey(rid, "thumb"), `thumb/${p.id}.webp`)))
+    return unclaim("the restored copies are missing; try again");
+  const [kept] = await db.batch([
+    db.prepare("UPDATE restorations SET status = 'kept', updated_at = ? WHERE id = ? AND status = 'keeping'").bind(Date.now(), rid),
+    db.prepare("UPDATE photos SET restoration_id = ?1, copies_v = copies_v + 1 WHERE id = ?2 AND EXISTS (SELECT 1 FROM restorations WHERE id = ?1 AND status = 'kept')").bind(rid, p.id),
+    db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ? WHERE id = ? AND id <> ?").bind(Date.now(), p.restoration_id, rid),
+    audit(db, c.get("email"), "restore_keep", "photo", p.id, { restoration_id: rid }),
   ]);
-  if (p.restoration_id && p.restoration_id !== r.id) await dropCopies(bucket, [p.restoration_id]);
+  if (!kept.meta.changes) return c.json({ error: "This restoration is not ready to keep." }, 409);
+  if (p.restoration_id && p.restoration_id !== rid) await dropCopies(bucket, [p.restoration_id]);
   return c.json({ ok: true });
 });
 
@@ -127,11 +143,13 @@ restoreApi.post("/photos/:id/restore/undo", async (c) => {
   if (!(await copy(bucket, plainKey("web", p.id), `web/${p.id}.webp`)) || !(await copy(bucket, plainKey("thumb", p.id), `thumb/${p.id}.webp`)))
     return c.json({ error: "the plain copies are missing" }, 409);
   const now = Date.now();
-  await db.batch([
-    db.prepare("UPDATE photos SET restoration_id = NULL, copies_v = copies_v + 1 WHERE id = ?").bind(p.id),
-    db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ? WHERE id = ?").bind(now, p.restoration_id),
+  const [undone] = await db.batch([
+    db.prepare("UPDATE photos SET restoration_id = NULL, copies_v = copies_v + 1 WHERE id = ? AND restoration_id = ?").bind(p.id, p.restoration_id),
+    db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ?1 WHERE id = ?2 AND status = 'kept' AND NOT EXISTS (SELECT 1 FROM photos WHERE restoration_id = ?2)")
+      .bind(now, p.restoration_id),
     audit(db, c.get("email"), "restore_undo", "photo", p.id, { restoration_id: p.restoration_id }),
   ]);
+  if (!undone.meta.changes) return c.json({ error: "The photo changed meanwhile; reload and try again." }, 409);
   await bucket.delete([plainKey("web", p.id), plainKey("thumb", p.id)]);
   await dropCopies(bucket, [p.restoration_id]);
   return c.json({ ok: true });

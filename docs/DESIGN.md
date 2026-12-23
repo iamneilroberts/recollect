@@ -155,7 +155,7 @@ A person picks fixes on one photo (More, Restore); the Worker queues a `restore`
 | `people.gedcom_fields` | the fields a family tree file filled, with the value it put there (0021, #11) |
 | `pets`, `photo_pets` | pets and the photos they are tagged on (0021, #13) |
 | `comments`, `reactions` | per-photo comments and emoji reactions (0021, #16), in the vault only |
-| `restorations` | restoration requests (0020, #7): photo, fixes asked for, status (working, ready, failed, kept, dropped), settings for making it again, size, job. `photos.restoration_id` is the kept one; `photos.view_copy` marks a viewable copy of a TIFF original |
+| `restorations` | restoration requests (0020, #7): photo, fixes asked for, status (working, ready, failed, keeping, kept, dropped), settings for making it again, size, job. `photos.restoration_id` is the kept one; `photos.view_copy` marks a viewable copy of a TIFF original |
 
 Face and image embeddings stay in the homelab SQLite file. They can be recomputed from the originals and the stored face boxes.
 

@@ -110,6 +110,20 @@ describe("restoration (#7)", () => {
     expect((await send("POST", `/api/photos/${id}/restore/undo`)).status).toBe(409);
   });
 
+  it("two Keeps at once: one wins, the plain copy is never overwritten with the restored one", async () => {
+    const id = await photo();
+    await send("POST", `/api/photos/${id}/restore`, { fixes: ["fade"] });
+    const { rid } = await homelab();
+    const codes = (await Promise.all([1, 2, 3].map(() => send("POST", `/api/photos/${id}/restore/${rid}/keep`)))).map((r) => r.status).sort();
+    expect(codes).toEqual([200, 409, 409]);
+    expect([await r2text(`plain/web/${id}.webp`), await r2text(`plain/thumb/${id}.webp`), await r2text(`web/${id}.webp`)]).toEqual(["plain-web", "plain-thumb", "restored-web"]);
+    expect((await send("POST", `/api/photos/${id}/restore/${rid}/keep`)).status).toBe(409); // already kept: no second copy into plain/
+    expect(await r2text(`plain/web/${id}.webp`)).toBe("plain-web");
+    expect(await E.DB.prepare("SELECT status FROM restorations WHERE id = ?").bind(rid).first("status")).toBe("kept");
+    expect((await send("POST", `/api/photos/${id}/restore/undo`)).status).toBe(200);
+    expect(await r2text(`web/${id}.webp`)).toBe("plain-web");
+  });
+
   it("a second request drops the first: its uploads are refused and its copies never apply", async () => {
     const id = await photo();
     await send("POST", `/api/photos/${id}/restore`, { fixes: ["dust"] });

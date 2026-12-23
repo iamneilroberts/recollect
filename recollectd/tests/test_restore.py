@@ -7,7 +7,7 @@ from PIL import Image
 
 from recollectd.jobs import JobRunner
 from recollectd.restore import Colorizer, fix_fade, remove_dust, restore, upscale, view_copy
-from recollectd.stage0 import crop_to_print
+from recollectd.stage0 import crop_to_print, prepare
 
 
 def gradient(h=300, w=400, seed=0):
@@ -148,3 +148,31 @@ def test_an_unreadable_original_fails_for_good(cfg, fake):
     JobRunner(cfg).poll_once()
     f = [json.loads(r[3]) for r in fake.requests if r[1] == "/agent/jobs/J7/fail"]
     assert f and f[0]["retry"] is False
+
+
+def test_a_dropped_restoration_is_not_retried(cfg, fake):
+    buf = io.BytesIO()
+    bw_photo().save(buf, "PNG")
+    fake.originals["P4"] = buf.getvalue()
+    fake.restore_put_status = 409
+    fake.jobs.append({"id": "J6", "kind": "restore", "claim_token": "t",
+                      "payload": {"restoration_id": "R4", "photo_id": "P4", "ext": "png", "fixes": []}})
+    JobRunner(cfg).poll_once()
+    f = [json.loads(r[3]) for r in fake.requests if r[1] == "/agent/jobs/J6/fail"]
+    assert f and f[0]["retry"] is False and "dropped" in f[0]["error"]
+
+
+def test_16_bit_grey_scans_are_scaled_not_clipped_and_crop_the_same_in_ingest_and_restore(tmp_path):
+    a = np.full((400, 600), 3000, np.uint16)  # dark scanner background
+    a[:, 150:450] = np.linspace(12000, 52000, 300, dtype=np.uint16)[None, :]  # the print: mid greys, all > 255
+    src = tmp_path / "scan.tif"
+    Image.fromarray(a).save(src, dpi=(300, 300))
+    with Image.open(src) as im:
+        assert im.mode.startswith("I")
+        restored, _ = restore(im, 300, [])  # same as the gallery copy, before WebP
+    prep = prepare(src, tmp_path / "work")
+    with Image.open(prep.web) as web:
+        assert web.size == restored.size and prep.dpi == 300
+        px = np.asarray(web.convert("L")).astype(int)
+    assert px[200, 300] - px[200, 30] > 100  # the print's grey ramp survives (clipped, it was all 255)
+    assert abs(px[200, web.width // 2] - np.asarray(restored.convert("L")).astype(int)[200, web.width // 2]) <= 3

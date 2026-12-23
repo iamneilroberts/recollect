@@ -14,7 +14,8 @@ from PIL import Image
 
 from recollectd.enhance import enhance
 from recollectd.remote import SUFFIX, Unreadable
-from recollectd.stage0 import _dpi, crop_to_print, make_derivatives
+from recollectd.uploader import UploadError
+from recollectd.stage0 import _dpi, crop_to_print, make_derivatives, to_8bit
 
 VERSION = 1
 FIXES = ("dust", "fade", "colorize", "upscale")  # also the order they run in
@@ -35,15 +36,6 @@ UPSCALE, UPSCALE_MAX_SIDE = 2.0, 6000
 SHARPEN_SIGMA, SHARPEN_AMOUNT = 1.0, 0.5
 COLOR_SIZE = 256              # the colorization model sees the lightness at this size
 JPEG_Q = 92
-
-
-def to_rgb(im: Image.Image) -> Image.Image:
-    """8-bit RGB with the same pixels. 16-bit greyscale TIFFs are scaled down, not clipped."""
-    if im.mode in ("I;16", "I;16B", "I;16L", "I"):
-        a = np.asarray(im, dtype=np.float64)
-        top = 65535.0 if a.max() > 255 else 255.0
-        im = Image.fromarray((a * 255 / top + .5).astype(np.uint8), "L")
-    return im if im.mode == "RGB" else im.convert("RGB")
 
 
 def remove_dust(a: np.ndarray) -> tuple[np.ndarray, dict]:
@@ -85,6 +77,10 @@ def fix_fade(a: np.ndarray) -> tuple[np.ndarray, dict]:
     out = np.clip(cv2.cvtColor(lab, cv2.COLOR_Lab2RGB) * 255 + .5, 0, 255).astype(np.uint8)
     return out, {"lo": lo.astype(float).round(3).tolist(), "hi": hi.astype(float).round(3).tolist(),
                  "clahe": CLAHE_LIMIT, "chroma": round(boost, 3)}
+
+
+class Dropped(Unreadable):
+    """The person asked for another restoration (or discarded this one) while it was being made: no retry."""
 
 
 class Colorizer:
@@ -132,7 +128,7 @@ def restore(im: Image.Image, dpi: int | None, fixes: list[str], base: str = "enh
             colorizer=None) -> tuple[Image.Image, dict]:
     """base 'enhanced' starts from the automatic fixes (slice ME, run again: "re-enhance"); 'plain' from the
     untouched crop ("reset enhancement"). Returns the restored full-size picture and its settings."""
-    crop = crop_to_print(to_rgb(im), dpi)
+    crop = crop_to_print(to_8bit(im).convert("RGB"), dpi)
     enhanced, ep = enhance(crop)
     settings: dict = {"v": VERSION, "base": base, "enhance": ep if base == "enhanced" else None}
     a = np.asarray(enhanced if base == "enhanced" else crop)
@@ -180,7 +176,12 @@ def restore_job(up, p: dict, work: Path, colorizer=None) -> dict:
         make_derivatives(out, d / "web.webp", d / "thumb.webp")
         for part, ctype in (("full", "image/jpeg"), ("web", "image/webp"), ("thumb", "image/webp")):
             f = d / ("full.jpg" if part == "full" else f"{part}.webp")
-            up._req("PUT", f"/agent/restorations/{rid}/{part}", content=f.read_bytes(), headers={"Content-Type": ctype})
+            try:
+                up._req("PUT", f"/agent/restorations/{rid}/{part}", content=f.read_bytes(), headers={"Content-Type": ctype})
+            except UploadError as e:
+                if " -> 409 " in str(e):
+                    raise Dropped("this restoration was dropped while it was being made") from e
+                raise
         return {"settings": settings, "width": out.width, "height": out.height}
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -189,7 +190,7 @@ def restore_job(up, p: dict, work: Path, colorizer=None) -> dict:
 def view_copy(src: Path, dest: Path) -> tuple[int, int]:
     """A copy of the original that browsers can show (for TIFF scans): every pixel, no crop, no fixes."""
     with _open(src) as im:
-        out = to_rgb(im)
+        out = to_8bit(im)
         extra = {k: v for k, v in (("icc_profile", im.info.get("icc_profile")), ("dpi", im.info.get("dpi"))) if v}
         out.save(dest, "JPEG", quality=JPEG_Q, subsampling=0, **extra)
         return out.size

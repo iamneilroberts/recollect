@@ -27,6 +27,7 @@ class Fake:
         self.note_context = None  # body of /agent/notes/:id/context
         self.uploads = {}  # upload id -> (meta dict, file bytes) for /agent/uploads/:id[/file]
         self.originals = {}  # photo id -> bytes of /agent/backup/original/:id
+        self.restore_put_status = 200  # 409: the restoration was dropped
 
 
 @pytest.fixture
@@ -85,7 +86,7 @@ def fake():
             elif re.fullmatch(r"/agent/photos/01TEST/(original|web|thumb)", self.path):
                 out = {}
             elif self.command == "PUT" and re.fullmatch(r"/agent/(restorations/[^/]+/(full|web|thumb)|photos/[^/]+/view)", self.path):
-                out = {"ok": True}
+                out, code = {"ok": True}, st.restore_put_status if "/restorations/" in self.path else 200
             elif self.path == "/agent/photos/01TEST/complete":
                 code = st.complete_status
                 out = {"id": "01TEST", "status": "ready", "sha256": st.complete_sha or st.sha}
