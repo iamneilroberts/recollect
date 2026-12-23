@@ -84,7 +84,7 @@ export type Face = {
   match_score: number | null; match_basis: Basis | string | null;
 };
 export type Counts = { faces_total?: number; identified_count?: number; unidentified_count?: number; ignored_count?: number; auto_count?: number };
-export type PhotoDetail = ImgInfo & Counts & NoteInfo & { assertions: Assertion[]; width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[]; starred?: boolean };
+export type PhotoDetail = ImgInfo & Counts & NoteInfo & { assertions: Assertion[]; width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[]; starred?: boolean; privacy?: Privacy };
 /** Everything FaceCrop needs: the photo (web copy + rotation) and the box in stored 0..1 coordinates. */
 export type Crop = { photo_id: string; copies_v: number; rotation: number; x: number; y: number; w: number; h: number };
 export type PersonRow = {
@@ -96,7 +96,7 @@ export type PersonRecord = {
   id: string; display_name: string; full_name: string | null; nicknames: string[] | string | null; relation_to_me: string | null;
   birth_year: number | null; death_year: number | null; notes: string | null;
 };
-export type ReviewPhoto = ImgInfo & Counts;
+export type ReviewPhoto = ImgInfo & Counts & { sensitive?: boolean };
 
 export function parseBasis(b: unknown): Basis | null {
   if (!b) return null;
@@ -127,7 +127,8 @@ export const counts = (p: Counts) => p.unidentified_count ?? 0;
 // ---- Enrichment (M3) ----
 export type EnrichStatus = "queued" | "running" | "done" | "failed" | null;
 /** What a grid tile shows under the thumbnail. */
-export type ListMeta = { caption?: string | null; date_label?: string | null; enrich_status?: EnrichStatus };
+export type ListMeta = { caption?: string | null; date_label?: string | null; enrich_status?: EnrichStatus; sensitive?: boolean };
+export type Privacy = { hidden: boolean; hidden_by: string | null; hidden_at: number | null; can_hide: boolean; can_unhide: boolean; sensitive: boolean; sensitive_by: string | null; sensitive_at: number | null; can_clear_sensitive: boolean };
 /** The value a photo shows for one field, and where it came from. */
 export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: string; confidence: number | null; evidence: string[] | null; ref_id?: string | null };
 /** A re-run value held for confirmation. */

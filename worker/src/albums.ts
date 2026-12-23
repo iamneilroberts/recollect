@@ -7,7 +7,7 @@ import { shownValues, withListFields } from "./shown";
 import { newId } from "./ulid";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
-const FRONT = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL";
+const FRONT = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND p.hidden_at IS NULL"; // hidden (#17) never listed
 const MAX_ALBUM = 2000;
 const MAX_ADD = 500;
 

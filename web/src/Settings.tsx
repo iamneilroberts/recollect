@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, type ImgInfo, type ListMeta, type Privacy } from "./api";
+import { PhotoGrid } from "./Details";
+
+type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean };
+const NOTIFY: [keyof Prefs, string][] = [
+  ["share_request", "Someone wants to share a photo of you"],
+  ["question", "The family has a question for you"],
+  ["new_photo_of_me", "New photos of you"],
+];
+
+/** My email choices, a way to my hidden photos, and (admins) the admin page. */
+export function Settings() {
+  const [admin, setAdmin] = useState(false);
+  const [n, setN] = useState<{ sending: boolean; prefs: Prefs } | null>(null);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<{ role: string }>("GET", "/api/me").then((m) => setAdmin(m.role === "admin")).catch(() => {});
+    api<{ sending: boolean; prefs: Prefs }>("GET", "/api/notify").then(setN).catch((e) => setError(`Could not load your email choices (${e.message})`));
+  }, []);
+
+  async function toggle(k: keyof Prefs, v: boolean) {
+    setError("");
+    try {
+      setN(await api("PUT", "/api/notify", { [k]: v }));
+    } catch (e) {
+      setError(`Could not save that (${(e as Error).message})`);
+    }
+  }
+  async function showPreview() {
+    setError("");
+    try {
+      const r = await api<{ subject: string | null; text?: string }>("GET", "/api/notify/preview");
+      setPreview(r.subject ? `${r.subject}\n\n${r.text ?? ""}` : "Nothing to send you right now.");
+    } catch (e) {
+      setError(`Could not make a preview (${(e as Error).message})`);
+    }
+  }
+
+  return (
+    <main className="page">
+      <h2>Settings</h2>
+      <section className="card notify-list">
+        <h3>Email me when…</h3>
+        {n && !n.sending && <p className="sub">Email isn't turned on yet; your choices are saved for when it is.</p>}
+        {n && NOTIFY.map(([k, label]) => (
+          <label key={k}><input type="checkbox" checked={n.prefs[k]} onChange={(e) => toggle(k, e.target.checked)} /> {label}</label>
+        ))}
+        <button className="big" onClick={showPreview}>Preview my next email</button>
+        {preview !== null && <pre className="notify-preview">{preview}</pre>}
+        {error && <p className="error">{error}</p>}
+      </section>
+      <section className="card">
+        <p><a href="#/hidden">Hidden photos</a></p>
+        {admin && <p><a href="#/admin">Admin: people with access</a></p>}
+      </section>
+    </main>
+  );
+}
+
+type HiddenPhoto = ImgInfo & ListMeta & { hidden_by?: string; hidden_at?: number };
+
+/** Photos hidden by me (all of them for admins). Opening one goes to the photo, where Unhide is. */
+export function Hidden() {
+  const [photos, setPhotos] = useState<HiddenPhoto[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<{ photos: HiddenPhoto[] }>("GET", "/api/hidden").then((r) => setPhotos(r.photos)).catch((e) => setError(`Could not load hidden photos (${e.message})`));
+  }, []);
+  return (
+    <main className="page">
+      <p><a href="#/settings">← Settings</a></p>
+      <h2>Hidden photos</h2>
+      <p className="sub">Hidden photos are only visible to the person who hid them and the admins. Open one to unhide it.</p>
+      {error && <p className="error">{error}</p>}
+      {photos && photos.length === 0 && <p className="sub">No hidden photos.</p>}
+      {photos && photos.length > 0 && (
+        <PhotoGrid photos={photos} badge={(p) => ((p as HiddenPhoto).hidden_by ? <span className="badge eg">Hidden by {(p as HiddenPhoto).hidden_by}</span> : null)} />
+      )}
+    </main>
+  );
+}
+
+export function PrivacyBadges({ privacy }: { privacy?: Privacy }) {
+  if (!privacy || (!privacy.hidden && !privacy.sensitive)) return null;
+  return (
+    <div className="priv-badges">
+      {privacy.hidden && <span className="priv-badge">Hidden</span>}
+      {privacy.sensitive && <span className="priv-badge">Sensitive</span>}
+    </div>
+  );
+}
+
+/** Hide / unhide and mark / clear sensitive, in the photo's "More" section. */
+export function PrivacyControls({ id, privacy, onChanged }: { id: string; privacy?: Privacy; onChanged: () => void | Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!privacy) return null;
+  async function act(method: "POST" | "DELETE", what: "hide" | "unhide" | "sensitive") {
+    setBusy(true);
+    setError("");
+    try {
+      await api(method, `/api/photos/${id}/${what}`);
+      await onChanged();
+    } catch (e) {
+      setError(`Could not do that (${(e as Error).message})`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <h4>Privacy</h4>
+      {privacy.hidden ? (
+        <>
+          <p className="sub">Hidden{privacy.hidden_by ? ` by ${privacy.hidden_by}` : ""}. Only you and the admins can see it; it is hidden everywhere else and can't be shared.</p>
+          {privacy.can_unhide && <button className="big" disabled={busy} onClick={() => act("POST", "unhide")}>Unhide</button>}
+        </>
+      ) : (
+        <>
+          <p className="sub">Hide: only you and the admins can see it; it is hidden everywhere else and can't be shared.</p>
+          {privacy.can_hide ? <button className="big" disabled={busy} onClick={() => act("POST", "hide")}>Hide this photo</button> : <p className="sub">Only someone tagged in the photo, or an admin, can hide it.</p>}
+        </>
+      )}
+      <p className="sub">Sensitive: blurred in lists until tapped, and never shared or downloaded. Only an admin can clear it.</p>
+      {privacy.sensitive ? (
+        privacy.can_clear_sensitive && <button className="big" disabled={busy} onClick={() => act("DELETE", "sensitive")}>Clear sensitive</button>
+      ) : (
+        <button className="big" disabled={busy} onClick={() => act("POST", "sensitive")}>Mark as sensitive</button>
+      )}
+      {error && <p className="error">{error}</p>}
+    </>
+  );
+}
+
+type User = { email: string; role: "admin" | "member"; person_id: string | null; person_name: string | null; created_at: number };
+type Who = { id: string; display_name: string; steward_email: string | null; linked_email: string | null };
+
+/** Admin only: who can sign in, which person each is, and who decides for people without an account. */
+export function Admin() {
+  const [users, setUsers] = useState<User[]>([]);
+  const [people, setPeople] = useState<Who[]>([]);
+  const [error, setError] = useState("");
+  const [ready, setReady] = useState(false);
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"admin" | "member">("member");
+  const [pid, setPid] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api<{ users: User[]; people: Who[] }>("GET", "/api/admin/users");
+      setUsers(r.users);
+      setPeople(r.people);
+      setError("");
+    } catch (e) {
+      setError(`Could not load this page (${(e as Error).message}). It is for admins only.`);
+    }
+    setReady(true);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setError("");
+    try { await fn(); await load(); } catch (e) { setError((e as Error).message); await load(); }
+  };
+  const members = users.map((u) => u.email);
+
+  return (
+    <main className="page">
+      <p><a href="#/settings">← Settings</a></p>
+      <h2>Admin</h2>
+      <p className="admin-note">A new person also needs to be added to the Cloudflare Access allow list (Cloudflare dashboard → Zero Trust → Access → Applications → Recollect → policy). Adding them here alone won't let them sign in.</p>
+      {error && <p className="error">{error}</p>}
+      {ready && (
+        <>
+          <section className="card">
+            <h3>People with access ({users.length})</h3>
+            {users.map((u) => (
+              <div className="admin-row" key={u.email}>
+                <strong>{u.email}</strong>
+                <select aria-label={`Role of ${u.email}`} value={u.role} onChange={(e) => run(() => api("PATCH", `/api/admin/users/${encodeURIComponent(u.email)}`, { role: e.target.value }))}>
+                  <option value="member">Member</option>
+                  <option value="admin">Admin</option>
+                </select>
+                <select aria-label={`Person for ${u.email}`} value={u.person_id ?? ""} onChange={(e) => run(() => api("PATCH", `/api/admin/users/${encodeURIComponent(u.email)}`, { person_id: e.target.value || null }))}>
+                  <option value="">Not linked to a person</option>
+                  {people.map((p) => (
+                    <option key={p.id} value={p.id} disabled={!!p.linked_email && p.linked_email !== u.email}>{p.display_name}{p.linked_email && p.linked_email !== u.email ? ` (already ${p.linked_email})` : ""}</option>
+                  ))}
+                </select>
+                <button className="linkish" onClick={() => confirm(`Remove ${u.email}? Their tags, notes and albums stay.`) && run(() => api("DELETE", `/api/admin/users/${encodeURIComponent(u.email)}`))}>Remove</button>
+              </div>
+            ))}
+          </section>
+          <section className="card">
+            <h3>Add someone</h3>
+            <form className="admin-row" onSubmit={(e) => { e.preventDefault(); run(async () => { await api("POST", "/api/admin/users", { email: email.trim(), role, person_id: pid || null }); setEmail(""); setPid(""); }); }}>
+              <input type="email" required placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as "admin" | "member")}>
+                <option value="member">Member</option>
+                <option value="admin">Admin</option>
+              </select>
+              <select aria-label="Person (optional)" value={pid} onChange={(e) => setPid(e.target.value)}>
+                <option value="">Person (optional)</option>
+                {people.filter((p) => !p.linked_email).map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+              </select>
+              <button className="big primary" type="submit">Add</button>
+            </form>
+          </section>
+          <section className="card">
+            <h3>Who decides for people without an account</h3>
+            <p className="sub">This member says yes or no when someone wants to share a photo of them.</p>
+            {people.filter((p) => !p.linked_email).map((p) => (
+              <div className="admin-row" key={p.id}>
+                <strong>{p.display_name}</strong>
+                <select aria-label={`Who decides for ${p.display_name}`} value={p.steward_email ?? ""} onChange={(e) => run(() => api("PATCH", `/api/people/${encodeURIComponent(p.id)}`, { steward_email: e.target.value || null }))}>
+                  <option value="">No one</option>
+                  {members.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </div>
+            ))}
+            {people.every((p) => p.linked_email) && <p className="sub">Everyone has an account.</p>}
+          </section>
+          <section className="card">
+            <h3>App settings</h3>
+            <p><a href="#/review/auto">Auto-tag level</a></p>
+          </section>
+        </>
+      )}
+    </main>
+  );
+}

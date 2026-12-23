@@ -36,7 +36,7 @@ search.get("/search", async (c) => {
     `SELECT p.id, p.ready_at, p.rotation, p.copies_v, p.batch_id, p.faces_total, p.identified_count, p.unidentified_count, p.ignored_count,
             p.enrich_status, p.note, b.title AS batch_title
        FROM photos p LEFT JOIN batches b ON b.id = p.batch_id
-      WHERE p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL${where}`,
+      WHERE p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND p.hidden_at IS NULL${where}`,
   ).bind(...args).all<{ id: string; ready_at: number; note: string | null; batch_title: string | null; [k: string]: unknown }>();
   const ids = photos.map((p) => p.id);
   const shown = resolve(await liveAssertions(db, ids, [...TEXT_FIELDS, "date_earliest", "date_latest"]));

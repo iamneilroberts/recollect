@@ -175,7 +175,7 @@ async function placePairs(db: D1Database) {
   });
 }
 
-const VISIBLE = "photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0)";
+const VISIBLE = "photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0 AND hidden_at IS NULL)";
 
 /**
  * Likely duplicate people, the one with more photos first in each pair. Never suggested: two people who each have

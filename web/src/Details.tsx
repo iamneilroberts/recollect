@@ -174,10 +174,13 @@ export function PhotoGrid({ photos, badge }: { photos: Item[]; badge?: (p: Item)
 
 /** Grid tile body: thumbnail (with any badges as children), then date and caption (up to 2 lines). */
 export function TileBody({ p, children }: { p: ImgInfo & ListMeta; children?: React.ReactNode }) {
+  const [shown, setShown] = useState(false);
+  const blur = !!p.sensitive && !shown;
   return (
     <>
-      <span className="th">
-        <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
+      <span className="th" onClick={blur ? (e) => { e.preventDefault(); e.stopPropagation(); setShown(true); } : undefined}>
+        <img className={blur ? "blurred" : undefined} src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
+        {blur && <span className="sens-label">Sensitive · tap to show</span>}
         {children}
       </span>
       <span className="meta">

@@ -242,7 +242,7 @@ export function insertPerson(db: D1Database, v: PersonIn, email: string) {
   };
 }
 
-const VISIBLE = "photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0)";
+const VISIBLE = "photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0 AND hidden_at IS NULL)";
 
 faceApi.get("/people", async (c) => {
   const { results } = await c.env.DB.prepare(
@@ -321,7 +321,7 @@ faceApi.get("/people/:id", async (c) => {
   const { results } = await db.prepare(
     `SELECT f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h, f.status, f.match_score, f.match_basis
      FROM faces f JOIN photos p ON p.id = f.photo_id
-     WHERE f.person_id = ? AND f.status IN ('confirmed','suggested','auto') AND p.status = 'ready' AND p.discarded = 0`,
+     WHERE f.person_id = ? AND f.status IN ('confirmed','suggested','auto') AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL`,
   ).bind(id).all<any>();
   const years = await photoYears(db, [...new Set(results.map((r) => r.photo_id as string))]);
   const withYears = results.map((r) => {
@@ -484,20 +484,21 @@ faceApi.post("/photos/:id/faces", async (c) => {
 
 faceApi.get("/review", async (c) => {
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "200", 10) || 200, 1), 500);
-  const where = "status = 'ready' AND discarded = 0 AND back_of IS NULL AND unidentified_count > 0";
+  const where = "status = 'ready' AND discarded = 0 AND back_of IS NULL AND hidden_at IS NULL AND unidentified_count > 0";
   const [list, totals] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT id, ready_at, width, height, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count
+      `SELECT id, ready_at, width, height, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count,
+              sensitive_at IS NOT NULL AS sensitive
        FROM photos WHERE ${where} ORDER BY unidentified_count DESC, ready_at DESC, id DESC LIMIT ?`,
     ).bind(limit).all(),
     c.env.DB.prepare(
       `SELECT COUNT(*) AS photos, COALESCE(SUM(unidentified_count), 0) AS unidentified,
-              (SELECT COALESCE(SUM(auto_count), 0) FROM photos WHERE status = 'ready' AND discarded = 0) AS auto
+              (SELECT COALESCE(SUM(auto_count), 0) FROM photos WHERE status = 'ready' AND discarded = 0 AND hidden_at IS NULL) AS auto
        FROM photos WHERE ${where}`,
     ).first(),
   ]);
   const requests = (await myRequests(c.env.DB, c.get("email"), c.get("role"))).length;
-  return c.json({ photos: list.results, totals: { ...totals, requests } });
+  return c.json({ photos: list.results.map((p: any) => ({ ...p, sensitive: !!p.sensitive })), totals: { ...totals, requests } });
 });
 
 // ---- users ----

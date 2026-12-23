@@ -1,0 +1,10 @@
+[Unit]
+Description=Recollect nightly backup (D1 rows + R2 originals to local disk)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/recollect/recollectd.env
+WorkingDirectory=%h/dev/recollect/recollectd
+ExecStart=%h/.local/bin/uv run --project %h/dev/recollect/recollectd python -m recollectd.backup backup

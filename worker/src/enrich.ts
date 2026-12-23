@@ -441,7 +441,7 @@ enrichApi.get("/changes", async (c) => {
     db.prepare(
       `SELECT a.id AS assertion_id, a.subject_id AS photo_id, a.field, a.value, a.evidence, a.confidence, p.copies_v, p.rotation
        FROM assertions a JOIN photos p ON p.id = a.subject_id
-       WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND p.status = 'ready' AND p.discarded = 0${inBatch}
+       WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL${inBatch}
        ORDER BY p.batch_id, p.seq, a.field, a.id LIMIT 1000`,
     ).bind(...args).all<any>(),
     db.prepare(`SELECT COUNT(*) AS n FROM photos p WHERE p.enrich_stale = 1 AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL${inBatch}`)

@@ -133,6 +133,7 @@ Results are written as assertions (section 4.2). The Worker recomputes the curre
 | `audit_log` | who did what: tags, permission changes, shares, downloads |
 | `stars` | per-user favourite: email, photo (0014, #37). Private to that user; feeds the Starred search filter |
 | `hygiene_dismissed` | place or person pairs a member marked "Not the same" (#38), so they are not suggested again |
+| `notify_prefs`, `notify_outbox` | per-user email choices (share_request, question, new_photo_of_me) and the digests built for sending (0016, #18) |
 
 Face and image embeddings stay in the homelab SQLite file. They can be recomputed from the originals and the stored face boxes.
 
@@ -169,7 +170,7 @@ The app does not train models. It learns by growing three things: the face galle
 ## 6. Privacy, auth and egress
 
 - **Sign-in.** Cloudflare Access with an allow-list of family emails. The Worker verifies the Access JWT on every request and maps the email to a `users` row.
-- **Inside the vault.** Every signed-in member can see every photo in the MVP.
+- **Inside the vault.** Every signed-in member can see every photo except hidden ones (below).
 - **Egress** means a share link, an original download or an album export. The check runs at view time, so a changed preference or a revoked link takes effect immediately:
 
 ```
@@ -188,6 +189,13 @@ if nothing blocked or pending -> ALLOWED
 - **Uploads** require sign-in, or an upload key on `/u/*` (the folder uploader; Access bypass for that path only). A key can only add files to its one batch, as its maker; it is stored hashed, can be turned off, and dies with its maker's `users` row. The Worker accepts only JPEG, PNG and TIFF, checks the file signature and caps each file at 95 MB, because a Worker request body is capped at 100 MB and the homelab later puts the original back through the Worker in one request. The homelab treats uploaded files as untrusted input when decoding them.
 - **Third parties.** Jev receives a 1024 px copy of each photo. Claude receives 1024 px copies and the names, birth years and relationships of the relevant people. Nothing else leaves the homelab and Cloudflare. Family members should be told this.
 - **Audit.** Tag changes, preference changes, share creation and downloads are logged.
+
+- **Hidden photos (#17, migration 0016 `photos.hidden_by/hidden_at`).** Someone who decides for a person tagged in the photo (linked user or steward), or an admin, can hide it. A hidden photo is left out of every list, search, album, count, face queue and share target for everyone, and every `/api/photos/:id/*` route and `/img` answers 404 except to the one who hid it and admins, who find it on the Hidden photos page. Only they can unhide it. New list queries must add `hidden_at IS NULL`.
+- **Sensitive photos (#20, `photos.sensitive_by/sensitive_at`).** Any member can flag one; only an admin clears it. It stays listed (list items carry `sensitive: true` and the app blurs the thumbnail until tapped).
+- **Both block every egress path**: `egressStates`/`checkEgress` return `blocked` for a hidden or sensitive photo (or the back of one) whatever the people allow, so share pages, downloads and in-app original views refuse it, and no sharing request is created. Auto-galleries and feeds from other features should skip `sensitive_at IS NOT NULL` photos.
+- **Admin page (#29).** `/api/admin/users` (admins only) adds, changes and removes `users` rows. Removing a user deletes only that row and their email choices; what they added keeps their email as the author. Signing in also needs the Cloudflare Access allow policy, which stays a dashboard step.
+- **Email (#18).** A scheduled run builds one digest per user with something new since their last (at most a week back) into `notify_outbox`, then hands waiting rows to the sender. No sender is configured yet: the log sender writes to the Worker log. The run needs a cron trigger in `wrangler.jsonc`.
+- **Second backup (#19).** `recollectd.backup` on the homelab pulls `/agent/backup/*` nightly into `/media/storage/recollect/backup/` (see `docs/backup.md`). It copies every row and every original, hidden and "never" photos included: it is the owner's copy of the vault, not a share.
 
 ## 7. Storage
 

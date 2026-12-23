@@ -88,7 +88,7 @@ batches.get("/", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT b.id, b.title, b.physical_source, b.priors_status, b.created_at,
             EXISTS (SELECT 1 FROM batch_activations a WHERE a.batch_id = b.id AND a.stopped_at IS NULL) AS active,
-            (SELECT COUNT(*) FROM photos p WHERE p.batch_id = b.id AND p.status = 'ready' AND p.discarded = 0) AS photo_count
+            (SELECT COUNT(*) FROM photos p WHERE p.batch_id = b.id AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL) AS photo_count
      FROM batches b ORDER BY (b.id = 'unsorted'), b.created_at DESC, b.id DESC`,
   ).all<any>();
   return c.json({ batches: results.map((r) => ({ ...r, active: !!r.active })) });
@@ -218,7 +218,7 @@ batches.get("/:id/photos", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT id, seq, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, back_of,
             faces_total, identified_count, unidentified_count, ignored_count, note, note_status, enrich_status
-     FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 ORDER BY seq DESC LIMIT 500`,
+     FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 AND hidden_at IS NULL ORDER BY seq DESC LIMIT 500`,
   ).bind(id).all<{ id: string }>();
   return c.json({ photos: await withListFields(c.env.DB, results) });
 });

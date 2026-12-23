@@ -205,12 +205,12 @@ async function changedOf(db: D1Database, n: any) {
   const [rows, faces] = await Promise.all([
     db.prepare(
       `SELECT np.photo_id, np.how, p.enrich_status, p.enriched_at, p.enrich_stale FROM note_photos np JOIN photos p ON p.id = np.photo_id
-       WHERE np.note_id = ? AND p.status = 'ready' AND p.discarded = 0`,
+       WHERE np.note_id = ? AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL`,
     ).bind(n.id).all<{ photo_id: string; how: string; enrich_status: string | null; enriched_at: number | null; enrich_stale: number }>(),
     db.prepare(
       `SELECT DISTINCT f.photo_id FROM faces f JOIN photos p ON p.id = f.photo_id
        WHERE f.person_id IN (SELECT value FROM json_each(?)) AND f.status IN ('suggested','auto') AND f.updated_at >= ?
-         AND p.status = 'ready' AND p.discarded = 0 ORDER BY f.photo_id`,
+         AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL ORDER BY f.photo_id`,
     ).bind(n.people ?? "[]", n.applied_at).all<{ photo_id: string }>(),
   ]);
   const how = new Map<string, string>();

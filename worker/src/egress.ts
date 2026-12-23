@@ -42,10 +42,33 @@ export const stateOf = (people: PersonEgress[] = []): State =>
   people.some((p) => p.decision === "never" || p.decision === "deny") ? "blocked"
     : people.some((p) => p.decision === "ask") ? "pending" : "allowed";
 
+/**
+ * Photos (of these) that are hidden (#17) or flagged sensitive (#20). Either one blocks every egress path, whatever
+ * the tagged people allow. A back follows its front.
+ */
+export async function flaggedPhotos(db: D1Database, photoIds: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const ids = [...new Set(photoIds)];
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const { results } = await db.prepare(
+      `SELECT p.id FROM photos p LEFT JOIN photos f ON f.id = p.back_of
+       WHERE p.id IN (SELECT value FROM json_each(?))
+         AND (p.hidden_at IS NOT NULL OR p.sensitive_at IS NOT NULL OR f.hidden_at IS NOT NULL OR f.sensitive_at IS NOT NULL)`,
+    ).bind(JSON.stringify(ids.slice(i, i + CHUNK))).all<{ id: string }>();
+    for (const r of results) out.add(r.id);
+  }
+  return out;
+}
+
+/** The egress state of each photo: blocked when hidden or sensitive, else from its tagged people. */
+async function statesOf(db: D1Database, photoIds: string[], people: Map<string, PersonEgress[]>): Promise<Map<string, State>> {
+  const flagged = await flaggedPhotos(db, photoIds);
+  return new Map(photoIds.map((id) => [id, flagged.has(id) ? "blocked" : stateOf(people.get(id))]));
+}
+
 /** States only, for showing inside the vault; creates no requests. */
 export async function egressStates(db: D1Database, photoIds: string[]): Promise<Map<string, State>> {
-  const people = await egressPeople(db, photoIds);
-  return new Map(photoIds.map((id) => [id, stateOf(people.get(id))]));
+  return statesOf(db, photoIds, await egressPeople(db, photoIds));
 }
 
 /**
@@ -56,7 +79,7 @@ export async function checkEgress(
   db: D1Database, photoIds: string[], purpose: "share" | "download", by: { requested_by: string; share_id?: string | null },
 ): Promise<Map<string, State>> {
   const people = await egressPeople(db, photoIds);
-  const states = new Map(photoIds.map((id) => [id, stateOf(people.get(id))]));
+  const states = await statesOf(db, photoIds, people);
   const asks = photoIds.filter((id) => states.get(id) === "pending")
     .flatMap((id) => people.get(id)!.filter((p) => p.decision === "ask").map((p) => [id, p.person_id] as const));
   if (asks.length) {
@@ -119,7 +142,7 @@ export async function myRequests(db: D1Database, email: string, role: string) {
     `SELECT r.id, r.photo_id, r.person_id, pe.display_name AS name, r.purpose, r.share_id, r.requested_by, r.created_at,
             p.copies_v, p.rotation
      FROM egress_requests r JOIN people pe ON pe.id = r.person_id JOIN photos p ON p.id = r.photo_id
-     WHERE r.status = 'pending' AND p.status = 'ready' AND p.discarded = 0
+     WHERE r.status = 'pending' AND p.status = 'ready' AND p.discarded = 0 AND p.hidden_at IS NULL AND p.sensitive_at IS NULL
        AND (?2 = 'admin' OR pe.steward_email = ?1 OR EXISTS (SELECT 1 FROM users u WHERE u.person_id = pe.id AND u.email = ?1))
      ORDER BY r.created_at DESC, r.id DESC LIMIT 500`,
   ).bind(email, role).all<any>();

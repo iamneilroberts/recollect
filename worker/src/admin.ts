@@ -1,0 +1,99 @@
+// Admin page (#29): add, change and remove users. Admins only, checked here on every route.
+// Signing in also needs the Cloudflare Access allow policy (dashboard); this only manages the users table.
+// Removing a user deletes only their users row: tags, notes, albums and shares keep their email as the author.
+import { Hono } from "hono";
+import type { HEnv } from "./batches";
+import { audit } from "./egress";
+
+const ID_RE = /^[0-9A-Z]{26}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ROLES = ["admin", "member"];
+
+export const adminApi = new Hono<HEnv>();
+
+adminApi.use("*", async (c, next) => {
+  if (c.get("role") !== "admin") return c.json({ error: "forbidden" }, 403);
+  await next();
+});
+
+const userOut = (db: D1Database, email: string) => db.prepare(
+  `SELECT u.email, u.role, u.person_id, pe.display_name AS person_name, u.created_at
+   FROM users u LEFT JOIN people pe ON pe.id = u.person_id WHERE u.email = ?`,
+).bind(email).first();
+
+adminApi.get("/users", async (c) => {
+  const db = c.env.DB;
+  const [users, people] = await Promise.all([
+    db.prepare(
+      `SELECT u.email, u.role, u.person_id, pe.display_name AS person_name, u.created_at
+       FROM users u LEFT JOIN people pe ON pe.id = u.person_id ORDER BY u.email`,
+    ).all(),
+    db.prepare(
+      `SELECT pe.id, pe.display_name, pe.steward_email, (SELECT u.email FROM users u WHERE u.person_id = pe.id) AS linked_email
+       FROM people pe ORDER BY pe.display_name COLLATE NOCASE, pe.id`,
+    ).all(),
+  ]);
+  return c.json({ users: users.results, people: people.results });
+});
+
+/** 400/409 for a person_id that is malformed, unknown, or linked to another account; null when fine. */
+async function personProblem(db: D1Database, pid: unknown, email: string): Promise<[string, 400 | 409] | null> {
+  if (pid === undefined || pid === null) return null;
+  if (typeof pid !== "string" || !ID_RE.test(pid)) return ["invalid body", 400];
+  if (!(await db.prepare("SELECT 1 AS x FROM people WHERE id = ?").bind(pid).first())) return ["unknown person", 400];
+  if (await db.prepare("SELECT 1 AS x FROM users WHERE person_id = ? AND email != ?").bind(pid, email).first())
+    return ["person already linked to another account", 409];
+  return null;
+}
+
+adminApi.post("/users", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  const email = typeof b?.email === "string" ? b.email.trim().toLowerCase() : "";
+  if (!EMAIL_RE.test(email) || email.length > 254 || !ROLES.includes(b?.role)) return c.json({ error: "invalid body" }, 400);
+  const db = c.env.DB;
+  if (await db.prepare("SELECT 1 AS x FROM users WHERE email = ?").bind(email).first()) return c.json({ error: "already a user" }, 409);
+  const bad = await personProblem(db, b.person_id, email);
+  if (bad) return c.json({ error: bad[0] }, bad[1]);
+  await db.batch([
+    db.prepare("INSERT INTO users (email, role, person_id, created_at) VALUES (?, ?, ?, ?)").bind(email, b.role, b.person_id ?? null, Date.now()),
+    audit(db, c.get("email"), "user_add", "user", email, { role: b.role, person_id: b.person_id ?? null }),
+  ]);
+  return c.json({ user: await userOut(db, email) });
+});
+
+const adminCount = (db: D1Database) => db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first<{ n: number }>();
+
+adminApi.patch("/users/:email", async (c) => {
+  const email = decodeURIComponent(c.req.param("email")).toLowerCase();
+  const db = c.env.DB;
+  const cur = await db.prepare("SELECT role FROM users WHERE email = ?").bind(email).first<{ role: string }>();
+  if (!cur) return c.json({ error: "not found" }, 404);
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || !(b.role === undefined || ROLES.includes(b.role)) || (b.role === undefined && b.person_id === undefined))
+    return c.json({ error: "invalid body" }, 400);
+  const bad = await personProblem(db, b.person_id, email);
+  if (bad) return c.json({ error: bad[0] }, bad[1]);
+  if (b.role === "member" && cur.role === "admin" && (await adminCount(db))!.n <= 1) return c.json({ error: "there must be at least one admin" }, 409);
+  const sets: string[] = [], args: unknown[] = [];
+  if (b.role !== undefined) { sets.push("role = ?"); args.push(b.role); }
+  if (b.person_id !== undefined) { sets.push("person_id = ?"); args.push(b.person_id); }
+  await db.batch([
+    db.prepare(`UPDATE users SET ${sets.join(", ")} WHERE email = ?`).bind(...args, email),
+    audit(db, c.get("email"), "user_change", "user", email, { role: b.role, person_id: b.person_id }),
+  ]);
+  return c.json({ user: await userOut(db, email) });
+});
+
+adminApi.delete("/users/:email", async (c) => {
+  const email = decodeURIComponent(c.req.param("email")).toLowerCase();
+  if (email === c.get("email")) return c.json({ error: "you can't remove yourself" }, 400);
+  const db = c.env.DB;
+  const cur = await db.prepare("SELECT role FROM users WHERE email = ?").bind(email).first<{ role: string }>();
+  if (!cur) return c.json({ error: "not found" }, 404);
+  await db.batch([
+    db.prepare("DELETE FROM users WHERE email = ?").bind(email),
+    db.prepare("DELETE FROM notify_prefs WHERE email = ?").bind(email),
+    audit(db, c.get("email"), "user_remove", "user", email, { role: cur.role }),
+  ]);
+  return c.json({ ok: true });
+});

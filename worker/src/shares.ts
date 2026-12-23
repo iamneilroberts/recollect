@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { targetPhotoIds, targetTitle } from "./albums";
 import type { HEnv } from "./batches";
-import { audit, canDecide, checkEgress, decidable, egressPeople, egressStates, myRequests, stateOf } from "./egress";
+import { audit, canDecide, checkEgress, decidable, egressPeople, egressStates, flaggedPhotos, myRequests, stateOf } from "./egress";
 import { sha256Hex } from "./priors";
 import { newId } from "./ulid";
 
@@ -98,7 +98,9 @@ export const egressApi = new Hono<HEnv>();
 async function photoEgress(db: D1Database, photoId: string, email: string, role: string) {
   const people = (await egressPeople(db, [photoId])).get(photoId) ?? [];
   const can = await decidable(db, people.map((p) => p.person_id), email, role);
-  return { state: stateOf(people), people: people.map((p) => ({ ...p, can_edit: can.has(p.person_id) })) };
+  // hidden or sensitive blocks it whatever the people allow
+  const state = (await flaggedPhotos(db, [photoId])).size ? "blocked" : stateOf(people);
+  return { state, people: people.map((p) => ({ ...p, can_edit: can.has(p.person_id) })) };
 }
 
 const readyPhoto = (db: D1Database, id: string) =>

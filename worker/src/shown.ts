@@ -116,13 +116,20 @@ export function dateLabel(s: Record<string, Shown> | undefined): string | null {
   return lo === hi ? lo : `${lo}–${hi}`;
 }
 
-/** List items gain the shown caption, a date label and the enrichment status. */
+/** List items gain the shown caption, a date label, the enrichment status and whether it is flagged sensitive (#20). */
 export async function withListFields<T extends { id: string; enrich_status?: string | null }>(db: D1Database, photos: T[]) {
-  const shown = await shownValues(db, photos.map((p) => p.id), ["caption", "date_earliest", "date_latest"]);
+  const ids = photos.map((p) => p.id);
+  const [shown, flagged] = await Promise.all([
+    shownValues(db, ids, ["caption", "date_earliest", "date_latest"]),
+    ids.length
+      ? db.prepare("SELECT id FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND sensitive_at IS NOT NULL").bind(JSON.stringify(ids)).all<{ id: string }>()
+      : Promise.resolve({ results: [] as { id: string }[] }),
+  ]);
+  const sensitive = new Set(flagged.results.map((r) => r.id));
   return photos.map((p) => {
     const s = shown.get(p.id);
     const caption = s?.caption?.value;
-    return { ...p, caption: typeof caption === "string" ? caption : null, date_label: dateLabel(s) };
+    return { ...p, caption: typeof caption === "string" ? caption : null, date_label: dateLabel(s), sensitive: sensitive.has(p.id) };
   });
 }
 

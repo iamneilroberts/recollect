@@ -64,7 +64,7 @@ export async function applyGroupResult(db: D1Database, groups: string[][]): Prom
 
 export const groupAgent = new Hono<HEnv>();
 
-const SHOWN = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL";
+const SHOWN = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND p.hidden_at IS NULL";
 
 /** The faces to group: unknown faces on photos that are shown. */
 groupAgent.get("/faces/unknown", async (c) => {
