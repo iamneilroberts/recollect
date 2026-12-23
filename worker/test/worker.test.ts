@@ -1501,7 +1501,7 @@ describe("M4 albums", () => {
     expect(al).toMatchObject({ title: "Summer", kind: "manual", batch_id: null });
     const list = ((await (await call("/api/albums", { headers: u })).json()) as any).albums;
     expect(list.map((x: any) => [x.id, x.kind, x.photo_count])).toEqual([[al.id, "manual", 2], ["batch:unsorted", "batch", 2]]);
-    expect(list[0].cover).toEqual({ id: b, copies_v: 1, rotation: 0 });
+    expect(list[0].cover).toEqual({ id: b, copies_v: 1, rotation: 0, sensitive: false });
     const got = (await (await call(`/api/albums/${al.id}`, { headers: u })).json()) as any;
     expect(got.photos.map((p: any) => p.id)).toEqual([b, a]);
     expect(got.photos[0]).toMatchObject({ copies_v: 1, rotation: 0, caption: null, date_label: null, egress: "allowed" });

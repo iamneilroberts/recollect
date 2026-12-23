@@ -5,9 +5,10 @@ import type { HEnv } from "./batches";
 import { audit, egressStates } from "./egress";
 import { shownValues, withListFields } from "./shown";
 import { newId } from "./ulid";
+import { isSensitive, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
-const FRONT = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL";
+const FRONT = `p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND ${notHidden("p")}`; // hidden (#17) never listed
 const MAX_ALBUM = 2000;
 const MAX_ADD = 500;
 
@@ -68,7 +69,7 @@ export async function targetTitle(db: D1Database, type: string, id: string): Pro
 
 export const albums = new Hono<HEnv>();
 
-const cover = (r: any) => (r.c_id ? { id: r.c_id, copies_v: r.c_v, rotation: r.c_rot } : null);
+const cover = (r: any) => (r.c_id ? { id: r.c_id, copies_v: r.c_v, rotation: r.c_rot, sensitive: !!r.c_sens } : null);
 
 albums.get("/", async (c) => {
   const db = c.env.DB;
@@ -77,14 +78,14 @@ albums.get("/", async (c) => {
       `SELECT b.id, b.title, b.updated_at,
               (SELECT COUNT(*) FROM photos p WHERE p.batch_id = b.id AND ${FRONT}) AS photo_count,
               (SELECT MAX(p.ready_at) FROM photos p WHERE p.batch_id = b.id AND ${FRONT}) AS last_ready,
-              cp.id AS c_id, cp.copies_v AS c_v, cp.rotation AS c_rot
+              cp.id AS c_id, cp.copies_v AS c_v, cp.rotation AS c_rot, ${isSensitive("cp")} AS c_sens
        FROM batches b
        LEFT JOIN photos cp ON cp.id = (SELECT p.id FROM photos p WHERE p.batch_id = b.id AND ${FRONT} ORDER BY p.seq LIMIT 1)`,
     ).all<any>(),
     db.prepare(
       `SELECT a.id, a.title, a.updated_at,
               (SELECT COUNT(*) FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = a.id AND ${FRONT}) AS photo_count,
-              cp.id AS c_id, cp.copies_v AS c_v, cp.rotation AS c_rot
+              cp.id AS c_id, cp.copies_v AS c_v, cp.rotation AS c_rot, ${isSensitive("cp")} AS c_sens
        FROM albums a
        LEFT JOIN photos cp ON cp.id = (SELECT p.id FROM album_photos ap JOIN photos p ON p.id = ap.photo_id
                                        WHERE ap.album_id = a.id AND ${FRONT} ORDER BY ap.position, ap.photo_id LIMIT 1)`,

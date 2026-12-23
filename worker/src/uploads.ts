@@ -6,6 +6,7 @@ import type { HEnv } from "./batches";
 import { sha256Hex } from "./priors";
 import { newToken } from "./shares";
 import { newId } from "./ulid";
+import { unseenIds } from "./visibility";
 
 /** Per-file cap. A Worker request body is limited to 100 MB (Free and Pro plans), and the homelab later puts the
  * original back through the Worker in one request, so one file must fit in one request. */
@@ -94,8 +95,10 @@ uploadsApi.get("/batches/:id/uploads", async (c) => {
      FROM uploads u LEFT JOIN jobs j ON j.id = u.job_id
      WHERE u.batch_id = ? ORDER BY u.created_at DESC, u.id DESC LIMIT 500`,
   ).bind(id).all<any>();
+  // an upload whose photo is hidden from this user is left out, as if it never was (#17)
+  const unseen = await unseenIds(c.env.DB, results.map((r) => r.photo_id).filter(Boolean), c.get("email"), c.get("role"));
   return c.json({
-    uploads: results.map((r) => ({
+    uploads: results.filter((r) => !unseen.has(r.photo_id)).map((r) => ({
       id: r.id, name: r.name, bytes: r.bytes, photo_id: r.photo_id, created_by: r.created_by, created_at: r.created_at,
       state: r.status === "ingested" ? "done" : r.status === "failed" ? "failed" : r.job_status === "running" ? "processing" : "queued",
       // the same scan was already in the vault (in another batch), so no new photo was made

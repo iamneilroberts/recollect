@@ -3,6 +3,7 @@ import { api, day, imgUrl, plural, setPhotoList, type AlbumPhoto, type AlbumRow,
 import { TileBody } from "./Details";
 import { useSelection } from "./Move";
 import { useSearch } from "./Search";
+import { Blur } from "./Sensitive";
 
 export function Albums() {
   const [albums, setAlbums] = useState<AlbumRow[] | null>(null);
@@ -45,7 +46,7 @@ export function Albums() {
         {albums?.map((a) => (
           <li key={a.id}>
             <a href={`#/album/${a.id}`}>
-              <span className="cthumb">{a.cover && <img src={imgUrl("thumb", a.cover)} style={{ transform: `rotate(${a.cover.rotation}deg)` }} alt="" loading="lazy" />}</span>
+              <span className="cthumb">{a.cover && <Blur on={a.cover.sensitive}><img src={imgUrl("thumb", a.cover)} style={{ transform: `rotate(${a.cover.rotation}deg)` }} alt="" loading="lazy" /></Blur>}</span>
               <span>
                 <strong>{a.title}</strong>
                 <span className="sub">{plural(a.photo_count, "photo")} · {a.kind === "batch" ? "batch" : "your album"}</span>

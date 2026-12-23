@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, basisText, imgUrl, photoList, setPhotoList, usePoll, type Enrich, type Face, type Pending, type PersonRow, type PhotoDetail, type Shown } from "./api";
+import { api, basisText, imgUrl, photoList, setPhotoList, usePoll, type Enrich, type Face, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
 import { DetailsCard } from "./Details";
 import { FaceCrop } from "./Faces";
 import { MoveBar } from "./Move";
 import { AlbumBar, ShareSheet } from "./Albums";
 import { PhotoSharing } from "./Sharing";
 import { CaptionBox, NoteBox } from "./Note";
+import { PrivacyBadges, PrivacyControls } from "./Settings";
 import { reviewQueue, setReviewQueue } from "./Review";
+import { Blur } from "./Sensitive";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -30,8 +32,8 @@ const loaded = new Map<string, Loaded>();
 const natural = new Map<string, { w: number; h: number }>();
 async function fetchPhoto(id: string): Promise<Loaded> {
   // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich }>("GET", `/api/photos/${id}`);
-  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich } };
+  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich }>("GET", `/api/photos/${id}`);
+  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich } };
   loaded.set(id, v);
   return v;
 }
@@ -240,6 +242,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
         }}
       >
+        <Blur on={photo.privacy?.sensitive}>
         <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing && !showOrig ? placeAt : undefined}>
           <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
             {showOrig && origUrl ? (
@@ -286,6 +289,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             </button>
           )}
         </div>
+        </Blur>
       </div>
       {origMsg && <p className="sub">{origMsg}</p>}
 
@@ -320,8 +324,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       )}
       <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
+      <PrivacyBadges privacy={photo.privacy} />
       <details className="card more">
-        <summary>More: rotate, move, albums, sharing</summary>
+        <summary>More: rotate, move, albums, sharing, hide</summary>
         <button
           className="big"
           onClick={async () => {
@@ -341,6 +346,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         <MoveBar ids={[photo.id]} onDone={setNote} />
         <h4>Add to an album</h4>
         <AlbumBar ids={[photo.id]} onDone={setNote} />
+        <PrivacyControls id={photo.id} privacy={photo.privacy} onChanged={load} />
         <PhotoSharing key={faces.map((f) => f.id + f.status + f.person_id).join()} id={photo.id} />
         <button className="big primary" onClick={() => setSharing(true)}>Share this photo</button>
       </details>
@@ -409,7 +415,7 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
     }
   }
 
-  const crop = { photo_id: photo.id, copies_v: photo.copies_v, rotation: photo.rotation, x: face.x, y: face.y, w: face.w, h: face.h };
+  const crop = { photo_id: photo.id, copies_v: photo.copies_v, rotation: photo.rotation, x: face.x, y: face.y, w: face.w, h: face.h, sensitive: photo.privacy?.sensitive };
   const who = face.person_name ?? "this person";
   const list = people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(q.trim().toLowerCase()));
 

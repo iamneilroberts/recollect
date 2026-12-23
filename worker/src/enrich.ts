@@ -5,6 +5,7 @@ import type { HEnv } from "./batches";
 import { validDate } from "./priors";
 import { confirmRefsOf, getEvent, getPlace, Linker, parseList, whereOf } from "./records";
 import { liveAssertions, resolve, type Shown, shownValues } from "./shown";
+import { isSensitive, notFlagged, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 export const CHUNK = 10;
@@ -206,8 +207,10 @@ export async function applyEnrichResult(db: D1Database, job: { id: string; token
            WHERE np.photo_id = photos.id AND np.how = 'recheck' AND n.applied_at >= (SELECT created_at FROM jobs WHERE id = ?3)) THEN 'queued' ELSE 'done' END
        WHERE id IN (SELECT value FROM json_each(?2)) AND back_of IS NULL AND ${claimed(3, 4)}`,
     ).bind(now, JSON.stringify(ids), job.id, job.token),
-    db.prepare(`UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?1)) AND enrich_status = 'running' AND ${claimed(2, 3)}`)
-      .bind(JSON.stringify(missing), job.id, job.token),
+    db.prepare(
+      `UPDATE photos SET enrich_status = CASE WHEN ${notFlagged("photos")} THEN 'failed' ELSE NULL END
+       WHERE id IN (SELECT value FROM json_each(?1)) AND enrich_status = 'running' AND ${claimed(2, 3)}`,
+    ).bind(JSON.stringify(missing), job.id, job.token),
     finish,
   ]);
   if (!out[out.length - 1].meta.changes) return null;
@@ -228,7 +231,7 @@ export const materializeStatements = (db: D1Database, now: number) => [
      SELECT 'enrich-' || ?1 || '-' || q.batch_id || '-' || printf('%04d', q.chunk) || '-' || lower(hex(randomblob(4))), 'enrich', 'queued',
             json_object('photo_ids', json_group_array(q.id ORDER BY q.seq, q.id), 'batch_id', q.batch_id), ?1, ?1
      FROM (SELECT id, batch_id, seq, (ROW_NUMBER() OVER (PARTITION BY batch_id ORDER BY seq, id) - 1) / ${CHUNK} AS chunk
-           FROM photos WHERE enrich_status = 'queued' AND status = 'ready' AND discarded = 0 AND back_of IS NULL) q
+           FROM photos WHERE enrich_status = 'queued' AND status = 'ready' AND discarded = 0 AND back_of IS NULL AND ${notFlagged("photos")}) q
      GROUP BY q.batch_id, q.chunk
      HAVING COUNT(*) = ${CHUNK} OR (SELECT MAX(COALESCE(s.ready_at, s.created_at)) FROM photos s WHERE s.batch_id = q.batch_id) < ?2`,
   ).bind(now, now - QUIET_MS),
@@ -247,11 +250,15 @@ enrichAgent.get("/enrich/context", async (c) => {
   const ids = [...new Set((c.req.query("ids") ?? "").split(",").filter(Boolean))];
   if (!ids.length || ids.length > CHUNK || !ids.every((x) => ID_RE.test(x))) return c.json({ error: "ids must be 1..10 photo ids" }, 400);
   const db = c.env.DB;
-  const sel = JSON.stringify(ids);
-  const { results: photos } = await db.prepare(
-    "SELECT id, batch_id, seq, rotation, copies_v, note FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' ORDER BY batch_id, seq",
-  ).bind(sel).all<any>();
-  if (photos.length !== ids.length) return c.json({ error: "not found" }, 404);
+  const { results: all } = await db.prepare(
+    `SELECT id, batch_id, seq, rotation, copies_v, note, ${notFlagged("photos")} AS readable FROM photos
+     WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' ORDER BY batch_id, seq`,
+  ).bind(JSON.stringify(ids)).all<any>();
+  if (all.length !== ids.length) return c.json({ error: "not found" }, 404);
+  // hidden or sensitive (#17, #20): the AI does not read it, so it is left out of the context; the daemon skips it
+  const photos = all.filter((p) => p.readable);
+  const readable = photos.map((p) => p.id as string);
+  const sel = JSON.stringify(readable);
   const batchIds = JSON.stringify([...new Set(photos.map((p) => p.batch_id as string))]);
   const [backs, faces, batchRows, neighbours] = await Promise.all([
     db.prepare("SELECT id, back_of, rotation, copies_v FROM photos WHERE back_of IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0")
@@ -267,7 +274,7 @@ enrichAgent.get("/enrich/context", async (c) => {
          SELECT n.id, n.seq, ROW_NUMBER() OVER (PARTITION BY n.batch_id ORDER BY
            (SELECT MIN(ABS(n.seq - c.seq)) FROM photos c WHERE c.id IN (SELECT value FROM json_each(?1)) AND c.batch_id = n.batch_id), n.seq) AS rn
          FROM photos n WHERE n.batch_id IN (SELECT value FROM json_each(?2)) AND n.status = 'ready' AND n.discarded = 0
-           AND n.back_of IS NULL AND n.id NOT IN (SELECT value FROM json_each(?1)))
+           AND n.back_of IS NULL AND ${notFlagged("n")} AND n.id NOT IN (SELECT value FROM json_each(?1)))
        WHERE rn <= 6 ORDER BY seq`,
     ).bind(sel, batchIds).all<{ id: string; seq: number }>(),
   ]);
@@ -284,9 +291,9 @@ enrichAgent.get("/enrich/context", async (c) => {
         OR lower(display_name) IN (SELECT lower(value) FROM json_each(?2)) OR lower(full_name) IN (SELECT lower(value) FROM json_each(?2))
      ORDER BY display_name COLLATE NOCASE, id`,
   ).bind(sel, JSON.stringify(priorNames)).all();
-  const shown = await shownValues(db, [...ids, ...neighbours.results.map((n) => n.id)]);
+  const shown = await shownValues(db, [...readable, ...neighbours.results.map((n) => n.id)]);
   // the place and event records the chunk's photos show (M5): notes, aliases and event dates are evidence too
-  const refs = (f: string) => JSON.stringify([...new Set(ids.map((id) => shown.get(id)?.[f]?.ref_id).filter(Boolean))]);
+  const refs = (f: string) => JSON.stringify([...new Set(readable.map((id) => shown.get(id)?.[f]?.ref_id).filter(Boolean))]);
   const [pls, evs] = await Promise.all([
     db.prepare("SELECT id, name, aliases, address, city, state, country, notes FROM places WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").bind(refs("place")).all<any>(),
     db.prepare(
@@ -427,7 +434,7 @@ enrichApi.post("/enrich", async (c) => {
   // a photo whose job is running keeps it: its result will mark it done
   const r = await db.prepare(
     `UPDATE photos SET enrich_status = 'queued'
-     WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL AND enrich_status IS NOT 'running' AND ${scope}`,
+     WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL AND enrich_status IS NOT 'running' AND ${notFlagged("photos")} AND ${scope}`,
   ).bind(...arg).run();
   return c.json({ queued: r.meta.changes });
 });
@@ -439,9 +446,10 @@ enrichApi.get("/changes", async (c) => {
   const args = batchId ? [batchId] : [];
   const [list, stale] = await Promise.all([
     db.prepare(
-      `SELECT a.id AS assertion_id, a.subject_id AS photo_id, a.field, a.value, a.evidence, a.confidence, p.copies_v, p.rotation
+      `SELECT a.id AS assertion_id, a.subject_id AS photo_id, a.field, a.value, a.evidence, a.confidence, p.copies_v, p.rotation,
+              ${isSensitive("p")} AS sensitive
        FROM assertions a JOIN photos p ON p.id = a.subject_id
-       WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND p.status = 'ready' AND p.discarded = 0${inBatch}
+       WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}${inBatch}
        ORDER BY p.batch_id, p.seq, a.field, a.id LIMIT 1000`,
     ).bind(...args).all<any>(),
     db.prepare(`SELECT COUNT(*) AS n FROM photos p WHERE p.enrich_stale = 1 AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL${inBatch}`)
@@ -455,7 +463,7 @@ enrichApi.get("/changes", async (c) => {
         assertion_id: r.assertion_id, photo_id: r.photo_id, field: r.field, value: JSON.parse(r.value),
         evidence: r.evidence ? JSON.parse(r.evidence) : [], confidence: r.confidence,
         current: cur ? { value: cur.value, source: cur.source } : null,
-        photo: { id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation },
+        photo: { id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation, sensitive: !!r.sensitive },
       };
     }),
     stale: stale?.n ?? 0,

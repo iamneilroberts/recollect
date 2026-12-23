@@ -239,7 +239,19 @@ export function mockApi(): Plugin {
   type Al = { id: string; title: string; photo_ids: string[]; created_at: number; updated_at: number };
   const albums: Al[] = [];
   let alN = 0;
-  const fronts = () => photos.filter((p) => !p.discarded && !p.back_of);
+  // ---- privacy: hidden and sensitive photos; users; email notifications ----
+  const hid = new Map<string, { by: string; at: number }>([["p6", { by: ME, at: Date.now() - 86400000 }]]);
+  const sens = new Map<string, { by: string; at: number }>([["p4", { by: "milo@example.com", at: Date.now() - 3600000 }]]);
+  const users: { email: string; role: string; person_id: string | null; created_at: number }[] = [
+    { email: ME, role: "admin", person_id: null, created_at: Date.now() - 9e8 },
+    { email: "milo@example.com", role: "member", person_id: "sal", created_at: Date.now() - 5e8 },
+  ];
+  const notify = { share_request: true, question: true, new_photo_of_me: false };
+  const privacyOf = (id: string) => {
+    const h = hid.get(id), s = sens.get(id);
+    return { hidden: !!h, hidden_by: h?.by ?? null, hidden_at: h?.at ?? null, can_hide: !h, can_unhide: !!h, sensitive: !!s, sensitive_by: s?.by ?? null, sensitive_at: s?.at ?? null, can_clear_sensitive: !!s };
+  };
+  const fronts = () => photos.filter((p) => !p.discarded && !p.back_of && !hid.has(p.id));
   const albumPhotos = (id: string): P[] | null => {
     if (id.startsWith("batch:")) return batches.some((b) => b.id === id.slice(6)) ? fronts().filter((p) => p.batch_id === id.slice(6)).sort((a, b) => a.seq - b.seq) : null;
     const a = albums.find((x) => x.id === id);
@@ -276,7 +288,7 @@ export function mockApi(): Plugin {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${sw}" height="${sh}" viewBox="0 0 ${sw} ${sh}">${g}</svg>`;
   };
 
-  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p), caption: best(p, "caption")?.value ?? null, date_label: dateLabel(p), enrich_status: p.enrich_status ?? null });
+  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p), caption: best(p, "caption")?.value ?? null, date_label: dateLabel(p), enrich_status: p.enrich_status ?? null, sensitive: sens.has(p.id) });
   const bview = (b: Bt) => ({ ...b, active: active === b.id, priors: b.priors });
   const parse = (b: Bt) => {
     b.priors_status = "parsing";
@@ -792,17 +804,17 @@ export function mockApi(): Plugin {
         }
         // #40 Home: what's new (everything in the mock counts as "this week") and a fake GET /api/attention (lane I's contract)
         if (path === "/api/home" && m === "GET") {
-          const live = photos.filter((p) => !p.discarded && !p.back_of).sort((a, b) => b.ready_at - a.ready_at);
+          const live = fronts().sort((a, b) => b.ready_at - a.ready_at);
           const named = people.map((pe) => ({ id: pe.id, name: pe.display_name, photos: new Set(faces.filter((f) => f.person_id === pe.id && f.status === "confirmed").map((f) => f.photo_id)).size })).filter((x) => x.photos).sort((a, b) => b.photos - a.photos).slice(0, 3);
           return send({
-            name: people.find((x) => x.id === myPerson)?.display_name ?? null, added: live.length, recent: live.slice(0, 8).map(img),
+            name: people.find((x) => x.id === myPerson)?.display_name ?? null, added: live.length, recent: live.slice(0, 8).map((p) => ({ ...img(p), sensitive: sens.has(p.id) })),
             enriched: live.filter((p) => p.enriched_at).length, named,
             places: places.slice(-2).map(({ id, name, city, state }) => ({ id, name, city, state })), events: events.slice(-1).map(({ id, name }) => ({ id, name })),
             notes: notes.filter((x) => x.status === "applied").slice(-2).map((x) => ({ id: x.id, text: x.text, target_type: x.target_type, target_id: x.target_id, photos: x.photos.size })),
           });
         }
         if (path === "/api/attention" && m === "GET") {
-          const live = photos.filter((p) => !p.discarded && !p.back_of);
+          const live = fronts();
           const cards = [
             { kind: "faces", title: "Faces to name", count: live.reduce((t, p) => t + counts(p).unidentified_count, 0), href: "#/review", sub: "Who is in these photos?" },
             { kind: "changes", title: "Guesses to check", count: live.reduce((t, p) => t + pendingOf(p).length, 0), href: "#/review/changes", sub: "Recollect thinks it found a better answer" },
@@ -811,7 +823,54 @@ export function mockApi(): Plugin {
           ];
           return send({ cards });
         }
-        if (path === "/api/me") return send({ email: "neil@example.com", role: "admin" });
+        if (path === "/api/me") return send({ email: ME, role: "admin" });
+        if (path === "/api/hidden") return send({ photos: photos.filter((p) => hid.has(p.id) && !p.discarded).map((p) => ({ ...pub(p), hidden_by: hid.get(p.id)!.by, hidden_at: hid.get(p.id)!.at })) });
+        if ((r = path.match(/^\/api\/photos\/(\w+)\/(hide|unhide|sensitive)$/)) && (m === "POST" || m === "DELETE")) {
+          const id = r[1], act = r[2];
+          if (!photos.some((x) => x.id === id)) return send({ error: "not found" }, 404);
+          if (act === "hide") hid.set(id, { by: ME, at: Date.now() });
+          else if (act === "unhide") hid.delete(id);
+          else if (m === "POST") sens.set(id, { by: ME, at: Date.now() });
+          else sens.delete(id);
+          return send({ privacy: privacyOf(id) });
+        }
+        if (path === "/api/notify" && (m === "GET" || m === "PUT")) {
+          if (m === "PUT") for (const k of Object.keys(notify)) if (typeof body[k] === "boolean") (notify as any)[k] = body[k];
+          return send({ sending: false, prefs: notify });
+        }
+        if (path === "/api/notify/preview") return send({ subject: "Someone wants to share a photo of you", text: "Hi,\n\nSal would like to share a photo you are in.\nOpen Recollect to say yes or no:\nhttps://recollect.example/#/review/requests\n" });
+        if (path.startsWith("/api/admin/")) {
+          const peopleList = () => people.map((x) => ({ id: x.id, display_name: x.display_name, steward_email: x.steward_email ?? null, linked_email: users.find((u) => u.person_id === x.id)?.email ?? null }));
+          const uview = (u: typeof users[number]) => ({ ...u, person_name: people.find((x) => x.id === u.person_id)?.display_name ?? null });
+          const sync = () => { for (const k of Object.keys(accounts)) delete accounts[k]; for (const u of users) if (u.person_id && u.email !== ME) accounts[u.person_id] = u.email; };
+          if (path === "/api/admin/users" && m === "GET") return send({ users: users.map(uview), people: peopleList() });
+          if (path === "/api/admin/users" && m === "POST") {
+            const email = String(body.email ?? "").trim().toLowerCase();
+            if (!/^\S+@\S+\.\S+$/.test(email) || !["admin", "member"].includes(body.role)) return send({ error: "enter an email and a role" }, 400);
+            if (users.some((u) => u.email === email)) return send({ error: "that person already has an account" }, 409);
+            if (body.person_id && users.some((u) => u.person_id === body.person_id)) return send({ error: "that person is already linked to someone" }, 409);
+            const u = { email, role: body.role as string, person_id: (body.person_id ?? null) as string | null, created_at: Date.now() };
+            users.push(u); sync();
+            return send({ user: uview(u) });
+          }
+          if ((r = path.match(/^\/api\/admin\/users\/([^/]+)$/))) {
+            const email = decodeURIComponent(r[1]), u = users.find((x) => x.email === email);
+            if (!u) return send({ error: "not found" }, 404);
+            if (m === "PATCH") {
+              if (body.role && body.role !== "admin" && u.role === "admin" && users.filter((x) => x.role === "admin").length < 2) return send({ error: "there must be at least one admin" }, 409);
+              if (body.person_id && users.some((x) => x !== u && x.person_id === body.person_id)) return send({ error: "that person is already linked to someone else" }, 409);
+              if (body.role) u.role = body.role;
+              if (body.person_id !== undefined) u.person_id = body.person_id;
+              sync();
+              return send({ user: uview(u) });
+            }
+            if (m === "DELETE") {
+              if (email === ME) return send({ error: "you can't remove yourself" }, 400);
+              users.splice(users.indexOf(u), 1); sync();
+              return send({ ok: true });
+            }
+          }
+        }
         if (path === "/api/users/me" && m === "GET") return send({ email: "neil@example.com", role: "admin", person_id: myPerson });
         if (path === "/api/users/me" && m === "PATCH") { myPerson = body.person_id ?? null; return send({ person_id: myPerson }); }
         if (path === "/api/people" && m === "GET") return send([...people].sort((a, b) => a.display_name.localeCompare(b.display_name)).map(prow));
@@ -822,7 +881,7 @@ export function mockApi(): Plugin {
           if (m === "PATCH") {
             if (typeof body.steward_email === "string") {
               body.steward_email = body.steward_email.trim().toLowerCase();
-              if (![ME, ...Object.values(accounts)].includes(body.steward_email)) return send({ error: "steward must be someone with an account" }, 400);
+              if (!users.some((u) => u.email === body.steward_email)) return send({ error: "steward must be a member" }, 400);
             }
             Object.assign(x, body);
             return send(x);
@@ -861,7 +920,7 @@ export function mockApi(): Plugin {
           return send({ ok: true });
         }
         if (path === "/api/review") {
-          const list = photos.filter((p) => !p.discarded && !p.back_of && counts(p).unidentified_count > 0).sort((a, b) => counts(b).unidentified_count - counts(a).unidentified_count || b.ready_at - a.ready_at).map(pub);
+          const list = fronts().filter((p) => counts(p).unidentified_count > 0).sort((a, b) => counts(b).unidentified_count - counts(a).unidentified_count || b.ready_at - a.ready_at).map(pub);
           return send({ photos: list, totals: { photos: list.length, unidentified: list.reduce((t, p) => t + p.unidentified_count, 0), auto: faces.filter((f) => f.status === "auto").length, requests: openRequests().length } });
         }
         // auto-tags: every suggestion scores 0.55 + a little; the level flips them between suggested and auto
@@ -907,7 +966,7 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "GET") {
           const p = photos.find((x) => x.id === r![1]);
           if (!p) return send({ error: "not found" }, 404);
-          return send({ photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale } }); // same shape as the Worker
+          return send({ privacy: privacyOf(p.id), photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale } }); // same shape as the Worker
         }
         if ((r = path.match(/^\/api\/photos\/(\w+)\/star$/)) && m === "PUT") {
           if (!photos.some((x) => x.id === r![1])) return send({ error: "not found" }, 404);
@@ -966,7 +1025,7 @@ export function mockApi(): Plugin {
           const words = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
           const sp = url.searchParams, person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : null;
           if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null) return send({ photos: [], total: 0 });
-          const hits = photos.filter((p) => !p.discarded && !p.back_of)
+          const hits = fronts()
             .filter((p) => (sp.get("starred") !== "1" || stars.has(p.id)) && (decade === null || (p.year !== null && p.year >= decade && p.year <= decade + 9))
               && (!person || faces.some((f) => f.photo_id === p.id && f.person_id === person && (f.status === "confirmed" || f.status === "auto"))))
             .map(pub).filter((v) => (sp.get("unnamed") !== "1" || v.unidentified_count > 0)).filter((v) => {
@@ -976,7 +1035,7 @@ export function mockApi(): Plugin {
           }).sort((a, b) => b.ready_at - a.ready_at);
           return send({ photos: hits, total: hits.length });
         }
-        if (path === "/api/photos") return send({ photos: photos.filter((p) => !p.discarded && !p.back_of).map(pub).sort((a, b) => b.ready_at - a.ready_at), next: null });
+        if (path === "/api/photos") return send({ photos: fronts().map(pub).sort((a, b) => b.ready_at - a.ready_at), next: null });
         if (path === "/api/batches" && m === "GET")
           return send({ batches: [...batches].sort((a, b) => (a.id === "unsorted" ? 1 : b.id === "unsorted" ? -1 : b.created_at - a.created_at)).map((b) => ({ ...b, active: active === b.id, photo_count: photos.filter((p) => p.batch_id === b.id && !p.discarded).length })) });
         if (path === "/api/batches" && m === "POST") {
@@ -1007,7 +1066,7 @@ export function mockApi(): Plugin {
             for (const p of moving) { p.batch_id = b.id; p.seq = ++seq; }
             return send({ moved: moving.length, batch_id: b.id });
           }
-          if (sub === "/photos") return send({ photos: photos.filter((p) => p.batch_id === b.id && !p.discarded).sort((a, b) => b.seq - a.seq).map(pub) });
+          if (sub === "/photos") return send({ photos: photos.filter((p) => p.batch_id === b.id && !p.discarded && !hid.has(p.id)).sort((a, b) => b.seq - a.seq).map(pub) });
         }
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "PATCH") {
           const p = photos.find((x) => x.id === r![1]);

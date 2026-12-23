@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type Crop } from "./api";
+import { Blur } from "./Sensitive";
 
 /** One face as a square: the web copy, scaled and shifted so the box (plus ~25% padding) fills the square, rotated like the photo. */
 export function FaceCrop({ crop, className }: { crop: Crop; className?: string }) {
@@ -13,6 +14,7 @@ export function FaceCrop({ crop, className }: { crop: Crop; className?: string }
   }
   return (
     <span className={"facecrop " + (className ?? "")}>
+      <Blur on={crop.sensitive}>
       <span className="fc-in" style={{ transform: `rotate(${crop.rotation}deg)` }}>
         <img
           src={`/img/web/${crop.photo_id}?v=${crop.copies_v ?? 1}`}
@@ -22,6 +24,7 @@ export function FaceCrop({ crop, className }: { crop: Crop; className?: string }
           onLoad={(e) => setAr(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
         />
       </span>
+      </Blur>
     </span>
   );
 }

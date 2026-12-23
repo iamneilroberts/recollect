@@ -236,6 +236,11 @@ def enrich(payload: dict, up, data_dir: Path) -> dict:
     """Runs one enrich job. Raises InvalidEnrich (after one repair turn), UsageLimit or ClaudeError."""
     ids = list(payload["photo_ids"])
     ctx = up.get_json("/agent/enrich/context?ids=" + ",".join(ids))
+    # the Worker leaves out photos the AI may not read (hidden or sensitive since the job was made): skip them
+    given = {p["id"] for p in ctx.get("photos", [])}
+    ids = [i for i in ids if i in given]
+    if not ids:
+        return {"model": MODEL, "photos": []}
     stdin_obj, refs = build_input(ctx, ids)
     root = Path(data_dir) / "enrich-tmp"
     root.mkdir(parents=True, exist_ok=True)

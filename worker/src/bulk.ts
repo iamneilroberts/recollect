@@ -10,6 +10,7 @@ import { validDate } from "./priors";
 import { getEvent, getPlace, ID_RE, Linker } from "./records";
 import { markStale, shownValues, type Shown } from "./shown";
 import { newId } from "./ulid";
+import { isSensitive, unseenIds } from "./visibility";
 
 const MAX_IDS = 500;
 const KEYS = ["photo_ids", "date_earliest", "date_latest", "place", "place_id", "event", "event_id", "description", "person_id", "overwrite"];
@@ -55,9 +56,10 @@ bulkApi.post("/photos/bulk", async (c) => {
   const doPlace = !!placeRec || place !== undefined, doEvent = !!eventRec || event !== undefined;
   if (!dates && !doPlace && !doEvent && description === undefined && personId === undefined) return bad("nothing to apply");
 
+  const unseen = await unseenIds(db, ids, c.get("email"), c.get("role")); // hidden from this user: as if unknown
   const { results: photos } = await db.prepare(
-    "SELECT id, batch_id, copies_v, rotation FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0",
-  ).bind(JSON.stringify(ids)).all<{ id: string; batch_id: string; copies_v: number; rotation: number }>();
+    `SELECT id, batch_id, copies_v, rotation, ${isSensitive("photos")} AS sensitive FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0`,
+  ).bind(JSON.stringify(ids.filter((x) => !unseen.has(x)))).all<{ id: string; batch_id: string; copies_v: number; rotation: number; sensitive: number }>();
   const shown = await shownValues(db, photos.map((p) => p.id), ["date_earliest", "date_latest", "place", "event", "description"]);
   const email = c.get("email"), now = Date.now();
   const link = new Linker(db, email, true);
@@ -68,7 +70,7 @@ bulkApi.post("/photos/bulk", async (c) => {
     groups.get(k)!.ids.push(id);
   };
   const applied = { date: 0, place: 0, event: 0, description: 0, person: 0 };
-  const conflicts: { photo_id: string; field: string; current: unknown; photo: { id: string; copies_v: number; rotation: number } }[] = [];
+  const conflicts: { photo_id: string; field: string; current: unknown; photo: { id: string; copies_v: number; rotation: number; sensitive: boolean } }[] = [];
   let unchanged = 0;
   /**
    * Whether to write: not when a person already confirmed this same value (`done`), nor over a different value a person
@@ -76,7 +78,7 @@ bulkApi.post("/photos/bulk", async (c) => {
    */
   const decide = (p: (typeof photos)[number], field: keyof typeof applied, equal: boolean, done: boolean, locked: boolean, current: unknown) => {
     if (done) { unchanged++; return false; }
-    if (!equal && locked && !overwrite.has(p.id)) { conflicts.push({ photo_id: p.id, field, current, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation } }); return false; }
+    if (!equal && locked && !overwrite.has(p.id)) { conflicts.push({ photo_id: p.id, field, current, photo: { id: p.id, copies_v: p.copies_v, rotation: p.rotation, sensitive: !!p.sensitive } }); return false; }
     applied[field]++;
     return true;
   };

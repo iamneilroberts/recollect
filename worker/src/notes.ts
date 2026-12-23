@@ -4,6 +4,7 @@ import { type Priors, sha256Hex } from "./priors";
 import { markStale } from "./shown";
 import { Linker, whereOf } from "./records";
 import { newId } from "./ulid";
+import { notFlagged } from "./visibility";
 
 /**
  * Per-photo notes. The note is read by the same parse_priors job as a batch context (payload carries
@@ -24,6 +25,9 @@ export async function noteStatements(db: D1Database, photoId: string, note: stri
   // facts read from the old note go now, so the photo never shows facts its note no longer says
   const common = [supersedeNoteFacts(db, photoId), queueMatch(db), markStale(db, "id = ?", photoId)];
   if (note === null) return [db.prepare("UPDATE photos SET note = NULL, note_status = NULL WHERE id = ?").bind(photoId), ...common];
+  // the AI does not read a hidden or sensitive photo (#17, #20), its note included: saved, not read
+  if (!(await db.prepare(`SELECT 1 AS x FROM photos WHERE id = ? AND ${notFlagged("photos")}`).bind(photoId).first()))
+    return [db.prepare("UPDATE photos SET note = ?, note_status = NULL WHERE id = ?").bind(note, photoId), ...common];
   const payload = { photo_id: photoId, context: note, context_hash: await sha256Hex(note), creator };
   return [
     db.prepare("UPDATE photos SET note = ?, note_status = 'parsing' WHERE id = ?").bind(note, photoId),

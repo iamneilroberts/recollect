@@ -461,3 +461,17 @@ a.btnlink.primary { background:var(--primary); border-color:var(--primary); colo
 .news li:has(> a) { padding:0; }
 .news a { min-height:2.75rem; color:var(--fg); }
 .grid.review .badge { max-width:calc(100% - 4px); overflow:hidden; text-overflow:ellipsis; }
+
+/* privacy: blurred sensitive thumbnails, settings and admin pages */
+.sens { display:contents; }
+.sens.box { display:inline-block; position:relative; flex:none; }
+.sens img { filter:blur(18px); }
+.cthumb { position:relative; }
+.sens-label { position:absolute; inset:auto 4px 4px 4px; text-align:center; font-size:.75rem; padding:.1rem .4rem; border-radius:999px; background:rgba(0,0,0,.7); color:#fff; }
+.priv-badges { display:flex; gap:.4rem; margin:.5rem 0; }
+.priv-badge { font-size:.8rem; padding:.1rem .6rem; border-radius:999px; background:var(--danger); color:#fff; }
+.admin-note { background:var(--card); border-left:4px solid var(--primary); padding:.75rem 1rem; border-radius:6px; margin:1rem 0; }
+.admin-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; padding:.5rem 0; border-bottom:1px solid var(--card); }
+.admin-row > strong { flex:1 1 14rem; overflow:hidden; text-overflow:ellipsis; }
+.notify-list label { display:block; padding:.4rem 0; }
+.notify-preview { white-space:pre-wrap; background:var(--card); padding:.75rem; border-radius:6px; }

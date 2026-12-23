@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, imgUrl, placeName, plural, setPhotoList, type ImgInfo } from "./api";
 import { TodoRow } from "./Review";
 import { loadTodo, type Card } from "./todo";
+import { Blur } from "./Sensitive";
 
 type Named = { id: string; name: string; photos: number };
 type HomeData = {
@@ -91,7 +92,7 @@ export function Home() {
         <div className="hstrip">
           {d.recent.map((p) => (
             <a key={p.id} className="cell" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(d.recent.map((x) => x.id))}>
-              <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
+              <Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" /></Blur>
             </a>
           ))}
           {d.added > d.recent.length && <a className="cell more" href="#/photos">+{d.added - d.recent.length}</a>}

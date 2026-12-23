@@ -15,6 +15,7 @@ import { Album, Albums } from "./Albums";
 import { Requests } from "./Sharing";
 import { Tidy } from "./Tidy";
 import { Home } from "./Home";
+import { Admin, Hidden, Settings } from "./Settings";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -71,6 +72,12 @@ export function App() {
         <PlacePage key={pl[1]} id={decodeURIComponent(pl[1])} />
       ) : ev ? (
         <EventPage key={ev[1]} id={decodeURIComponent(ev[1])} />
+      ) : path === "#/settings" ? (
+        <Settings />
+      ) : path === "#/hidden" ? (
+        <Hidden />
+      ) : path === "#/admin" ? (
+        <Admin />
       ) : path.startsWith("#/tidy") ? (
         <Tidy />
       ) : path.startsWith("#/places") ? (

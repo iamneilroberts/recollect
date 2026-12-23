@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, imgUrl, recheck, type ReviewPhoto } from "./api";
 import { loadTodo, type Card } from "./todo";
+import { Blur } from "./Sensitive";
 
 /** The order of the last Review list, so "Next photo" can follow it. */
 export let reviewQueue: string[] = [];
@@ -61,12 +62,12 @@ export function Review() {
       <div className="grid review">
         {photos?.map((p) => (
           <a key={p.id} className="cell" href={`#/photo/${p.id}?review=1`} aria-label="Open photo">
-            <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
+            <Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" /></Blur>
             <span className="badge">{p.unidentified_count} to name</span>
           </a>
         ))}
       </div>
-      {email && <p className="who">Signed in as {email}</p>}
+      {email && <p className="who">Signed in as {email} · <a href="#/settings">Settings</a></p>}
     </main>
   );
 }

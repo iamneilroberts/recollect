@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import { adminApi } from "./admin";
 import { albums } from "./albums";
 import { safeEqual, verifyAccessJwt } from "./auth";
+import { backupAgent } from "./backup";
 import { batchContextStatements, batches } from "./batches";
 import { bulkApi } from "./bulk";
 import { audit, checkEgress, egressStates } from "./egress";
@@ -11,6 +13,9 @@ import { groupAgent, groupApi } from "./facegroups";
 import { hygieneApi } from "./hygiene";
 import { jobs } from "./jobs";
 import { MAX_NOTE, noteStatements } from "./notes";
+import { notifyApi, runNotifications } from "./notify";
+import { canSee, frontFlags, photoGuard, privacyApi, privacyOf } from "./privacy";
+import { notHidden, unseenIds } from "./visibility";
 import { egressApi, sharesApi } from "./shares";
 import { search } from "./search";
 import { isStarred, starsApi } from "./stars";
@@ -37,6 +42,9 @@ const SHA_RE = /^[0-9a-f]{64}$/;
 
 app.use("/api/*", userAuth);
 app.use("/img/*", userAuth);
+// a hidden photo (#17) is "not found" on every per-photo route for anyone but the one who hid it and admins
+app.use("/api/photos/:id", photoGuard);
+app.use("/api/photos/:id/*", photoGuard);
 
 async function userAuth(c: any, next: () => Promise<void>) {
   const payload = await verifyAccessJwt(c.req.header("Cf-Access-Jwt-Assertion"), c.env);
@@ -84,6 +92,10 @@ app.route("/api", uploadsApi);
 app.route("/agent", uploadsAgent);
 app.route("/u", keyUploads);
 app.route("/api", homeApi);
+app.route("/api", privacyApi);
+app.route("/api/admin", adminApi);
+app.route("/api/notify", notifyApi);
+app.route("/agent", backupAgent);
 
 // ---- browser routes ----
 
@@ -94,7 +106,7 @@ app.get("/api/photos", async (c) => {
   // cursor is "<ready_at>:<id>" so photos sharing a ready_at are not skipped
   const before = c.req.query("before");
   let sql =
-    "SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count, enrich_status FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL";
+    `SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count, enrich_status FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL AND ${notHidden("photos")}`;
   const args: (string | number)[] = [];
   if (before) {
     const m = /^(\d+):([0-9A-Z]{26})$/.exec(before);
@@ -118,6 +130,8 @@ app.get("/img/:kind/:id", async (c) => {
     .bind(id)
     .first<{ ext: string; back_of: string | null }>();
   if (!row) return c.notFound();
+  const flags = await frontFlags(c.env.DB, id);
+  if (!flags || !canSee(flags, c.get("email"), c.get("role"))) return c.notFound();
   // an original leaves the vault, so it passes the egress check, for members too (members see thumb and web freely)
   // a back has no faces of its own, so it follows its front
   // ?view=1 is the in-app Original/Enhanced toggle (#34): it makes no requests and is audited as view_original,
@@ -312,7 +326,8 @@ app.get("/api/photos/:id", async (c) => {
   const faces = faceRows.map((f) => ({ ...f, match_basis: f.match_basis ? JSON.parse(f.match_basis) : null }));
   const years = (await photoYears(c.env.DB, [id])).get(id);
   const starred = await isStarred(c.env.DB, c.get("email"), id);
-  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, starred, ...(await enrichDetail(c.env.DB, id)) });
+  const privacy = await privacyOf(c.env.DB, (await frontFlags(c.env.DB, id))!, c.get("email"), c.get("role"));
+  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, starred, privacy, ...(await enrichDetail(c.env.DB, id)) });
 });
 
 app.patch("/api/photos/:id", async (c) => {
@@ -336,7 +351,8 @@ app.patch("/api/photos/:id", async (c) => {
     if (b.back_of !== null) {
       if (b.back_of === id) return c.json({ error: "a photo cannot be the back of itself" }, 400);
       const front = await c.env.DB.prepare("SELECT batch_id, back_of FROM photos WHERE id = ?").bind(b.back_of).first<{ batch_id: string; back_of: string | null }>();
-      if (!front || front.batch_id !== photo.batch_id) return c.json({ error: "front must be a photo in the same batch" }, 400);
+      const unseen = await unseenIds(c.env.DB, [b.back_of], c.get("email"), c.get("role")); // hidden from this user: as if unknown
+      if (!front || unseen.size || front.batch_id !== photo.batch_id) return c.json({ error: "front must be a photo in the same batch" }, 400);
       if (front.back_of) return c.json({ error: "front is itself a back" }, 400);
       const hasBack = await c.env.DB.prepare("SELECT 1 AS x FROM photos WHERE back_of = ? LIMIT 1").bind(id).first();
       if (hasBack) return c.json({ error: "this photo already has a back" }, 400);
@@ -365,4 +381,8 @@ app.patch("/api/photos/:id", async (c) => {
   return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());
 });
 
-export default app;
+// the scheduled run builds and sends email digests (#18); it needs a cron trigger in wrangler.jsonc to run
+export default {
+  fetch: app.fetch,
+  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(runNotifications(env, Date.now())),
+};

@@ -153,6 +153,15 @@ def test_result_maps_refs_to_ids_and_drops_locked(cfg, served, fake_claude, tmp_
     assert f2["caption"] == FIELDS["caption"] and f2["date_earliest"]["value"] == "1997-01-01"
 
 
+def test_photos_left_out_of_the_context_are_skipped(cfg, served, fake_claude, tmp_path):
+    served.enrich_context["photos"] = [p for p in served.enrich_context["photos"] if p["id"] == "PH2"]
+    fake_claude.set(wrap({"photos": [{"ref": "p1", "fields": FIELDS}]}))
+    out = run(cfg, tmp_path)
+    assert [p["id"] for p in out["photos"]] == ["PH2"] and '"p2"' not in fake_claude.stdin()
+    served.enrich_context["photos"] = []
+    assert run(cfg, tmp_path)["photos"] == [] and fake_claude.calls() == 1
+
+
 def test_temp_folder_removed_on_success_and_error(cfg, served, fake_claude, tmp_path):
     tmp = tmp_path / "data" / "enrich-tmp"
     fake_claude.set(wrap(ANSWER))
