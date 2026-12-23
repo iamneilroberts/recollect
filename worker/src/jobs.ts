@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { batchContextStatements, type HEnv } from "./batches";
+import { applyEnrichResult, checkEnrichResult, materializeStatements, validateEnrichResult } from "./enrich";
 import { applyFacesResult, applyMatchResult, checkFacesResult, checkMatchResult, validateFacesResult, validateMatchResult } from "./faceresults";
 import { queueMatch } from "./faces";
 import { applyNote, markNoteFailed } from "./notes";
@@ -7,16 +8,22 @@ import { sha256Hex, validatePriors } from "./priors";
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-const KINDS = ["parse_priors", "faces", "match"];
+const KINDS = ["parse_priors", "faces", "match", "enrich"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
 export const jobs = new Hono<HEnv>();
 
-/** A parse that will not be retried: the batch (if still waiting on that context) shows 'failed'. */
-async function markParseFailed(db: D1Database, payload: string) {
+/**
+ * A job that will not be retried. A parse: the batch (if still waiting on that context) shows 'failed'.
+ * An enrich: its photos that are still running show 'failed'.
+ */
+async function markJobFailed(db: D1Database, payload: string) {
   try {
     const p = JSON.parse(payload);
+    if (Array.isArray(p.photo_ids))
+      return void await db.prepare("UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?)) AND enrich_status = 'running'")
+        .bind(JSON.stringify(p.photo_ids)).run();
     if (p.photo_id) return await markNoteFailed(db, p.photo_id, p.context_hash);
     const b = await db.prepare("SELECT context FROM batches WHERE id = ? AND priors_status = 'parsing'").bind(p.batch_id).first<{ context: string }>();
     if (b && (await sha256Hex(b.context)) === p.context_hash)
@@ -41,8 +48,10 @@ jobs.post("/next", async (c) => {
       `UPDATE jobs SET status = ?, claim_token = NULL, error = 'heartbeat lost', updated_at = ?
        WHERE id = ? AND status = 'running' AND heartbeat_at < ?`,
     ).bind(dead ? "failed" : "queued", now, s.id, now - STALE_MS).run();
-    if (dead && r.meta.changes) await markParseFailed(db, s.payload);
+    if (dead && r.meta.changes) await markJobFailed(db, s.payload);
   }
+
+  if (kinds.includes("enrich")) await db.batch(materializeStatements(db, now));
 
   // one statement picks and claims the oldest queued job, so two pollers never get the same one
   const token = crypto.randomUUID();
@@ -85,7 +94,7 @@ jobs.post("/:id/fail", async (c) => {
     "UPDATE jobs SET status = ?, claim_token = NULL, error = ?, updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?",
   ).bind(retry ? "queued" : "failed", error, Date.now(), id, token).run();
   if (!r.meta.changes) return conflict(c);
-  if (!retry) await markParseFailed(c.env.DB, job.payload);
+  if (!retry) await markJobFailed(c.env.DB, job.payload);
   return c.json({ ok: true, requeued: retry });
 });
 
@@ -129,11 +138,24 @@ jobs.post("/:id/result", async (c) => {
   }
 
   const pl = JSON.parse(job.payload);
+  if (job.kind === "enrich") {
+    const v = validateEnrichResult(b.result, pl.photo_ids);
+    const error = v.ok ? await checkEnrichResult(db, v.value) : v.error;
+    if (error !== null || !v.ok) {
+      const r = await finish("failed", null, `invalid enrich result: ${error}`).run();
+      if (!r.meta.changes) return conflict(c);
+      await markJobFailed(db, job.payload);
+      return c.json({ error }, 422);
+    }
+    const done = await finish("done", { photos: v.value.photos.length, model: v.value.model }, null).run();
+    if (!done.meta.changes) return conflict(c);
+    return c.json({ ok: true, applied: await applyEnrichResult(db, id, pl.photo_ids, v.value) });
+  }
   const v = validatePriors(b.result);
   if (!v.ok) {
     const r = await finish("failed", null, `invalid priors: ${v.error}`).run();
     if (!r.meta.changes) return conflict(c);
-    await markParseFailed(db, job.payload);
+    await markJobFailed(db, job.payload);
     return c.json({ error: v.error }, 422);
   }
   const done = await finish("done", v.value, null).run();

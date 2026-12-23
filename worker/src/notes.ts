@@ -1,6 +1,7 @@
 import { priorFields } from "./batches";
 import { queueMatch } from "./faces";
 import { type Priors, sha256Hex } from "./priors";
+import { markStale } from "./shown";
 import { newId } from "./ulid";
 
 /**
@@ -20,7 +21,7 @@ const supersedeNoteFacts = (db: D1Database, photoId: string) =>
 export async function noteStatements(db: D1Database, photoId: string, note: string | null, creator: string) {
   const now = Date.now();
   // facts read from the old note go now, so the photo never shows facts its note no longer says
-  const common = [supersedeNoteFacts(db, photoId), queueMatch(db)];
+  const common = [supersedeNoteFacts(db, photoId), queueMatch(db), markStale(db, "id = ?", photoId)];
   if (note === null) return [db.prepare("UPDATE photos SET note = NULL, note_status = NULL WHERE id = ?").bind(photoId), ...common];
   const payload = { photo_id: photoId, context: note, context_hash: await sha256Hex(note), creator };
   return [
@@ -56,7 +57,7 @@ export async function applyNote(db: D1Database, photoId: string, hash: string, p
                            AND a.field = ? AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))`,
       ).bind(photoId, field, JSON.stringify(value), JSON.stringify(evidence ? [evidence] : []), hash, creator, now, photoId, field),
     );
-  stmts.push(db.prepare("UPDATE photos SET note_status = 'parsed' WHERE id = ?").bind(photoId), queueMatch(db));
+  stmts.push(db.prepare("UPDATE photos SET note_status = 'parsed' WHERE id = ?").bind(photoId), queueMatch(db), markStale(db, "id = ?", photoId));
   await db.batch(stmts);
   return true;
 }

@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import { safeEqual, verifyAccessJwt } from "./auth";
 import { batchContextStatements, batches } from "./batches";
+import { dropPending, enrichAgent, enrichApi, enrichDetail } from "./enrich";
 import type { Env } from "./env";
 import { faceAgent, faceApi, photoYears, queueFaces } from "./faces";
 import { jobs } from "./jobs";
 import { MAX_NOTE, noteStatements } from "./notes";
+import { withListFields } from "./shown";
 import { newId } from "./ulid";
 
 type Vars = { email: string; role: string };
@@ -47,6 +49,8 @@ app.route("/api/batches", batches);
 app.route("/agent/jobs", jobs);
 app.route("/agent", faceAgent);
 app.route("/api", faceApi);
+app.route("/agent", enrichAgent);
+app.route("/api", enrichApi);
 
 // ---- browser routes ----
 
@@ -57,7 +61,7 @@ app.get("/api/photos", async (c) => {
   // cursor is "<ready_at>:<id>" so photos sharing a ready_at are not skipped
   const before = c.req.query("before");
   let sql =
-    "SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL";
+    "SELECT id, ready_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count, enrich_status FROM photos WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL";
   const args: (string | number)[] = [];
   if (before) {
     const m = /^(\d+):([0-9A-Z]{26})$/.exec(before);
@@ -71,7 +75,7 @@ app.get("/api/photos", async (c) => {
   const photos = results.slice(0, limit);
   const last = photos[photos.length - 1];
   const next = results.length > limit && last ? `${last.ready_at}:${last.id}` : null;
-  return c.json({ photos, next });
+  return c.json({ photos: await withListFields(c.env.DB, photos), next });
 });
 
 app.get("/img/:kind/:id", async (c) => {
@@ -226,6 +230,7 @@ app.post("/agent/photos/:id/complete", async (c) => {
     await c.env.DB.batch([
       ...(b ? await batchContextStatements(c.env.DB, b.id, JSON.parse(b.priors), b.context, [row.id]) : []),
       queueFaces(c.env.DB, row.id),
+      c.env.DB.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id = ? AND back_of IS NULL AND discarded = 0").bind(row.id),
     ]);
   }
   return c.json({ id: row.id, status: "ready", sha256: row.sha256 });
@@ -243,7 +248,7 @@ app.get("/api/photos/:id", async (c) => {
   const back = await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE back_of = ? AND status = 'ready' AND discarded = 0 LIMIT 1`).bind(id).first();
   const { results } = await c.env.DB.prepare(
     `SELECT id, field, value, source, confidence, evidence, status, locked, created_at FROM assertions
-     WHERE subject_type = 'photo' AND subject_id = ? AND status NOT IN ('superseded','rejected') ORDER BY id`,
+     WHERE subject_type = 'photo' AND subject_id = ? AND status NOT IN ('superseded','rejected') AND pending = 0 ORDER BY id`,
   ).bind(id).all<any>();
   const assertions = results.map((a) => ({ ...a, value: JSON.parse(a.value), evidence: a.evidence ? JSON.parse(a.evidence) : [], locked: !!a.locked }));
   const { results: faceRows } = await c.env.DB.prepare(
@@ -252,7 +257,7 @@ app.get("/api/photos/:id", async (c) => {
   ).bind(id).all<any>();
   const faces = faceRows.map((f) => ({ ...f, match_basis: f.match_basis ? JSON.parse(f.match_basis) : null }));
   const years = (await photoYears(c.env.DB, [id])).get(id);
-  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null });
+  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, ...(await enrichDetail(c.env.DB, id)) });
 });
 
 app.patch("/api/photos/:id", async (c) => {
@@ -283,6 +288,7 @@ app.patch("/api/photos/:id", async (c) => {
     }
     sets.push("back_of = ?");
     args.push(b.back_of);
+    if (b.back_of !== null) sets.push("enrich_status = NULL"); // a back is read with its front, never on its own
   }
   const note = b.note === undefined ? undefined : (b.note ?? "").trim() || null;
   const stmts: D1PreparedStatement[] = [];
@@ -294,7 +300,7 @@ app.patch("/api/photos/:id", async (c) => {
   if (caption !== undefined) {
     stmts.push(c.env.DB.prepare(
       "UPDATE assertions SET status = 'superseded' WHERE subject_type = 'photo' AND subject_id = ? AND field = 'caption' AND source = 'user' AND status != 'superseded'",
-    ).bind(id));
+    ).bind(id), dropPending(c.env.DB, id, "caption"));
     if (caption) stmts.push(c.env.DB.prepare(
       `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at)
        VALUES ('photo', ?, 'caption', ?, 'user', NULL, '[]', 'accepted', 1, ?, ?)`,

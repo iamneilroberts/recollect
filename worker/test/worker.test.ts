@@ -4,6 +4,8 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import migration from "../migrations/0003_m1.sql?raw";
 import migration4 from "../migrations/0004_m2.sql?raw";
+import migration8 from "../migrations/0008_enrich.sql?raw";
+import { validateEnrichResult } from "../src/enrich";
 import { newId } from "../src/ulid";
 
 const TEAM = "https://test.cloudflareaccess.com";
@@ -1057,5 +1059,317 @@ describe("captions", () => {
     await patch({ caption: "" });
     expect(await caps()).toEqual([]);
     expect((await patch({ caption: "x".repeat(1001) })).status).toBe(400);
+  });
+});
+
+// ---- M3: enrichment ----
+
+/** Ready front photos inserted directly, numbered in order within the batch. */
+async function mkPhotos(n: number, o: { batch?: string; scanned?: number; status?: string | null } = {}) {
+  const batch = o.batch ?? "unsorted";
+  const ids: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const id = newId();
+    await E.DB.prepare(
+      `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, batch_id, seq, scanned_at, enrich_status)
+       VALUES (?1, ?1, 'ready', 'png', 1, 1, 1, 0, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?3), ?4, ?5)`,
+    ).bind(id, Date.now(), batch, o.scanned ?? 0, o.status === undefined ? "queued" : o.status).run();
+    ids.push(id);
+  }
+  return ids;
+}
+const F = (value: unknown, confidence = 0.8) => ({ value, confidence, evidence: ["seen"] });
+const statuses = async (ids: string[]) =>
+  Promise.all(ids.map(async (id) => (await row(id)).enrich_status));
+const detail = async (id: string) => (await (await call(`/api/photos/${id}`, { headers: await asUser() })).json()) as any;
+/** Queue these photos, claim their job and post a result built per photo. */
+async function enrichOnce(ids: string[], fields: (id: string) => Record<string, unknown>) {
+  await E.DB.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).run();
+  const j = (await claimKind("enrich"))!;
+  return result(j.id, j.claim_token, { model: "sonnet", photos: ids.map((id) => ({ id, fields: fields(id) })) });
+}
+const editField = async (id: string, body: unknown) => call(`/api/photos/${id}/fields`, json(await asUser(), body, "PATCH"));
+
+describe("M3 migration", () => {
+  it("queues every ready, kept front photo and nothing else", async () => {
+    const mk = (id: string, status: string, extra = "") =>
+      E.DB.prepare(`INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at${extra ? ", " + extra : ""}) VALUES (?, ?, ?, 'png', 1, 1, 1, 0${extra ? ", 1" : ""})`)
+        .bind(id, id, status).run();
+    await mk("A".repeat(26), "ready");
+    await mk("B".repeat(26), "uploading");
+    await mk("C".repeat(26), "ready", "discarded");
+    await mk("D".repeat(26), "ready");
+    await E.DB.prepare("UPDATE photos SET back_of = ? WHERE id = ?").bind("A".repeat(26), "D".repeat(26)).run();
+    await E.DB.prepare(/UPDATE photos SET enrich_status[\s\S]*?;/.exec(migration8)![0]).run();
+    expect(await statuses(["A", "B", "C", "D"].map((x) => x.repeat(26)))).toEqual(["queued", null, null, null]);
+  });
+});
+
+describe("M3 enrich jobs", () => {
+  it("makes one job per 10 queued photos in seq order; a short chunk waits until the batch is quiet for 2 minutes", async () => {
+    const b = await newBatch("");
+    const ids = await mkPhotos(12, { batch: b.id, scanned: Date.now() });
+    const j = (await claimKind("enrich"))!;
+    expect(j.payload).toEqual({ photo_ids: ids.slice(0, 10), batch_id: b.id });
+    expect(await statuses(ids)).toEqual([...Array(10).fill("running"), "queued", "queued"]);
+    expect(await claimKind("enrich")).toBeNull();
+    await E.DB.prepare("UPDATE photos SET scanned_at = ? WHERE batch_id = ?").bind(Date.now() - 3 * 60_000, b.id).run();
+    expect((await claimKind("enrich"))!.payload).toEqual({ photo_ids: ids.slice(10), batch_id: b.id });
+    expect(await statuses(ids.slice(10))).toEqual(["running", "running"]);
+  });
+
+  it("concurrent polls never put a photo in two jobs", async () => {
+    const ids = await mkPhotos(25);
+    await Promise.all([claimKind("enrich"), claimKind("enrich"), claimKind("enrich")]);
+    const { results } = await E.DB.prepare("SELECT payload FROM jobs WHERE kind = 'enrich'").all();
+    const all = results.flatMap((r: any) => JSON.parse(r.payload).photo_ids);
+    expect([results.length, all.length, new Set(all).size]).toEqual([3, 25, 25]);
+    expect([...all].sort()).toEqual([...ids].sort());
+  });
+
+  it("a retried job keeps its photos running; one that fails for good marks them failed", async () => {
+    const ids = await mkPhotos(2);
+    const fail = async (retry: boolean) => {
+      const j = (await claimKind("enrich"))!;
+      await call(`/agent/jobs/${j.id}/fail`, json(await asAgent(), { claim_token: j.claim_token, error: "x", retry }));
+    };
+    await fail(true);
+    expect(await statuses(ids)).toEqual(["running", "running"]);
+    await fail(false);
+    expect(await statuses(ids)).toEqual(["failed", "failed"]);
+  });
+
+  it("context gives the batch, the people, each photo's back, note, shown values and named faces, and 6 nearest neighbours", async () => {
+    const b = await newBatch("");
+    const ids = await mkPhotos(9, { batch: b.id });
+    const [back] = await mkPhotos(1, { batch: b.id, status: null });
+    const me = ids[4];
+    await E.DB.prepare("UPDATE photos SET back_of = ? WHERE id = ?").bind(me, back).run();
+    await E.DB.prepare("UPDATE photos SET note = 'Tanya 1-97' WHERE id = ?").bind(me).run();
+    const priors = { ...PRIORS, people: [{ name: "kat", relation: "son" }] };
+    await call(`/api/batches/${b.id}`, json(await asUser(), { priors }, "PATCH"));
+    const tanya = await mkPerson("Tanya", { birth_year: 1980, relation_to_me: "daughter" });
+    await mkPerson("Kat");
+    await mkPerson("Bob");
+    await mkFace(me, { status: "confirmed", person_id: tanya.id, x: 0.3, y: 0.2, w: 0.1, h: 0.1 });
+    const r = await call(`/agent/enrich/context?ids=${me}`, { headers: await asAgent() });
+    const ctx = (await r.json()) as any;
+    expect(ctx.batches).toEqual({ [b.id]: { title: "Box 1", context: "", priors: { ...priors, place: PRIORS.place } } });
+    expect(ctx.people).toEqual([
+      { name: "Kat", relation: null, birth_year: null, death_year: null },
+      { name: "Tanya", relation: "daughter", birth_year: 1980, death_year: null },
+    ]);
+    expect(ctx.photos).toEqual([{
+      id: me, batch_id: b.id, seq: 5, rotation: 0, copies_v: 1, back: { id: back, rotation: 0, copies_v: 1 }, note: "Tanya 1-97",
+      known: {
+        people: { value: priors.people, source: "batch_context", locked: false },
+        place: { value: PRIORS.place, source: "batch_context", locked: false },
+        date_earliest: { value: "1972-01-01", source: "batch_context", locked: false },
+        date_latest: { value: "1975-12-31", source: "batch_context", locked: false },
+      },
+      named_faces: [{ name: "Tanya", x: 0.3, y: 0.2, w: 0.1, h: 0.1 }],
+    }]);
+    expect(ctx.neighbours.map((n: any) => n.seq)).toEqual([2, 3, 4, 6, 7, 8]);
+    expect(ctx.neighbours[0]).toEqual({ id: ids[1], seq: 2, caption: null, date_earliest: "1972-01-01", date_latest: "1975-12-31", place: PRIORS.place, event: null });
+    expect((await call(`/agent/enrich/context?ids=${ids.join(",")},${back},${"0".repeat(26)}`, { headers: await asAgent() })).status).toBe(400);
+    expect((await call(`/agent/enrich/context?ids=${"0".repeat(26)}`, { headers: await asAgent() })).status).toBe(404);
+  });
+});
+
+describe("M3 enrich results", () => {
+  it("validation refuses unknown fields and keys, ids outside the job, bad values and lone or reversed dates", async () => {
+    const id = "A".repeat(26);
+    const one = (fields: unknown, extra = {}) => validateEnrichResult({ model: "sonnet", photos: [{ id, fields }], ...extra }, [id]);
+    for (const bad of [
+      one({ mood: F("happy") }),
+      one({ category: F("selfie") }),
+      one({ caption: { ...F("x"), extra: 1 } }),
+      one({ caption: { value: "x", confidence: 2, evidence: [] } }),
+      one({ caption: F("x".repeat(301)) }),
+      one({ date_earliest: F("1990-01-01") }),
+      one({ date_earliest: F("1999-01-01"), date_latest: F("1990-01-01") }),
+      one({ date_earliest: F("1990-02-30"), date_latest: F("1990-03-01") }),
+      one({ place: F({ town: "Monroe" }) }),
+      one({}, { extra: 1 }),
+      validateEnrichResult({ photos: [{ id: "B".repeat(26), fields: {} }] }, [id]),
+    ]) expect(bad.ok).toBe(false);
+    const ok = one({ caption: F("  Kids  "), scene: F(""), event: { value: null, confidence: 0, evidence: [] }, has_date_stamp: F(false) });
+    expect(ok).toEqual({ ok: true, value: { model: "sonnet", photos: [{ id, fields: { caption: F("Kids"), has_date_stamp: F(false) } }] } });
+  });
+
+  it("an invalid result is a 422 and its photos show failed; back_text needs a back", async () => {
+    const [a] = await mkPhotos(1);
+    const r = await enrichOnce([a], () => ({ back_text: F("Tanya 1-97") }));
+    expect(r.status).toBe(422);
+    expect(await statuses([a])).toEqual(["failed"]);
+  });
+
+  it("the first run shows Claude's values at once; a locked field is skipped", async () => {
+    const [a] = await mkPhotos(1);
+    await call(`/api/photos/${a}`, json(await asUser(), { caption: "Lake trip" }, "PATCH"));
+    const r = await enrichOnce([a], () => ({ caption: F("Kids on a dock"), category: F("candid people"), tags: F(["dock", "lake"]) }));
+    expect(await r.json()).toEqual({ ok: true, applied: { fields: 2, pending: 0 } });
+    const d = await detail(a);
+    expect(d.shown.caption).toMatchObject({ value: "Lake trip", source: "user", locked: true });
+    expect(d.shown.category).toMatchObject({ value: "candid people", source: "claude", locked: false, confidence: 0.8, evidence: ["seen"] });
+    expect(d.shown.tags.value).toEqual(["dock", "lake"]);
+    expect(d.pending).toEqual([]);
+    expect(d.enrich).toMatchObject({ status: "done", stale: false });
+    expect(d.enrich.enriched_at).toBeGreaterThan(0);
+    const model = await E.DB.prepare("SELECT model, job_id FROM assertions WHERE subject_id = ? AND field = 'category'").bind(a).first();
+    expect(model.model).toBe("sonnet");
+  });
+
+  it("a re-run holds a different value for confirmation; free text replaces; refinements and equal values apply", async () => {
+    const [a] = await mkPhotos(1);
+    const place = { name: null, city: "Monroe", state: "Arizona", country: null };
+    await enrichOnce([a], () => ({ caption: F("Kids on a dock"), category: F("candid people"), date_earliest: F("1990-01-01"), date_latest: F("1999-12-31"), place: F(place), setting: F("outdoor") }));
+    const pier = { name: "Dawlish Island pier", city: "monroe", state: "Arizona", country: "US" };
+    await enrichOnce([a], () => ({ caption: F("Tanya and Kat on a dock"), category: F("posed group"), date_earliest: F("1994-06-01"), date_latest: F("1994-08-31"), place: F(pier), setting: F("outdoor") }));
+    let d = await detail(a);
+    expect(Object.fromEntries(Object.entries(d.shown).map(([f, s]: any) => [f, s.value]))).toEqual({
+      caption: "Tanya and Kat on a dock", category: "candid people", date_earliest: "1994-06-01", date_latest: "1994-08-31", place: pier, setting: "outdoor",
+    });
+    expect(d.pending.map((p: any) => [p.field, p.value, p.current])).toEqual([["category", "posed group", { value: "candid people", source: "claude" }]]);
+    // a range outside the shown one waits, and face matching keeps using the shown years
+    await enrichOnce([a], () => ({ date_earliest: F("1980-01-01"), date_latest: F("1985-12-31") }));
+    d = await detail(a);
+    expect([d.shown.date_earliest.value, d.year_lo, d.pending.map((p: any) => p.field)]).toEqual(["1994-06-01", 1994, ["category", "date_earliest", "date_latest"]]);
+  });
+
+  it("a shown AI value stays shown while a differing re-check waits; a newer re-check replaces the wait; accept wins, keep leaves the old", async () => {
+    const [a] = await mkPhotos(1);
+    await enrichOnce([a], () => ({ category: F("candid people"), date_earliest: F("1990-01-01"), date_latest: F("1990-12-31") }));
+    await enrichOnce([a], () => ({ category: F("posed group"), date_earliest: F("1970-01-01"), date_latest: F("1979-12-31") }));
+    await enrichOnce([a], () => ({ category: F("portrait"), date_earliest: F("1960-01-01"), date_latest: F("1969-12-31") }));
+    let d = await detail(a);
+    expect([d.shown.category.value, d.shown.date_earliest.value, d.shown.date_latest.value]).toEqual(["candid people", "1990-01-01", "1990-12-31"]);
+    expect(d.pending.map((p: any) => [p.field, p.value])).toEqual([["category", "portrait"], ["date_earliest", "1960-01-01"], ["date_latest", "1969-12-31"]]);
+    const ids = Object.fromEntries(d.pending.map((p: any) => [p.field, p.assertion_id]));
+    await call("/api/changes", json(await asUser(), { assertion_ids: [ids.date_earliest, ids.date_latest], action: "accept" }));
+    await call("/api/changes", json(await asUser(), { assertion_ids: [ids.category], action: "keep" }));
+    d = await detail(a);
+    expect([d.shown.date_earliest.value, d.shown.date_earliest.locked, d.shown.date_latest.value, d.shown.category.value, d.pending])
+      .toEqual(["1960-01-01", true, "1969-12-31", "candid people", []]);
+  });
+
+  it("changes to check: listed with what shows now; accept locks the new value, keep rejects it", async () => {
+    const [a] = await mkPhotos(1);
+    await enrichOnce([a], () => ({ category: F("candid people"), date_earliest: F("1990-01-01"), date_latest: F("1990-12-31") }));
+    await enrichOnce([a], () => ({ category: F("posed group"), date_earliest: F("1970-01-01"), date_latest: F("1979-12-31") }));
+    const list = (await (await call("/api/changes?batch_id=unsorted", { headers: await asUser() })).json()) as any;
+    expect(list.stale).toBe(0);
+    expect(list.changes.map((ch: any) => ch.field)).toEqual(["category", "date_earliest", "date_latest"]);
+    expect(list.changes[0]).toMatchObject({ photo_id: a, value: "posed group", confidence: 0.8, evidence: ["seen"],
+      current: { value: "candid people", source: "claude" }, photo: { id: a, copies_v: 1, rotation: 0 } });
+    const post = async (ids: number[], action: string) => (await (await call("/api/changes", json(await asUser(), { assertion_ids: ids, action }))).json()) as any;
+    expect(await post([list.changes[0].assertion_id], "accept")).toEqual({ changed: 1 });
+    expect(await post(list.changes.slice(1).map((ch: any) => ch.assertion_id), "keep")).toEqual({ changed: 2 });
+    const d = await detail(a);
+    expect([d.shown.category.value, d.shown.category.locked, d.shown.date_earliest.value, d.pending]).toEqual(["posed group", true, "1990-01-01", []]);
+    await enrichOnce([a], () => ({ category: F("portrait") }));
+    expect((await detail(a)).pending).toEqual([]);
+  });
+
+  it("an edited or accepted field is unchanged after the batch is re-processed (M3 acceptance)", async () => {
+    const [a] = await mkPhotos(1);
+    await enrichOnce([a], () => ({ event: F("Picnic"), category: F("candid people") }));
+    expect((await editField(a, { field: "event", value: " Beach trip " })).status).toBe(200);
+    const catId = (await detail(a)).shown.category.assertion_id;
+    const r = await editField(a, { field: "category", accept: catId });
+    expect(((await r.json()) as any).shown.category).toMatchObject({ value: "candid people", locked: true });
+    for (const bad of [{ field: "category", value: "selfie" }, { field: "mood", value: "x" }, { field: "event", value: null }, { field: "event", accept: 999999 }])
+      expect((await editField(a, bad)).status).toBe(400);
+
+    expect(await (await call("/api/enrich", json(await asUser(), { batch_id: "unsorted" }))).json()).toEqual({ queued: 1 });
+    const j = (await claimKind("enrich"))!;
+    await result(j.id, j.claim_token, { model: "sonnet", photos: [{ id: a, fields: { event: F("Birthday"), category: F("portrait") } }] });
+    const d = await detail(a);
+    expect([d.shown.event.value, d.shown.event.source, d.shown.category.value, d.pending]).toEqual(["Beach trip", "user", "candid people", []]);
+  });
+});
+
+describe("M3 re-check", () => {
+  it("photos already enriched are flagged when their batch, note, faces or people change", async () => {
+    const b = await newBatch("");
+    const ids = await mkPhotos(4, { batch: b.id, status: "done" });
+    const stale = async () => {
+      const r = (await E.DB.prepare("SELECT id FROM photos WHERE enrich_stale = 1 ORDER BY seq").all()).results.map((x: any) => x.id);
+      await E.DB.prepare("UPDATE photos SET enrich_stale = 0").run();
+      return r;
+    };
+    const u = await asUser();
+    await call(`/api/batches/${b.id}`, json(u, { priors: PRIORS }, "PATCH"));
+    expect(await stale()).toEqual(ids);
+    await call(`/api/photos/${ids[0]}`, json(u, { note: "Christmas" }, "PATCH"));
+    expect(await stale()).toEqual([ids[0]]);
+    const j = (await claim())!;
+    await result(j.id, j.claim_token, PRIORS);
+    expect(await stale()).toEqual([ids[0]]);
+    const kat = await mkPerson("Kat");
+    await act(await mkFace(ids[1]), { action: "confirm", person_id: kat.id });
+    expect(await stale()).toEqual([ids[1]]);
+    await call(`/api/people/${kat.id}`, json(u, { relation_to_me: "son" }, "PATCH"));
+    expect(await stale()).toEqual([]);
+    await call(`/api/people/${kat.id}`, json(u, { birth_year: 1990 }, "PATCH"));
+    expect(await stale()).toEqual([ids[1]]);
+    await call(`/api/photos/${ids[2]}/faces`, json(u, { x: 0.1, y: 0.1, w: 0.2, h: 0.2, person_id: kat.id }));
+    expect(await stale()).toEqual([ids[2]]);
+    const f = await mkFace(ids[3], { status: "suggested", person_id: kat.id, match_score: 0.7 });
+    await call("/api/faces/bulk", json(u, { face_ids: [f], action: "confirm" }));
+    expect(await stale()).toEqual([ids[3]]);
+    await E.DB.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id = ?").bind(ids[0]).run();
+    await call(`/api/photos/${ids[0]}`, json(u, { note: "Easter" }, "PATCH"));
+    expect(await stale()).toEqual([]);
+  });
+
+  it("re-check queues by ids, batch or stale flag; never a back, a discarded photo or one running", async () => {
+    const b = await newBatch("");
+    const ids = await mkPhotos(5, { batch: b.id, status: "done" });
+    const reset = () => E.DB.prepare("UPDATE photos SET enrich_status = 'done' WHERE enrich_status = 'queued'").run();
+    await E.DB.batch([
+      E.DB.prepare("UPDATE photos SET back_of = ? WHERE id = ?").bind(ids[0], ids[1]),
+      E.DB.prepare("UPDATE photos SET discarded = 1 WHERE id = ?").bind(ids[2]),
+      E.DB.prepare("UPDATE photos SET enrich_status = 'running' WHERE id = ?").bind(ids[3]),
+      E.DB.prepare("UPDATE photos SET enrich_stale = 1 WHERE id IN (?, ?)").bind(ids[3], ids[4]),
+    ]);
+    const post = async (body: unknown) => call("/api/enrich", json(await asUser(), body));
+    expect(await (await post({ photo_ids: ids })).json()).toEqual({ queued: 2 });
+    expect(await statuses(ids)).toEqual(["queued", "done", "done", "running", "queued"]);
+    await reset();
+    expect(await (await post({ batch_id: b.id })).json()).toEqual({ queued: 2 });
+    await reset();
+    expect(await (await post({ stale: true })).json()).toEqual({ queued: 1 });
+    expect((await post({})).status).toBe(400);
+    expect((await post({ stale: true, batch_id: b.id })).status).toBe(400);
+    expect((await post({ photo_ids: Array(501).fill(ids[0]) })).status).toBe(400);
+    expect((await post({ batch_id: "nope" })).status).toBe(404);
+  });
+});
+
+describe("M3 lists", () => {
+  it("list items carry the shown caption, a date label and the enrichment status; completing a front queues it; a back leaves the queue", async () => {
+    const id = await photo();
+    expect((await row(id)).enrich_status).toBe("queued");
+    await addDate(id, "date_earliest", "1990-01-01", "claude");
+    await addDate(id, "date_latest", "1999-12-31", "claude");
+    await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, 'caption', '\"Kids\"', 'claude', 'proposed', 0, 0)").bind(id).run();
+    const item = async () => {
+      const g = ((await (await call("/api/photos", { headers: await asUser() })).json()) as any).photos[0];
+      const b = ((await (await call("/api/batches/unsorted/photos", { headers: await asUser() })).json()) as any).photos[0];
+      expect(b).toMatchObject({ caption: g.caption, date_label: g.date_label, enrich_status: g.enrich_status });
+      return [g.caption, g.date_label, g.enrich_status];
+    };
+    expect(await item()).toEqual(["Kids", "1990–1999", "queued"]);
+    await editField(id, { field: "date_earliest", value: "1997-01-01" });
+    await editField(id, { field: "date_latest", value: "1997-12-31" });
+    expect(await item()).toEqual(["Kids", "1997", "queued"]);
+    // one end at a time: equal to the other end is fine, past it is refused
+    expect((await editField(id, { field: "date_earliest", value: "1997-12-31" })).status).toBe(200);
+    expect((await editField(id, { field: "date_earliest", value: "1998-01-01" })).status).toBe(400);
+    expect((await editField(id, { field: "date_latest", value: "1997-06-01" })).status).toBe(400);
+    const back = await photo();
+    await call(`/api/photos/${back}`, json(await asUser(), { back_of: id }, "PATCH"));
+    expect((await row(back)).enrich_status).toBeNull();
   });
 });
