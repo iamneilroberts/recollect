@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, imgUrl, setPhotoList, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
+import { api, imgUrl, recheck, setPhotoList, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
+import { TileBody } from "./Details";
 import { SelectTools, useSelection } from "./Move";
 import { NoteBox } from "./Note";
 
@@ -231,27 +232,35 @@ export function Batch({ id }: { id: string }) {
               setNote(n);
               loadPhotos();
             }}
-          />
+          >
+            {shown.length > 0 && (
+              <button className="big" onClick={async () => { setNote(await recheck({ batch_id: batch.id })); loadPhotos(); }}>
+                Re-check this batch
+              </button>
+            )}
+          </SelectTools>
           {note && <p className="note">{note}</p>}
           <div className="grid strip">
             {shown.map((p) =>
               sel.on ? (
                 <button
                   key={p.id}
-                  className={"cell" + (sel.picked.has(p.id) ? " picked" : "")}
+                  className={"cell cap" + (sel.picked.has(p.id) ? " picked" : "")}
                   onClick={() => sel.toggle(p.id)}
                   aria-label="Select photo"
                   aria-pressed={sel.picked.has(p.id)}
                 >
-                  <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" />
-                  {hasBack.has(p.id) && <span className="badge">+ back</span>}
-                  {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
+                  <TileBody p={p}>
+                    {hasBack.has(p.id) && <span className="badge">+ back</span>}
+                    {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
+                  </TileBody>
                 </button>
               ) : (
-                <a key={p.id} className="cell" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(shown.map((x) => x.id))}>
-                  <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" />
-                  {hasBack.has(p.id) && <span className="badge">+ back</span>}
-                  {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
+                <a key={p.id} className="cell cap" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(shown.map((x) => x.id))}>
+                  <TileBody p={p}>
+                    {hasBack.has(p.id) && <span className="badge">+ back</span>}
+                    {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
+                  </TileBody>
                 </a>
               ),
             )}

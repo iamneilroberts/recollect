@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, recheck } from "./api";
 
 /** Pick a batch and move the given photos into it. A back always moves with its front (the server does that). */
 export function MoveBar({ ids, exclude, onDone }: { ids: string[]; exclude?: string; onDone: (note: string) => void }) {
@@ -65,14 +65,15 @@ export function useSelection() {
 
 /** The Select button, and while selecting: count, Select all, Cancel, and the move bar. */
 export function SelectTools({
-  sel, allIds, exclude, onMoved,
-}: { sel: ReturnType<typeof useSelection>; allIds: string[]; exclude?: string; onMoved: (note: string) => void }) {
+  sel, allIds, exclude, onMoved, children,
+}: { sel: ReturnType<typeof useSelection>; allIds: string[]; exclude?: string; onMoved: (note: string) => void; children?: React.ReactNode }) {
   if (!sel.on)
     return (
       <div className="tools">
         <button className="big" onClick={() => sel.setOn(true)} disabled={!allIds.length}>
           Select
         </button>
+        {children}
       </div>
     );
   return (
@@ -83,6 +84,17 @@ export function SelectTools({
       </button>
       <button className="big" onClick={sel.stop}>
         Cancel
+      </button>
+      <button
+        className="big"
+        disabled={!sel.picked.size}
+        onClick={async () => {
+          const ids = [...sel.picked];
+          sel.stop();
+          onMoved(await recheck({ photo_ids: ids }));
+        }}
+      >
+        Re-check
       </button>
       <MoveBar
         ids={[...sel.picked]}

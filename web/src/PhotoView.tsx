@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, basisText, imgUrl, photoList, usePoll, type Face, type PersonRow, type PhotoDetail } from "./api";
+import { api, basisText, imgUrl, photoList, usePoll, type Enrich, type Face, type Pending, type PersonRow, type PhotoDetail, type Shown } from "./api";
+import { DetailsCard } from "./Details";
 import { FaceCrop } from "./Faces";
 import { MoveBar } from "./Move";
 import { CaptionBox, NoteBox } from "./Note";
@@ -18,6 +19,7 @@ function shown(f: Face, rot: number) {
 
 export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [photo, setPhoto] = useState<PhotoDetail | null>(null);
+  const [m3, setM3] = useState<{ shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich }>({ shown: {}, pending: [] });
   const [error, setError] = useState("");
   const [sheetId, setSheetId] = useState<string | null>(null);
   // a face placed by hand where none was detected: tap to place (tap again to move), resize, then name it
@@ -33,8 +35,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const load = useCallback(async () => {
     try {
       // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-      const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null }>("GET", `/api/photos/${id}`);
+      const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich }>("GET", `/api/photos/${id}`);
       setPhoto({ ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi });
+      setM3({ shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich });
       setError("");
     } catch (e) {
       setError(`Could not load this photo (${(e as Error).message})`);
@@ -42,6 +45,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   }, [id]);
   useEffect(() => { load(); }, [load]);
   usePoll(load, 3000, photo?.note_status === "parsing");
+  usePoll(load, 5000, m3.enrich?.status === "queued" || m3.enrich?.status === "running");
 
   // swipe left / right: next / previous photo of the list this one was opened from
   const list = review ? reviewQueue : photoList;
@@ -109,6 +113,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const parts = [`${named} named`, `${unknown} unknown`];
   if (autoN) parts.push(`${autoN} auto-tagged`);
   if (ignored) parts.push(`${ignored} ignored`);
+  const shownCap = m3.shown.caption;
+  const typedCaption = String(photo.assertions.find((a) => a.field === "caption" && a.source === "user")?.value ?? (shownCap?.source === "user" ? shownCap.value : ""));
+  const aiCaption = !typedCaption && shownCap && shownCap.source !== "user" ? String(shownCap.value ?? "") : "";
   const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "auto" ? "auto" : f.status === "ignored" ? "ign" : "unk");
 
   return (
@@ -164,11 +171,13 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       </div>
 
       <CaptionBox
-        key={"caption:" + String(photo.assertions.find((a) => a.field === "caption" && a.source === "user")?.value ?? "")}
+        key={"caption:" + typedCaption + "|" + aiCaption}
         photoId={photo.id}
-        caption={(photo.assertions.find((a) => a.field === "caption" && a.source === "user")?.value as string | undefined) ?? null}
+        caption={typedCaption || null}
+        ai={aiCaption || null}
         onSaved={load}
       />
+      <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} onChanged={load} />
       <p className="counts">{faces.length ? parts.join(" · ") : "No faces found in this photo."}</p>
       {ignored > 0 && (
         <label className="check">

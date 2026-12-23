@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, imgUrl, type ReviewPhoto } from "./api";
+import { api, imgUrl, recheck, type Change, type ReviewPhoto } from "./api";
+import { groupChanges } from "./Details";
 
 /** The order of the last Review list, so "Next photo" can follow it. */
 export let reviewQueue: string[] = [];
@@ -8,6 +9,9 @@ export function Review() {
   const [photos, setPhotos] = useState<ReviewPhoto[] | null>(null);
   const [auto, setAuto] = useState(0);
   const [error, setError] = useState("");
+  const [changes, setChanges] = useState(0);
+  const [stale, setStale] = useState(0);
+  const [note, setNote] = useState("");
 
   useEffect(() => {
     api<{ photos: ReviewPhoto[]; totals: { auto?: number } }>("GET", "/api/review")
@@ -17,6 +21,9 @@ export function Review() {
         setAuto(r.totals?.auto ?? 0);
       })
       .catch((e) => setError(`Could not load the list (${e.message})`));
+    api<{ changes: Change[]; stale: number }>("GET", "/api/changes")
+      .then((r) => { setChanges(groupChanges(r.changes).length); setStale(r.stale); })
+      .catch(() => {});
   }, []);
 
   const left = photos?.reduce((n, p) => n + (p.unidentified_count ?? 0), 0) ?? 0;
@@ -25,6 +32,14 @@ export function Review() {
       <h2>Review</h2>
       <p className="hint">Photos with faces that still need a name. The ones with the most come first.</p>
       <a className="card autolink" href="#/review/auto">{auto ? `${auto} auto-tag${auto === 1 ? "" : "s"} to check →` : "Auto-tags →"}</a>
+      <a className="card autolink" href="#/review/changes">{changes ? `Changes to check (${changes}) →` : "Changes to check →"}</a>
+      {stale > 0 && (
+        <div className="card">
+          <p>{stale} photo{stale === 1 ? " has" : "s have"} new info since {stale === 1 ? "it was" : "they were"} checked.</p>
+          <button className="big primary" onClick={async () => { setNote(await recheck({ stale: true })); setStale(0); }}>Re-check them</button>
+        </div>
+      )}
+      {note && <p className="note">{note}</p>}
       {error && <p className="error">{error}</p>}
       {photos && photos.length > 0 && <p className="sub">{photos.length} photo{photos.length === 1 ? "" : "s"} · {left} face{left === 1 ? "" : "s"} to name</p>}
       {photos && photos.length === 0 && <p className="empty">Everyone is named. Nothing to review.</p>}

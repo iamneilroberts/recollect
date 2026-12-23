@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { imgUrl, setPhotoList, usePoll, type Counts } from "./api";
+import { setPhotoList, usePoll, type Counts, type ListMeta } from "./api";
+import { TileBody } from "./Details";
 import { MoveBar, SelectTools, useSelection } from "./Move";
 
-type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number } & Counts;
+type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number } & Counts & ListMeta;
 type Page = { photos: Photo[]; next: string | null };
 
 export function Gallery() {
@@ -58,13 +59,12 @@ export function Gallery() {
         {photos.map((p) => (
           <button
             key={p.id}
-            className={"cell" + (sel.picked.has(p.id) ? " picked" : "")}
+            className={"cell cap" + (sel.picked.has(p.id) ? " picked" : "")}
             onClick={() => { if (sel.on) return sel.toggle(p.id); setPhotoList(photos.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
             aria-label={sel.on ? "Select photo" : "Open photo"}
             aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
           >
-            <img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" />
-            {!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}
+            <TileBody p={p}>{!!p.unidentified_count && <span className="chip">{p.unidentified_count} ?</span>}</TileBody>
           </button>
         ))}
       </main>

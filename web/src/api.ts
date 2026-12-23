@@ -46,7 +46,7 @@ export type Assertion = { field: string; value: unknown; source: string; locked:
 export let photoList: string[] = [];
 export const setPhotoList = (ids: string[]) => { photoList = ids; };
 
-export type BatchPhoto = ImgInfo & Counts & NoteInfo & { seq: number; back_of: string | null; width?: number; height?: number };
+export type BatchPhoto = ImgInfo & Counts & NoteInfo & ListMeta & { seq: number; back_of: string | null; width?: number; height?: number };
 
 export const imgUrl = (kind: "thumb" | "web", p: ImgInfo) => `/img/${kind}/${p.id}?v=${p.copies_v ?? 1}`;
 
@@ -119,3 +119,24 @@ export function ageLabel(lo: number | null, hi: number | null, birth: number | n
   return a === b ? `age ${a}` : `age ${a}–${b}`;
 }
 export const counts = (p: Counts) => p.unidentified_count ?? 0;
+
+// ---- Enrichment (M3) ----
+export type EnrichStatus = "queued" | "running" | "done" | "failed" | null;
+/** What a grid tile shows under the thumbnail. */
+export type ListMeta = { caption?: string | null; date_label?: string | null; enrich_status?: EnrichStatus };
+/** The value a photo shows for one field, and where it came from. */
+export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: string; confidence: number | null; evidence: string[] | null };
+/** A re-run value held for confirmation. */
+export type Pending = { assertion_id: string; field: string; value: unknown; evidence: string[] | null; current: { value: unknown; source: string } | null };
+export type Change = Pending & { photo_id: string; confidence: number | null; photo: ImgInfo };
+export type Enrich = { status: EnrichStatus; enriched_at: number | null; stale: boolean | number };
+
+/** Queue photos to be checked again by the AI. Returns a line to show. */
+export async function recheck(body: { photo_ids: string[] } | { batch_id: string } | { stale: true }): Promise<string> {
+  try {
+    const r = await api<{ queued: number }>("POST", "/api/enrich", body);
+    return r.queued ? `${r.queued} photo${r.queued === 1 ? "" : "s"} will be checked again when the homelab has time.` : "Nothing to re-check.";
+  } catch (e) {
+    return `Could not start a re-check (${(e as Error).message})`;
+  }
+}
