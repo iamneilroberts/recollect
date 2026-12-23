@@ -6,6 +6,7 @@ import { useSearch } from "./Search";
 import { Blur } from "./Sensitive";
 import { SlideshowButton } from "./Slideshow";
 import { GalleryList } from "./Galleries";
+import { ShareVisitorComments } from "./VisitorComments";
 
 export function Albums() {
   const [albums, setAlbums] = useState<AlbumRow[] | null>(null);
@@ -248,6 +249,7 @@ const shareState = (s: Share) => (s.revoked_at ? "Revoked" : s.expires_at < Date
 export function ShareSheet({ target_type, target_id, title, onClose, readOnly = false }: { target_type: "album" | "photo"; target_id: string; title: string; onClose: () => void; readOnly?: boolean }) {
   const [days, setDays] = useState(30);
   const [download, setDownload] = useState(false);
+  const [comments, setComments] = useState(true);
   const [url, setUrl] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -265,7 +267,7 @@ export function ShareSheet({ target_type, target_id, title, onClose, readOnly = 
     setBusy(true);
     setError("");
     try {
-      const r = await api<{ share: Share; url: string }>("POST", "/api/shares", { target_type, target_id, expires_days: days, allow_download: download });
+      const r = await api<{ share: Share; url: string }>("POST", "/api/shares", { target_type, target_id, expires_days: days, allow_download: download, allow_comments: comments });
       setUrl(r.url);
       setMsg("");
       load();
@@ -321,6 +323,7 @@ export function ShareSheet({ target_type, target_id, title, onClose, readOnly = 
             </div>
             {readOnly ? <p className="sub">Viewers can look, suggest a correction, or take out a photo they're in. No downloads.</p>
               : <label className="check"><input type="checkbox" checked={download} onChange={(e) => setDownload(e.target.checked)} /> Allow download of originals</label>}
+            <label className="check"><input type="checkbox" checked={comments} onChange={(e) => setComments(e.target.checked)} /> Visitors can leave a comment (only the family sees it)</label>
             <p className="sub">Photos with someone who said never, or still waiting for an OK, are left out.</p>
             <button className="big primary" disabled={busy} onClick={create}>{busy ? "Making link…" : "Create link"}</button>
           </div>
@@ -354,6 +357,7 @@ export function ShareSheet({ target_type, target_id, title, onClose, readOnly = 
                       </span>
                     </div>
                     {live && <button className="big danger" onClick={() => revoke(s)}>Revoke</button>}
+                    {(live || s.visitor_comments > 0) && <ShareVisitorComments s={s} live={live} onChanged={load} />}
                   </li>
                 );
               })}

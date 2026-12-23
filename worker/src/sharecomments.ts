@@ -70,7 +70,7 @@ export async function applyVisitorFacts(db: D1Database, commentId: string, hash:
   const facts = priorFields({ ...priors, people });
   const shown = (await shownValues(db, [cm.photo_id])).get(cm.photo_id) ?? {};
   const where = await whereOf(db, cm.photo_id, priors.date_earliest, priors.date_latest);
-  const said = `Visitor ${cm.name} said: "${excerpt(cm.text, 200)}"`;
+  const said = `${cm.name} wrote: "${excerpt(cm.text, 200)}"`;
   const now = Date.now();
   const stmts: D1PreparedStatement[] = [];
   for (const [field, value, evidence] of facts) {

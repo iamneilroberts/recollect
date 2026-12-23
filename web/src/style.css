@@ -594,3 +594,30 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .capture .shot { display:block; max-width:100%; max-height:70vh; margin:0 auto; border-radius:.5rem; }
 .scanner details { margin-top:.5rem; }
 .scanner summary { cursor:pointer; min-height:2.75rem; display:flex; align-items:center; }
+
+/* lane Q: what visitors to a shared link said. A third voice beside pencil (AI) and ink (family): a postmark plum,
+   dotted, so it reads apart from both in color and in shape. */
+:root { --guest:#7a3a6c; --guest-soft:#f3e6ef; }
+@media (prefers-color-scheme: dark) { :root { --guest:#e8a9db; --guest-soft:#36232f; } }
+.src.visitor { border-color:var(--guest); border-style:dotted; border-width:2px; color:var(--guest); background:var(--guest-soft); max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.comments .comment.visitor { border:0; border-left:3px dotted var(--guest); background:var(--guest-soft); border-radius:0 10px 10px 0; padding:.5rem .75rem; margin:.5rem 0; }
+.comment.visitor .row { flex-wrap:wrap; gap:.25rem 1rem; }
+.linkish.danger { color:var(--danger); }
+.vfacts { list-style:none; margin:.35rem 0; padding:0; font-size:.95rem; }
+.vfacts li { padding:.1rem 0; }
+.vfacts li.done { color:var(--muted); }
+.vfacts .dlabel { margin-right:.35rem; }
+.vask { background:var(--bg); border-radius:10px; padding:.5rem .75rem; margin-top:.4rem; }
+.vask p { margin:.2rem 0 .5rem; }
+.vask .row { flex-wrap:wrap; }
+.change.visitor { box-shadow:inset 3px 0 0 var(--guest); }
+.change .src.visitor { display:block; width:fit-content; margin-bottom:.3rem; }
+.shares li { flex-wrap:wrap; }
+.shares li > .vshare { flex:1 1 100%; }
+.vshare .comment.visitor { border-left:3px dotted var(--guest); background:var(--guest-soft); border-radius:0 10px 10px 0; padding:.5rem .75rem; margin:.5rem 0; }
+.vshare .comment.visitor p { margin:.15rem 0; white-space:pre-wrap; }
+.vtoast { display:flex; gap:1rem; align-items:center; justify-content:space-between; width:calc(100% - 2rem); border-radius:14px; }
+.vtoast .linkish { color:inherit; font-weight:700; }
+.todo.shared .tcount { background:var(--guest-soft); color:var(--guest); border:2px dotted var(--guest); }
+.shares .vfacts li { display:block; background:none; padding:.1rem 0; margin:0; border-radius:0; }
+.shares .vfacts .sub { display:inline; }
