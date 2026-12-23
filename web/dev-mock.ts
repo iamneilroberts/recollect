@@ -981,7 +981,7 @@ export function mockApi(): Plugin {
         }
         // ---- help queues (lane I) ----
         {
-          const shown = photos.filter((p) => !p.discarded && !p.back_of);
+          const shown = fronts().filter((p) => !sens.has(p.id)); // the feed and Home counts skip hidden and sensitive photos
           const photoOf = (p: P) => { const x = pub(p); return { id: p.id, copies_v: p.copies_v, rotation: p.rotation, width: x.width, height: x.height }; };
           const accName = (email: string | null) => (email ? pname(logins.find((a) => a.email === email)?.person ?? null) ?? email : null);
           const forMe = (q: Qn) => q.status === "open" && (q.ask_to === ME || (q.ask_to === null && q.asked_by !== ME)) && shown.some((p) => p.id === q.photo_id);

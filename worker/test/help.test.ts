@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import { forgetCounts } from "../src/help";
+import { buildDigest } from "../src/notify";
 import { newId } from "../src/ulid";
 
 const TEAM = "https://test.cloudflareaccess.com";
@@ -88,6 +89,17 @@ describe("attention", () => {
     expect(await cardsOf()).toEqual({ faces: 2, changes: 2, basics: 1, questions: 1 });
   });
 
+  it("hidden and sensitive photos are left out of the counts and the feed", async () => {
+    const shown = await mkPhoto(), hid = await mkPhoto(), sens = await mkPhoto();
+    await E.DB.prepare("UPDATE photos SET hidden_by = ?, hidden_at = 1 WHERE id = ?").bind(NEIL, hid).run();
+    await E.DB.prepare("UPDATE photos SET sensitive_by = ?, sensitive_at = 1 WHERE id = ?").bind(NEIL, sens).run();
+    for (const p of [shown, hid, sens]) await mkFace(p);
+    expect(await cardsOf()).toEqual({ faces: 1, basics: 1 });
+    const { cards } = await get("/api/feed?kind=all");
+    expect(new Set(cards.map((c: any) => c.photo.id))).toEqual(new Set([shown]));
+    expect((await post("/api/questions", { photo_id: hid, text: "Hi?" })).status).toBe(404);
+  });
+
   it("a question to one person counts for them only; a question to everyone counts for all but the asker", async () => {
     const p = await complete();
     expect((await post("/api/questions", { photo_id: p, text: "Who is this next to Grandpa?", to: KAT })).status).toBe(200);
@@ -97,6 +109,8 @@ describe("attention", () => {
     expect(await cardsOf(KAT)).toEqual({ asked: 1 });
     expect(await cardsOf(SAL)).toEqual({ asked: 1 });
     expect(await cardsOf(NEIL)).toEqual({ asked: 1 });
+    expect((await buildDigest(E.DB, SAL, 0))?.text).toContain("1 family question is waiting for you");
+    expect(await buildDigest(E.DB, SAL, Date.now() + 1000)).toBeNull(); // nothing new since then
   });
 });
 

@@ -9,6 +9,7 @@ import { myRequests } from "./egress";
 import { duplicateCount } from "./hygiene";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { shownValues } from "./shown";
+import { notFlagged, notHidden } from "./visibility";
 import { newId } from "./ulid";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -17,8 +18,11 @@ const SKIP_MS = 3 * DAY;
 const MAX_QUESTION = 300;
 const MAX_ANSWER = 500;
 
-/** Photos the help queues show and count. The one place for the hide-in-vault rule (#17): add `AND p.hidden_at IS NULL`. */
-export const VISIBLE = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL";
+const FRONT = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL";
+/** Photos the help feed and Home's counts show: never hidden (#17) or sensitive (#20) ones. */
+export const VISIBLE = `${FRONT} AND ${notFlagged("p")}`;
+/** Photos a question can be asked or answered about (the photo page): not hidden. */
+const SEEN = `${FRONT} AND ${notHidden("p")}`;
 const LIVE = "a.status NOT IN ('superseded','rejected') AND a.pending = 0";
 const lacks = (fields: string) =>
   `NOT EXISTS (SELECT 1 FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = p.id AND a.field IN (${fields}) AND ${LIVE})`;
@@ -35,10 +39,10 @@ const AI_QUESTIONS = `SELECT DISTINCT p.id AS photo_id, q.value AS text, p.batch
        json_each(CASE WHEN json_valid(a.value) AND json_type(a.value) = 'array' THEN a.value ELSE '[]' END) q
   WHERE ${VISIBLE} AND q.type = 'text' AND instr(COALESCE(p.note, ''), 'Q: ' || q.value) = 0`;
 
-/** How many family questions wait on this person (for Home, and for the email digest of #18). */
-export const questionsFor = async (db: D1Database, email: string) =>
-  (await db.prepare(`SELECT COUNT(*) AS n FROM questions q JOIN photos p ON p.id = q.photo_id WHERE ${FOR_ME} AND ${VISIBLE}`)
-    .bind(email).first<{ n: number }>())?.n ?? 0;
+/** How many family questions wait on this person (asked after `since`, if given): for Home and the email digest (#18). */
+export const questionsFor = async (db: D1Database, email: string, since = 0) =>
+  (await db.prepare(`SELECT COUNT(*) AS n FROM questions q JOIN photos p ON p.id = q.photo_id WHERE ${FOR_ME} AND q.created_at > ?2 AND ${VISIBLE}`)
+    .bind(email, since).first<{ n: number }>())?.n ?? 0;
 
 export const helpApi = new Hono<HEnv>();
 
@@ -288,7 +292,7 @@ helpApi.post("/help/log", async (c) => {
 // ---- #10 ask the family ----
 
 const visiblePhoto = (db: D1Database, id: string) =>
-  ID_RE.test(id) ? db.prepare(`SELECT p.id, p.note FROM photos p WHERE p.id = ? AND ${VISIBLE}`).bind(id).first<{ id: string; note: string | null }>() : null;
+  ID_RE.test(id) ? db.prepare(`SELECT p.id, p.note FROM photos p WHERE p.id = ? AND ${SEEN}`).bind(id).first<{ id: string; note: string | null }>() : null;
 
 /** The people a question can go to: every other account, by the name of the person it is linked to. */
 helpApi.get("/questions/recipients", async (c) => {
