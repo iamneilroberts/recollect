@@ -130,8 +130,11 @@ Results are written as assertions (section 4.2). The Worker recomputes the curre
 | `jobs` | kind, status, payload, progress, result, claim token, heartbeat, attempts |
 | `audit_log` | who did what: tags, permission changes, shares, downloads |
 | `stars` | per-user favourite: email, photo (0014, #37). Private to that user; feeds the Starred search filter |
+| `hygiene_dismissed` | place or person pairs a member marked "Not the same" (#38), so they are not suggested again |
 
 Face and image embeddings stay in the homelab SQLite file. They can be recomputed from the originals and the stored face boxes.
+
+Hygiene and bulk apply (#38, #26). Likely duplicate places and people are worked out on each request (`/api/hygiene`, `/api/hygiene/count`); only dismissed pairs are stored. A person merge moves faces (status and confirmer kept), the sign-in link, steward, per-photo sharing choices, requests and notes, and keeps the stricter sharing preference; a face suggestion a person turned down for either is cleared. A bulk apply writes each value as a person's edit (source `user`, locked) where a photo's value is empty, AI or batch; a different person-confirmed value is listed, not replaced, unless the caller names that photo. A person added in bulk is a placed face (`manual = 1`) covering the whole photo (0, 0, 1, 1), so egress, search and counts see it like any tag.
 
 ### 4.2 Assertions
 

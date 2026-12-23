@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, recheck } from "./api";
 import { AlbumBar } from "./Albums";
+import { BulkSheet } from "./Bulk";
 
 /** Pick a batch and move the given photos into it. A back always moves with its front (the server does that). */
 export function MoveBar({ ids, exclude, onDone }: { ids: string[]; exclude?: string; onDone: (note: string) => void }) {
@@ -47,6 +48,8 @@ export function MoveBar({ ids, exclude, onDone }: { ids: string[]; exclude?: str
   );
 }
 
+const TITLES = { details: ["Add details", "Add details to all of them"], album: ["Add to album", "Add to an album"], move: ["Move to batch", "Move to another batch"] };
+
 export function useSelection() {
   const [on, setOn] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -65,11 +68,11 @@ export function useSelection() {
 }
 
 /** The Select button, and while selecting: a bar fixed at the bottom with the count, Select all, Cancel, and
- * Add to album / Move to batch (each opens a small sheet) / Re-check. */
+ * Add details / Add to album / Move to batch (each opens a small sheet) / Re-check. */
 export function SelectTools({
   sel, allIds, exclude, onMoved, children,
 }: { sel: ReturnType<typeof useSelection>; allIds: string[]; exclude?: string; onMoved: (note: string) => void; children?: React.ReactNode }) {
-  const [sheet, setSheet] = useState<"album" | "move" | null>(null);
+  const [sheet, setSheet] = useState<"details" | "album" | "move" | null>(null);
   if (!sel.on)
     return (
       <div className="tools">
@@ -98,6 +101,7 @@ export function SelectTools({
           <button className="big" onClick={() => { setSheet(null); sel.stop(); }}>Cancel</button>
         </div>
         <div className="row acts">
+          <button className="big" disabled={!n} onClick={() => setSheet("details")}>Add details</button>
           <button className="big" disabled={!n} onClick={() => setSheet("album")}>Add to album</button>
           <button className="big" disabled={!n} onClick={() => setSheet("move")}>Move to batch</button>
           <button className="big" disabled={!n} onClick={async () => { sel.stop(); onMoved(await recheck({ photo_ids: ids })); }}>Re-check</button>
@@ -105,15 +109,15 @@ export function SelectTools({
       </div>
       {sheet && (
         <div className="backdrop" onClick={() => setSheet(null)}>
-          <div className="sheet" role="dialog" aria-label={sheet === "album" ? "Add to album" : "Move to batch"} onClick={(e) => e.stopPropagation()}>
+          <div className="sheet" role="dialog" aria-label={TITLES[sheet][0]} onClick={(e) => e.stopPropagation()}>
             <div className="sheet-head">
               <div>
-                <strong>{sheet === "album" ? "Add to an album" : "Move to another batch"}</strong>
+                <strong>{TITLES[sheet][1]}</strong>
                 <p className="sub">{n} photo{n === 1 ? "" : "s"}</p>
               </div>
               <button className="close-x" onClick={() => setSheet(null)} aria-label="Close">×</button>
             </div>
-            {sheet === "album" ? <AlbumBar ids={ids} onDone={done} /> : <MoveBar ids={ids} exclude={exclude} onDone={done} />}
+            {sheet === "details" ? <BulkSheet ids={ids} onDone={done} /> : sheet === "album" ? <AlbumBar ids={ids} onDone={done} /> : <MoveBar ids={ids} exclude={exclude} onDone={done} />}
           </div>
         </div>
       )}

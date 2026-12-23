@@ -321,7 +321,7 @@ export const typed = (v: unknown, end: boolean) => {
 };
 
 /** Existing places or events whose name, other names or town contain `q`. Tapping one links the photo to it. */
-function Picks({ kind, q, current, busy, onPick }: { kind: "place" | "event"; q: string; current?: string | null; busy: boolean; onPick: (id: string) => void }) {
+export function Picks({ kind, q, current, busy, onPick }: { kind: "place" | "event"; q: string; current?: string | null; busy: boolean; onPick: (id: string, label: string) => void }) {
   const [all, setAll] = useState<(Place | Event)[] | null>(null);
   useEffect(() => {
     api<{ places?: Place[]; events?: Event[] }>("GET", `/api/${kind}s`)
@@ -340,7 +340,7 @@ function Picks({ kind, q, current, busy, onPick }: { kind: "place" | "event"; q:
         <ul className="plist">
           {list.slice(0, 6).map((r) => (
             <li key={r.id}>
-              <button type="button" disabled={busy} onClick={() => onPick(r.id)} aria-current={r.id === current || undefined}>
+              <button type="button" disabled={busy} onClick={() => onPick(r.id, label(r))} aria-current={r.id === current || undefined}>
                 <span>
                   <strong>{label(r)}</strong>
                   <span className="sub">{[where(r), plural(r.photo_count, "photo"), r.id === current ? "this photo's now" : ""].filter(Boolean).join(" · ")}</span>
