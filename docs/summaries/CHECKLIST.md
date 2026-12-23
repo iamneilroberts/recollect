@@ -24,7 +24,7 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [x] L restoration (#7) — deployed ccdf3e7, migration 0020, Worker 86e8657b, recollectd restarted
 - [x] K ingest (#6, #32, #4, #5) — deployed 4a19633, migration 0019, Worker fbc97816, recollectd restarted; no GPS in any download
 - [ ] N scanning (#22, #2, #3, #1) — building (scanning); Neil tests at the scanner after
-- [ ] O adjust sliders (Neil's request) + Restore UX fixes — building (adjust)
+- [x] O adjust sliders + Restore UX fixes — deployed
 - [x] #21 multi-tenant — closed as not planned (Neil: "Keep single family")
 
 ## Neil (needs a person)
