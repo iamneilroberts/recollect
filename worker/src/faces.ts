@@ -138,7 +138,8 @@ faceAgent.get("/photos/:id", async (c) => {
 faceAgent.get("/photos/:id/web", async (c) => {
   const id = c.req.param("id");
   if (!ID_RE.test(id)) return c.json({ error: "not found" }, 404);
-  const obj = await c.env.BUCKET.get(`web/${id}.webp`);
+  // with a kept restoration (#7), face finding and the AI read the saved plain copy, not added colors or upscaling
+  const obj = (await c.env.BUCKET.get(`plain/web/${id}.webp`)) ?? (await c.env.BUCKET.get(`web/${id}.webp`));
   if (!obj) return c.json({ error: "not found" }, 404);
   return new Response(obj.body, { headers: { "Content-Type": "image/webp", "Content-Length": String(obj.size) } });
 });

@@ -13,6 +13,7 @@ import { reviewQueue, setReviewQueue } from "./Review";
 import { Blur } from "./Sensitive";
 import { Comments } from "./Comments";
 import { PhotoPets } from "./Pets";
+import { RestoreCard } from "./Restore";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -334,7 +335,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <PrivacyBadges privacy={photo.privacy} />
       <AskFamily id={photo.id} onAnswered={load} />
       <details className="card more">
-        <summary>More: rotate, move, albums, sharing, hide</summary>
+        <summary>More: rotate, restore, move, albums, sharing, hide</summary>
         <button
           className="big"
           onClick={async () => {
@@ -350,6 +351,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           ↻ Rotate
         </button>
         {note && <p className="note">{note}</p>}
+        <RestoreCard id={photo.id} rotation={rot} sensitive={photo.privacy?.sensitive} onChanged={load} />
         <h4>Move this photo to another batch</h4>
         <MoveBar ids={[photo.id]} onDone={setNote} />
         <h4>Add to an album</h4>

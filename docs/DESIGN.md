@@ -106,6 +106,16 @@ Each stage is cheaper than the next, and later stages only get what earlier ones
 
 Results are written as assertions (section 4.2). The Worker recomputes the current best value per field, updates the face counts and review status, and rewrites the photo's sidecar JSON in R2.
 
+### 3.6 Restoration (#7, and #34's reset / re-enhance)
+
+A person picks fixes on one photo (More, Restore); the Worker queues a `restore` job; the homelab downloads the original, crops it exactly like the gallery copies (so face boxes still fit), runs the automatic fixes again (or starts from the plain crop: "reset"), then the chosen fixes in order, and puts a full-size JPEG, web and thumb under `restore/{id}/`. The settings (every threshold and number used) go to `restorations.settings`, so the result can be made again. The app shows a before/after; nothing changes until the person keeps it. Keep saves the plain copies once to `plain/web|thumb/{photo}.webp`, copies the restored ones over `web/` and `thumb/`, sets `photos.restoration_id` and bumps `copies_v`; Undo copies the plain ones back. Face finding and the AI read `plain/web` when it exists, never added colors. The full-size restored copy is a download: same egress check as an original.
+
+- Dust and scratches: pixels far from their 5 x 5 median (6 noise units, at least 20 levels) that form a small speck or a thin long line, filled with OpenCV inpainting (Telea). Capped at 1% of the picture.
+- Fading: a full per-channel levels stretch (1st to 99th percentile), local contrast (CLAHE 1.5) on lightness, and up to 1.35x color for washed-out color prints.
+- Colors (black-and-white photos only, labelled as a guess): the ECCV16 model of Zhang, Isola and Efros (BSD-2-Clause, 129 MB), converted to ONNX without PyTorch by `recollectd/scripts/fetch_colorizer.py` into `/media/storage/recollect/models/colorization/eccv16.onnx` and run with onnxruntime. Only the a/b color channels come from it; lightness is the photo's own. Missing file: the fix is skipped and the person is told.
+- Upscaling: Lanczos 2x (to at most 6000 px) plus a light unsharp mask. No learned model: the installed OpenCV 5.1 has no `dnn_superres` (a contrib module) and no Caffe or TensorFlow importer for the EDSR/ESPCN files.
+- Viewable original: browsers can't show TIFF, so the first in-app Original view of a TIFF queues a `view_copy` job; the homelab writes every pixel (no crop, no fixes) as a quality-92 JPEG to `view/{id}.jpg` and the Worker serves it on `/img/original/:id?view=1` after the same never/deny check.
+
 ## 4. Data model (D1)
 
 ### 4.1 Tables
@@ -145,6 +155,7 @@ Results are written as assertions (section 4.2). The Worker recomputes the curre
 | `people.gedcom_fields` | the fields a family tree file filled, with the value it put there (0021, #11) |
 | `pets`, `photo_pets` | pets and the photos they are tagged on (0021, #13) |
 | `comments`, `reactions` | per-photo comments and emoji reactions (0021, #16), in the vault only |
+| `restorations` | restoration requests (0020, #7): photo, fixes asked for, status (working, ready, failed, kept, dropped), settings for making it again, size, job. `photos.restoration_id` is the kept one; `photos.view_copy` marks a viewable copy of a TIFF original |
 
 Face and image embeddings stay in the homelab SQLite file. They can be recomputed from the originals and the stored face boxes.
 
@@ -233,6 +244,9 @@ web/{photo_id}.webp                  work/{photo_id}/       analysis copies
 thumb/{photo_id}.webp                state.db               embeddings, hashes, cache
 sidecar/{photo_id}.json
 incoming/{upload_id}.{ext}
+restore/{restoration_id}/full.jpg|web.webp|thumb.webp
+plain/web|thumb/{photo_id}.webp      the plain copies while a restoration is kept
+view/{photo_id}.jpg                  viewable copy of a TIFF original
 ```
 
 - The original is stored exactly as scanned. A local original is deleted only after the R2 copy's checksum is verified.
