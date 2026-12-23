@@ -25,9 +25,16 @@ _Updated: 2026-12-22 — main; M3 and M4 deployed, M5 building_
 ## UI review follow-ups (docs/summaries/ui-review-2026-12-22.md)
 - [x] #3 swipe blanking, clipped review badges, gallery search margin (2026-12-22)
 - [ ] After M5's app part: top-5 #1 (eye toggle + name chips; NOT auto-on boxes), #2 (photo view order, More section, folded empty fields; accept-all needs a scope check), #4 (bottom tab bar), #5 (Review as one to-do list)
-- [ ] After M5's app part: answer AI questions in place on the Details card (override 2026-12-22, ~45 min, web only: Answer → note "Q: … A: …" → parse)
+- [x] Answer AI questions in place (built 2026-12-22, 62a83f3 + bd34694)
+- [ ] (was) After M5's app part: answer AI questions in place on the Details card (override 2026-12-22, ~45 min, web only: Answer → note "Q: … A: …" → parse)
 - [x] Smaller polish items 1–10 built 2026-12-22 (f106b8f, c2f5f5b)
 
 ## Housekeeping
 - [ ] Remove merged worktrees and branches: m1-batches, move-photos, m2-people, rotate-any, photo-notes, tag-box, auto-tag
 - [ ] Write M1 and M2 done summaries
+
+## M5 status 2026-12-22
+- [x] Server + homelab built, reviewed, fixed (36507c0, d5ad376)
+- [x] Web built (56c51d2), merged to main, final review fixes (bd34694)
+- [ ] Deploy (needs Neil): backup D1 → dry-run 0010 on it → apply 0010 → deploy Worker → restart recollectd → check counts
+- [ ] Neil to decide: limit place/event merge, edit and note apply to admins? (SPEC §2 lists 'manage people and places' under archivist)
