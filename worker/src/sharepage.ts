@@ -8,7 +8,7 @@ import { audit, checkEgress } from "./egress";
 import { sha256Hex } from "./priors";
 import { withListFields } from "./shown";
 import { photoYears } from "./faces";
-import { addSuggestion, MAX_SUGGESTION, requestTakedown } from "./galleries";
+import { addSuggestion, MAX_OPEN_SUGGESTIONS, MAX_SUGGESTION, openSuggestions, requestTakedown } from "./galleries";
 import { originalResponse } from "./viewing";
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -17,6 +17,7 @@ export const RATE_LIMIT = 600; // requests per minute per token and IP (a 500-ph
 // per IP over all tokens, checked before the token lookup so a flood of made-up tokens is limited too;
 // above RATE_LIMIT so one big album still loads
 export const IP_RATE_LIMIT = 1200;
+export const POST_RATE_LIMIT = 10; // gallery form posts (suggestions, take-outs) per minute per IP
 let prunedMinute = 0; // per isolate: old counters are pruned at most once a minute
 
 /** Counts one request against a key for this minute; returns the count so far. */
@@ -242,6 +243,9 @@ async function galleryPost(c: any): Promise<{ s: Share; photo: string; form: Rec
   const s = await open(c);
   if (s instanceof Response) return s;
   if (!s || !isGallery(s)) return notFound(c);
+  const minute = Math.floor(Date.now() / 60_000);
+  if ((await hit(c.env.DB, await sha256Hex(`post|${c.req.header("CF-Connecting-IP") ?? ""}`), minute)) > POST_RATE_LIMIT)
+    return c.html(page("Please wait", `<header><h1>Please wait a minute</h1></header><p class="empty">Too many sent from here just now. Try again shortly.</p>`), 429, { "Retry-After": "60" });
   const form = await c.req.parseBody().catch(() => ({}));
   const photo = typeof form.photo_id === "string" ? form.photo_id : "";
   if (!ID_RE.test(photo) || !(await inTarget(c.env.DB, s.target_type, s.target_id, photo))) return notFound(c);
@@ -252,6 +256,8 @@ publicShares.post("/:token/suggest", async (c) => {
   const r = await galleryPost(c);
   if (r instanceof Response) return r;
   const text = typeof r.form.text === "string" ? r.form.text.trim().slice(0, MAX_SUGGESTION) : "";
+  if (text && (await openSuggestions(c.env.DB, r.s.target_id.slice(8))) >= MAX_OPEN_SUGGESTIONS)
+    return c.html(page("Thank you", `<header><h1>Thank you</h1></header><p class="empty">The family has many suggestions to look at already. Please try again in a few days.</p>`), 429);
   if (text) await addSuggestion(c.env.DB, r.s.target_id.slice(8), r.photo, r.s.id, text);
   return c.redirect(`/s/${c.req.param("token")}?done=suggested`, 303);
 });

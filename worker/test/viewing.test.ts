@@ -5,6 +5,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import { newId } from "../src/ulid";
+import { POST_RATE_LIMIT } from "../src/sharepage";
+import { MAX_OPEN_SUGGESTIONS } from "../src/galleries";
 
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
@@ -230,5 +232,68 @@ describe("#14 timeline and map", () => {
     expect((await getJ("/api/map")).places).toMatchObject([{ id: pl.id, lat: 30.55, lon: -88.17, photo_count: 0 }]);
     expect((await send("PUT", `/api/places/${pl.id}/position`, { lat: null, lon: null })).status).toBe(200);
     expect((await getJ("/api/map")).places).toEqual([]);
+  });
+});
+
+describe("lane J review fixes", () => {
+  const mkGallery = async (q: string) => ((await (await send("POST", "/api/galleries", { title: q, filters: { q } })).json()) as any).gallery.id as string;
+  const form = (path: string, body: Record<string, string>, ip = "1.2.3.4") =>
+    call(path, { method: "POST", body: new URLSearchParams(body), headers: { "CF-Connecting-IP": ip } });
+
+  it("one gallery image is checked without scanning the library", async () => {
+    const a = await photo({ caption: "garden" });
+    for (let i = 0; i < 3; i++) await photo({ caption: "garden more" });
+    const s = await share(`gallery:${await mkGallery("garden")}`);
+    const sql: string[] = [];
+    const DB = new Proxy(E.DB, { get: (t, k) => (k === "prepare" ? (q: string) => { sql.push(q); return t.prepare(q); } : typeof t[k] === "function" ? t[k].bind(t) : t[k]) });
+    const res = await app.fetch(new Request(`https://x.test${s.path}/img/thumb/${a}`), { ...E, DB });
+    expect(res.status).toBe(200);
+    const scans = sql.filter((q) => q.includes("FROM photos p LEFT JOIN batches b"));
+    expect(scans.length).toBe(1);
+    expect(scans[0]).toContain("p.id IN (SELECT value FROM json_each(?))");
+    expect(sql.filter((q) => q.includes("FROM faces f JOIN people pe")).every((q) => q.includes("json_each"))).toBe(true);
+  });
+
+  it("suggestions are capped per gallery, and form posts per IP", async () => {
+    const a = await photo({ caption: "harbor" });
+    const g = await mkGallery("harbor");
+    const s = await share(`gallery:${g}`);
+    await E.DB.batch(Array.from({ length: MAX_OPEN_SUGGESTIONS }, () =>
+      E.DB.prepare("INSERT INTO viewer_suggestions (id, gallery_id, photo_id, text, status, created_at) VALUES (?, ?, ?, 'x', 'open', 0)").bind(newId(), g, a)));
+    expect((await form(`${s.path}/suggest`, { photo_id: a, text: "one more" })).status).toBe(429);
+    expect((await form(`${s.path}/remove`, { photo_id: a }, "5.5.5.5")).status).toBe(303);
+    await E.DB.exec("DELETE FROM viewer_suggestions; DELETE FROM gallery_takedowns;");
+    const statuses = [];
+    for (let i = 0; i < POST_RATE_LIMIT + 1; i++) statuses.push((await form(`${s.path}/suggest`, { photo_id: a, text: "x" }, "9.9.9.9")).status);
+    expect(statuses).toEqual([...Array(POST_RATE_LIMIT).fill(303), 429]);
+  });
+
+  it("a takedown request twice for the same photo makes one request and one audit entry", async () => {
+    const a = await photo({ caption: "dock" });
+    const s = await share(`gallery:${await mkGallery("dock")}`);
+    const { requestTakedown } = await import("../src/galleries");
+    const g = s.share.target_id.slice(8);
+    await requestTakedown(E.DB, g, a, s.share.id, null);
+    await requestTakedown(E.DB, g, a, s.share.id, null);
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM gallery_takedowns").first()).n).toBe(1);
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'takedown_request'").first()).n).toBe(1);
+  });
+
+  it("only the maker or an admin can change a gallery", async () => {
+    const g = await mkGallery("lake");
+    await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('m@example.com', 'member', 0)").run();
+    const m = { "Cf-Access-Jwt-Assertion": await jwt({ email: "m@example.com" }), "Content-Type": "application/json" };
+    expect((await call(`/api/galleries/${g}`, { method: "PATCH", headers: m, body: JSON.stringify({ title: "Mine now" }) })).status).toBe(403);
+    expect((await send("PATCH", `/api/galleries/${g}`, { title: "Lakes" })).status).toBe(200);
+  });
+
+  it("details too big for one JPEG segment: the plain original is served, not an error", async () => {
+    const id = await photo({ ext: "jpg", bytes: JPEG });
+    await E.DB.prepare(
+      "INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, 'description', ?, 'user', 'accepted', 1, 0)",
+    ).bind(id, JSON.stringify("x".repeat(70_000))).run();
+    const res = await get(`/img/original/${id}`);
+    expect(res.status).toBe(200);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(JPEG);
   });
 });

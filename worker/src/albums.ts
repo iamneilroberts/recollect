@@ -53,7 +53,7 @@ export async function targetPhotoIds(db: D1Database, type: string, id: string): 
 /** Whether a photo is (still) in a share target. */
 export async function inTarget(db: D1Database, type: string, id: string, photoId: string): Promise<boolean> {
   if (type === "photo") return id === photoId && (await targetPhotoIds(db, "photo", id)) !== null;
-  if (id.startsWith("gallery:")) return !!(await galleryPhotoIds(db, id.slice(8)))?.includes(photoId);
+  if (id.startsWith("gallery:")) return !!(await galleryPhotoIds(db, id.slice(8), [photoId]))?.length;
   const row = id.startsWith("batch:")
     ? await db.prepare(`SELECT 1 AS x FROM photos p WHERE p.id = ? AND p.batch_id = ? AND ${FRONT}`).bind(photoId, id.slice(6)).first()
     : await db.prepare(`SELECT 1 AS x FROM album_photos ap JOIN photos p ON p.id = ap.photo_id WHERE ap.album_id = ? AND p.id = ? AND ${FRONT}`)

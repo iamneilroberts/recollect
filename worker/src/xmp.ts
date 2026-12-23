@@ -118,7 +118,8 @@ export async function withXmp(bucket: R2Bucket, key: string, ext: string, xmp: s
   const head = new Uint8Array(await headObj.arrayBuffer());
   const pt = e === "jpg" ? jpegInsertPoint(head) : pngInsertPoint(head);
   if (pt === null || pt > headObj.size) return null;
-  const insert = e === "jpg" ? jpegXmpSegment(xmp) : pngXmpChunk(xmp);
+  let insert: Uint8Array;
+  try { insert = e === "jpg" ? jpegXmpSegment(xmp) : pngXmpChunk(xmp); } catch { return null; } // too big for one segment: plain original
   const prefix = cat(head.subarray(0, pt), insert);
   let rest: ReadableStreamDefaultReader<Uint8Array> | null = null;
   const body = new ReadableStream<Uint8Array>({

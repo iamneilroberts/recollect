@@ -32,8 +32,11 @@ export function parseFilters(f: Record<string, unknown>): Filters | null {
   return { q, starred: on(f.starred), unnamed: on(f.unnamed), person, decade };
 }
 
-/** Front photos matching every filter, newest first (stars are `email`'s); null when there are no filters at all. */
-export async function findPhotos(db: D1Database, f: Filters, email: string) {
+/**
+ * Front photos matching every filter, newest first (stars are `email`'s); null when there are no filters at all.
+ * `only` limits the search to these ids (a gallery checking one photo needs no library scan).
+ */
+export async function findPhotos(db: D1Database, f: Filters, email: string, only?: string[]) {
   const words = (f.q ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 10);
   const { starred, unnamed } = f;
   const person = f.person || null;
@@ -44,6 +47,7 @@ export async function findPhotos(db: D1Database, f: Filters, email: string) {
   if (starred) { where += " AND p.id IN (SELECT photo_id FROM stars WHERE email = ?)"; args.push(email); }
   if (unnamed) where += " AND p.unidentified_count > 0";
   if (person) { where += " AND p.id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status IN ('confirmed','auto'))"; args.push(person); }
+  if (only) { where += " AND p.id IN (SELECT value FROM json_each(?))"; args.push(JSON.stringify(only)); }
   const { results: photos } = await db.prepare(
     `SELECT p.id, p.ready_at, p.rotation, p.copies_v, p.batch_id, p.faces_total, p.identified_count, p.unidentified_count, p.ignored_count,
             p.enrich_status, p.note, b.title AS batch_title
@@ -54,8 +58,8 @@ export async function findPhotos(db: D1Database, f: Filters, email: string) {
   const shown = resolve(await liveAssertions(db, ids, [...TEXT_FIELDS, "date_earliest", "date_latest"]));
   const { results: names } = await db.prepare(
     `SELECT f.photo_id, pe.display_name, pe.full_name, pe.nicknames FROM faces f JOIN people pe ON pe.id = f.person_id
-      WHERE f.status IN ('confirmed','auto','suggested')`,
-  ).all<{ photo_id: string; display_name: string; full_name: string | null; nicknames: string | null }>();
+      WHERE f.status IN ('confirmed','auto','suggested') AND f.photo_id IN (SELECT value FROM json_each(?))`,
+  ).bind(JSON.stringify(ids)).all<{ photo_id: string; display_name: string; full_name: string | null; nicknames: string | null }>();
   const people = new Map<string, string[]>();
   for (const n of names) {
     const l = people.get(n.photo_id) ?? [];

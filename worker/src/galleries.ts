@@ -19,12 +19,12 @@ type GalleryRow = { id: string; title: string; filters: string; created_by: stri
 export const getGallery = (db: D1Database, id: string) =>
   ID_RE.test(id) ? db.prepare("SELECT * FROM galleries WHERE id = ?").bind(id).first<GalleryRow>() : Promise.resolve(null);
 
-/** The gallery's photo ids now (its search, as its maker's stars), less any taken down; null when it is gone. */
-export async function galleryPhotoIds(db: D1Database, id: string): Promise<string[] | null> {
+/** The gallery's photo ids now (its search, as its maker's stars), less any taken down; null when it is gone. `only`: check just these. */
+export async function galleryPhotoIds(db: D1Database, id: string, only?: string[]): Promise<string[] | null> {
   const g = await getGallery(db, id);
   if (!g) return null;
   const f = parseFilters(JSON.parse(g.filters));
-  const hits = f ? await findPhotos(db, f, g.created_by) : null;
+  const hits = f ? await findPhotos(db, f, g.created_by, only) : null;
   if (!hits) return [];
   const { results } = await db.prepare("SELECT photo_id FROM gallery_takedowns WHERE gallery_id = ? AND status != 'restored'")
     .bind(id).all<{ photo_id: string }>();
@@ -32,16 +32,19 @@ export async function galleryPhotoIds(db: D1Database, id: string): Promise<strin
   return hits.map((p) => p.id).filter((p) => !out.has(p)).slice(0, MAX_GALLERY);
 }
 
-/** Takes a photo out of a gallery at once, pending a member's review. Idempotent per open request. */
+/** Takes a photo out of a gallery at once, pending a member's review. Idempotent: one open request per photo. */
 export async function requestTakedown(db: D1Database, galleryId: string, photoId: string, shareId: string, reason: string | null) {
-  await db.batch([
-    db.prepare(
-      `INSERT OR IGNORE INTO gallery_takedowns (id, gallery_id, photo_id, share_id, reason, status, requested_at)
-       VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
-    ).bind(newId(), galleryId, photoId, shareId, reason, Date.now()),
-    audit(db, `share:${shareId}`, "takedown_request", "photo", photoId, { gallery_id: galleryId }),
-  ]);
+  const r = await db.prepare(
+    `INSERT OR IGNORE INTO gallery_takedowns (id, gallery_id, photo_id, share_id, reason, status, requested_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
+  ).bind(newId(), galleryId, photoId, shareId, reason, Date.now()).run();
+  if (r.meta.changes) await audit(db, `share:${shareId}`, "takedown_request", "photo", photoId, { gallery_id: galleryId }).run();
 }
+
+/** At most this many open suggestions per gallery, so a link can't flood the members' review list. */
+export const MAX_OPEN_SUGGESTIONS = 200;
+export const openSuggestions = async (db: D1Database, galleryId: string) =>
+  (await db.prepare("SELECT COUNT(*) AS n FROM viewer_suggestions WHERE gallery_id = ? AND status = 'open'").bind(galleryId).first<{ n: number }>())!.n;
 
 export const addSuggestion = (db: D1Database, galleryId: string, photoId: string, shareId: string, text: string) =>
   db.prepare("INSERT INTO viewer_suggestions (id, gallery_id, photo_id, share_id, text, status, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)")
@@ -120,6 +123,7 @@ galleriesApi.patch("/:id", async (c) => {
   const db = c.env.DB;
   const g = await getGallery(db, c.req.param("id"));
   if (!g) return c.json({ error: "not found" }, 404);
+  if (g.created_by !== c.get("email") && c.get("role") !== "admin") return c.json({ error: "forbidden" }, 403);
   const b: any = await c.req.json().catch(() => null);
   const f = b?.filters === undefined ? undefined : savedFilters(b.filters);
   if (!b || f === null || !(b.title === undefined || validTitle(b.title)) || (b.title === undefined && f === undefined))
