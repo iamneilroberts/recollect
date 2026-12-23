@@ -57,6 +57,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [showFaces, setShowFacesState] = useState(facesOn);
   const setShowFaces = (v: boolean) => { facesOn = v; setShowFacesState(v); };
   const [note, setNote] = useState("");
+  const [noteDirty, setNoteDirty] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [nat, setNatState] = useState<{ w: number; h: number } | null>(() => natural.get(id) ?? null);
   const setNat = (v: { w: number; h: number }) => { natural.set(id, v); setNatState(v); };
@@ -227,7 +228,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         ai={aiCaption || null}
         onSaved={load}
       />
-      <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} onChanged={load} />
+      <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
       <p className="counts">{faces.length ? parts.join(" · ") : "No faces found in this photo."}</p>
       {faces.length > 0 && !review && (
         <label className="check">
@@ -267,7 +268,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         ↻ Rotate
       </button>
       {note && <p className="note">{note}</p>}
-      <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onSaved={load} />
+      <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
       <h4>Move this photo to another batch</h4>
       <MoveBar ids={[photo.id]} onDone={setNote} />
       <h4>Add to an album</h4>

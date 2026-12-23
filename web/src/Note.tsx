@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type Assertion, type NoteInfo } from "./api";
 
 /** One line from the facts read out of a note (source 'user', not locked). */
@@ -16,14 +16,15 @@ function factsText(facts: Assertion[]) {
 }
 
 /** A note about one photo. The homelab reads it into people, place, dates and event for that photo. */
-export function NoteBox({ photoId, note, status, facts, label = "Note about this photo", onEdit, onSaved }: {
+export function NoteBox({ photoId, note, status, facts, label = "Note about this photo", onEdit, onDirty, onSaved }: {
   photoId: string; note: NoteInfo["note"]; status: NoteInfo["note_status"]; facts?: Assertion[];
-  label?: string; onEdit?: () => void; onSaved: () => void;
+  label?: string; onEdit?: () => void; onDirty?: (dirty: boolean) => void; onSaved: () => void;
 }) {
   const [text, setText] = useState(note ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const dirty = text.trim() !== (note ?? "");
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   const read = facts ? factsText(facts.filter((a) => a.source === "user" && !a.locked)) : "";
 
   async function save() {

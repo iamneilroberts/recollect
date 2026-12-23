@@ -189,8 +189,8 @@ export function TileBody({ p, children }: { p: ImgInfo & ListMeta; children?: Re
 }
 
 /** The Details card on the photo view: every enriched field with its source, editable, plus changes waiting for a yes. */
-export function DetailsCard({ id, shown, pending, enrich, note, onChanged }: {
-  id: string; shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; note?: string | null; onChanged: () => void | Promise<void>;
+export function DetailsCard({ id, shown, pending, enrich, note, noteDirty, onChanged }: {
+  id: string; shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; note?: string | null; noteDirty?: boolean; onChanged: () => void | Promise<void>;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -256,7 +256,7 @@ export function DetailsCard({ id, shown, pending, enrich, note, onChanged }: {
         const s = view(r.key);
         const text = fmt(r.key, s?.value);
         if (r.key === "open_questions")
-          return <Questions key={r.key} id={id} s={s} note={note ?? ""} onSaved={onChanged} />;
+          return <Questions key={r.key} id={id} s={s} note={note ?? ""} noteDirty={!!noteDirty} onSaved={onChanged} />;
         if (editing === r.key)
           return (
             <Editor key={r.key} row={r} value={s?.value} refId={s?.ref_id} busy={busy} onSave={(v) => save(r.key, v)}
@@ -424,7 +424,7 @@ function Editor({ row, value, refId, busy, onSave, onPick, onCancel }: {
 
 /** The AI's questions about a photo, each answerable in place. An answer is added to the photo's note as
  *  "Q: … A: …" (the note reader turns it into facts a person confirmed); answered questions are hidden. */
-function Questions({ id, s, note, onSaved }: { id: string; s?: Shown; note: string; onSaved: () => void | Promise<void> }) {
+function Questions({ id, s, note, noteDirty, onSaved }: { id: string; s?: Shown; note: string; noteDirty: boolean; onSaved: () => void | Promise<void> }) {
   const qs = (Array.isArray(s?.value) ? (s!.value as unknown[]) : []).map(String).filter((q) => q && !note.includes(`Q: ${q}`));
   const [open, setOpen] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -457,15 +457,16 @@ function Questions({ id, s, note, onSaved }: { id: string; s?: Shown; note: stri
               <>
                 <textarea rows={2} maxLength={500} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Your answer" />
                 <div className="row">
-                  <button className="big primary" disabled={busy || !text.trim()} onClick={() => save(q)}>{busy ? "Saving…" : "Save answer"}</button>
+                  <button className="big primary" disabled={busy || !text.trim() || noteDirty} onClick={() => save(q)}>{busy ? "Saving…" : "Save answer"}</button>
                   <button className="big" disabled={busy} onClick={() => { setOpen(null); setText(""); setErr(""); }}>Cancel</button>
                 </div>
               </>
             ) : (
-              <button className="big" onClick={() => { setOpen(q); setText(""); setErr(""); }}>Answer</button>
+              <button className="big" disabled={noteDirty} onClick={() => { setOpen(q); setText(""); setErr(""); }}>Answer</button>
             )}
           </div>
         ))}
+        {noteDirty && <p className="sub">Save the note below first, then answer.</p>}
         {err && <p className="error">{err}</p>}
       </div>
       {s && <Src s={s} />}

@@ -18,7 +18,8 @@ export function RecordTabs({ cur }: { cur: "people" | "places" | "events" }) {
 
 const Proposed = () => <span className="src ai">AI made</span>;
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
-const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
+// the server takes at most 20 other names of up to 200 characters each
+const list = (s: string) => s.split(",").map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 20);
 
 // ---- lists ----
 

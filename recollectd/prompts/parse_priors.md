@@ -11,4 +11,5 @@ Rules:
 - place.name is the place as the context describes it; fill city, state, country only when the context states or directly implies them (country "US" for a US state). Use null for any unknown part.
 - event is a short phrase only if the context names an event; else null.
 - Anything unknown is null (people: an empty list).
+- A line "Q: … A: …" is a question the app asked and a person's answer. Take facts only from the answer, reading it in light of the question. A "no" or "neither" answer rules out what the question guessed. Never take a name, place or date from the question alone.
 - evidence: for each of people, place, dates, event that you filled in, quote the words of the context that support it; use null for ones you left empty.
