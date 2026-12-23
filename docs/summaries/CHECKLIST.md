@@ -1,12 +1,12 @@
 # Checklist: backlog
 
-_Updated: 2026-12-22 — main; MVP lock ended; Neil authorized push+deploy without asking and set the order to "most logical grouping" (plan: docs/summaries/backlog-waves.md)_
+_Updated: 2026-12-22 23:52 — main; wave 1: D deployed, A and B in review, C building. Plan: docs/summaries/backlog-waves.md_
 
 ## Wave 1 (parallel lanes)
-- [ ] A faces: #9 unknown-face groups
-- [ ] B hygiene: #38 place/person hygiene + #26 bulk-apply
+- [ ] A faces: #9 unknown-face groups — built (faces-groups 4621831), in review
+- [ ] B hygiene: #38 + #26 — built (hygiene-bulk 3f47bc3), in review
 - [ ] C upload: #23 MR remote upload + #24 folder watcher
-- [ ] D viewer: UI #1, UI #2, #34 original/enhanced, #37 star + filter chips
+- [x] D viewer: UI #1, UI #2, #34, #37 — deployed 0f80ca6, Worker a5f24f87, migration 0014 (follow-up: TIFF originals need a viewable rendition on the homelab)
 - [ ] Review, merge, deploy wave 1
 
 ## Wave 2: home and navigation
