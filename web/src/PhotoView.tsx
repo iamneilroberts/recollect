@@ -17,6 +17,9 @@ function shown(f: Face, rot: number) {
   return { left: Math.min(...xs), right: Math.max(...xs), bottom: Math.max(...ys) };
 }
 
+/** Face boxes stay hidden unless asked for; the choice holds while swiping between photos (until reload). */
+let facesOn = false;
+
 export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [photo, setPhoto] = useState<PhotoDetail | null>(null);
   const [m3, setM3] = useState<{ shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich }>({ shown: {}, pending: [] });
@@ -27,6 +30,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [draft, setDraft] = useState<Box | null>(null);
   const [draftOpen, setDraftOpen] = useState(false);
   const [showIgnored, setShowIgnored] = useState(false);
+  const [showFaces, setShowFacesState] = useState(facesOn);
+  const setShowFaces = (v: boolean) => { facesOn = v; setShowFacesState(v); };
   const [note, setNote] = useState("");
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
   const [area, setArea] = useState({ w: 0, h: 0 });
@@ -116,6 +121,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const shownCap = m3.shown.caption;
   const typedCaption = String(photo.assertions.find((a) => a.field === "caption" && a.source === "user")?.value ?? (shownCap?.source === "user" ? shownCap.value : ""));
   const aiCaption = !typedCaption && shownCap && shownCap.source !== "user" ? String(shownCap.value ?? "") : "";
+  const boxes = showFaces || review || placing; // the face review queue and tagging always show them
   const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "auto" ? "auto" : f.status === "ignored" ? "ign" : "unk");
 
   return (
@@ -146,7 +152,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing ? placeAt : undefined}>
           <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
             <img src={imgUrl("web", photo)} alt="" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
-            {visible.map((f) => (
+            {boxes && visible.map((f) => (
               <button
                 key={f.id}
                 className={"fbox " + cls(f)}
@@ -157,7 +163,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             ))}
             {draft && <div className="fbox draft" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.w * 100}%`, height: `${draft.h * 100}%` }} />}
           </div>
-          {visible.map((f) => {
+          {boxes && visible.map((f) => {
             const text = f.status === "confirmed" ? f.person_name : f.status === "suggested" ? `${f.person_name ?? ""}?` : f.status === "auto" ? `${f.person_name ?? ""} · auto` : f.status === "ignored" ? "ignored" : "";
             if (!text) return null;
             const b = shown(f, rot);
@@ -179,7 +185,12 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       />
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} onChanged={load} />
       <p className="counts">{faces.length ? parts.join(" · ") : "No faces found in this photo."}</p>
-      {ignored > 0 && (
+      {faces.length > 0 && !review && (
+        <label className="check">
+          <input type="checkbox" checked={showFaces} onChange={(e) => setShowFaces(e.target.checked)} /> Show face boxes
+        </label>
+      )}
+      {boxes && ignored > 0 && (
         <label className="check">
           <input type="checkbox" checked={showIgnored} onChange={(e) => setShowIgnored(e.target.checked)} /> Show ignored
         </label>
