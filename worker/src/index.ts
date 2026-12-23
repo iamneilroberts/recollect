@@ -10,6 +10,7 @@ import { jobs } from "./jobs";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { egressApi, sharesApi } from "./shares";
 import { search } from "./search";
+import { isStarred, starsApi } from "./stars";
 import { recordsApi } from "./records";
 import { notesAgent, notesApi } from "./remember";
 import { publicShares } from "./sharepage";
@@ -62,6 +63,7 @@ app.route("/agent", enrichAgent);
 app.route("/api", enrichApi);
 app.route("/api/albums", albums);
 app.route("/api", search);
+app.route("/api", starsApi);
 app.route("/api/shares", sharesApi);
 app.route("/api", egressApi);
 app.route("/api", recordsApi);
@@ -283,7 +285,8 @@ app.get("/api/photos/:id", async (c) => {
   ).bind(id).all<any>();
   const faces = faceRows.map((f) => ({ ...f, match_basis: f.match_basis ? JSON.parse(f.match_basis) : null }));
   const years = (await photoYears(c.env.DB, [id])).get(id);
-  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, ...(await enrichDetail(c.env.DB, id)) });
+  const starred = await isStarred(c.env.DB, c.get("email"), id);
+  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, starred, ...(await enrichDetail(c.env.DB, id)) });
 });
 
 app.patch("/api/photos/:id", async (c) => {
