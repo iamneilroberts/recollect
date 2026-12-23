@@ -46,12 +46,15 @@ const CSS = `*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-
 header{padding:16px}h1{margin:0;font-size:1.25rem;font-weight:600}p.empty{padding:0 16px;color:#aaa}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:4px;padding:0 4px 16px}
 .tile{display:block;aspect-ratio:1;overflow:hidden;background:#222}.tile img{width:100%;height:100%;object-fit:cover;display:block}
-.lb{display:none;position:fixed;inset:0;background:#000;flex-direction:column;align-items:center;justify-content:center;z-index:1}
-.lb:target{display:flex}.lb .bg{position:absolute;inset:0}
+.viewer{display:none;position:fixed;inset:0;background:#000;z-index:1}.viewer:has(.slide:target){display:block}
+.strip{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior:contain;scrollbar-width:none}
+.strip::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100%;height:100%;scroll-snap-align:center;scroll-snap-stop:always;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.count{color:#999;font-size:.85rem}
 figure{margin:0;display:flex;flex-direction:column;align-items:center;max-width:100vw;pointer-events:none}
 figure img{max-width:100vw;max-height:80vh;object-fit:contain}.r90 figure img,.r270 figure img{max-width:80vh;max-height:100vw}
 figcaption{padding:12px 16px;text-align:center;color:#ddd}figcaption small{display:block;color:#999}
-nav{position:relative;display:flex;gap:24px;padding:8px}nav a{color:#9cf;text-decoration:none;font-size:1.1rem}
+nav{position:relative;display:flex;align-items:center;gap:8px;padding:8px}nav a{color:#9cf;text-decoration:none;font-size:1.1rem;padding:10px 14px}nav a[aria-label]{font-size:1.6rem;line-height:1}
 .r90 img{transform:rotate(90deg)}.r180 img{transform:rotate(180deg)}.r270 img{transform:rotate(270deg)}
 .single{display:flex;flex-direction:column;align-items:center}.single img{max-width:100vw;max-height:85vh}
 .single.r90 img,.single.r270 img{max-width:85vh;max-height:100vw}footer{padding:16px;color:#777;font-size:.8rem;text-align:center}`;
@@ -115,13 +118,17 @@ publicShares.get("/:token", async (c) => {
       `<nav>${download(p.id)}</nav></div>`));
   }
   const grid = photos.map((p) => `<a class="tile${rot(p.rotation)}" href="#p-${p.id}"><img src="${base}/thumb/${p.id}" alt="${alt(p)}" loading="lazy"></a>`).join("");
-  const boxes = photos.map((p, i) => {
+  // One full-screen strip of slides: swipe left/right scrolls it (CSS scroll snap, no script; the CSP allows none).
+  // Tapping a tile targets its slide, which opens the viewer and scrolls the strip to it.
+  const slides = photos.map((p, i) => {
     const prev = photos[i - 1], next = photos[i + 1];
-    return `<div class="lb${rot(p.rotation)}" id="p-${p.id}"><a class="bg" href="#" aria-label="Close"></a>` +
+    return `<section class="slide${rot(p.rotation)}" id="p-${p.id}">` +
       `<figure><img src="${base}/web/${p.id}" alt="${alt(p)}" loading="lazy">${caption(p)}</figure>` +
       `<nav>${prev ? `<a href="#p-${prev.id}" aria-label="Previous">&#8249;</a>` : ""}<a href="#">Close</a>${download(p.id)}` +
-      `${next ? `<a href="#p-${next.id}" aria-label="Next">&#8250;</a>` : ""}</nav></div>`;
+      `<span class="count">${i + 1} / ${photos.length}</span>` +
+      `${next ? `<a href="#p-${next.id}" aria-label="Next">&#8250;</a>` : ""}</nav></section>`;
   }).join("");
+  const boxes = `<div class="viewer"><div class="strip">${slides}</div></div>`;
   return c.html(page(title,
     `<header><h1>${esc(title)}</h1></header>` +
     (photos.length ? `<main class="grid">${grid}</main>${boxes}` : `<p class="empty">No photos to show.</p>`) +
