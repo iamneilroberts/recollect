@@ -472,7 +472,7 @@ a.btnlink.primary { background:var(--primary); border-color:var(--primary); colo
 /* privacy: blurred sensitive thumbnails, settings and admin pages */
 .sens { display:contents; }
 .sens.box { display:inline-block; position:relative; flex:none; }
-.sens img { filter:blur(18px); }
+.sens img, .sens canvas { filter:blur(18px); }
 .cthumb { position:relative; }
 .sens-label { position:absolute; inset:auto 4px 4px 4px; text-align:center; font-size:.75rem; padding:.1rem .4rem; border-radius:999px; background:rgba(0,0,0,.7); color:#fff; }
 .priv-badges { display:flex; gap:.4rem; margin:.5rem 0; }
@@ -564,8 +564,8 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .restore .working progress { display:block; width:100%; accent-color:var(--primary); }
 /* Adjust sliders and their live preview */
 /* the preview stays in view while the sliders below it scroll past */
-.adjview { position:sticky; top:0; z-index:2; border-radius:6px; overflow:hidden; background:#000; line-height:0; }
-.adjview canvas { display:block; width:100%; height:auto; max-height:38vh; object-fit:contain; touch-action:pan-y; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.adjview { position:sticky; top:env(safe-area-inset-top, 0px); z-index:2; border-radius:6px; overflow:hidden; background:#000; line-height:0; }
+.adjview canvas { display:block; width:100%; height:auto; max-height:30vh; object-fit:contain; touch-action:pan-y; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 .slider { margin:.15rem 0; }
 .slider .slabel { display:flex; align-items:center; gap:.5rem; }
 .slider .slabel > span:first-child { flex:1; }

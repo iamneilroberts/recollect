@@ -95,7 +95,7 @@ export function RestoreCard({ id, rotation, copiesV, sensitive, onChanged }: { i
               <div className="slabel">
                 <span>{SLIDER_LABELS[k]}</span>
                 <span className="sval">{adj[k] ? (adj[k]! > 0 ? `+${adj[k]}` : adj[k]) : "0"}</span>
-                <button className="chip" disabled={!adj[k]} onClick={() => setAdj({ ...adj, [k]: 0 })}>Reset</button>
+                <button className="chip" aria-label={`Reset ${SLIDER_LABELS[k]}`} disabled={!adj[k]} onClick={() => setAdj({ ...adj, [k]: 0 })}>Reset</button>
               </div>
               <input type="range" min={-100} max={100} step={1} value={adj[k] ?? 0} aria-label={SLIDER_LABELS[k]}
                 onChange={(e) => setAdj({ ...adj, [k]: Number(e.target.value) })} />
