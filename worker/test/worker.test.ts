@@ -2480,3 +2480,43 @@ describe("#40 home: what's new this week", () => {
     expect((await call("/api/home")).status).toBe(401);
   });
 });
+
+describe("search suggestions (issue #1 step 4)", () => {
+  const suggest = async (q: string) => (await apiJson(`/api/search/suggest?q=${encodeURIComponent(q)}`)).suggestions as any[];
+  const tags = (id: string, value: string[]) =>
+    E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, 'tags', ?, 'claude', 'proposed', 0, 0)")
+      .bind(id, JSON.stringify(value)).run();
+
+  it("offers places, events, people and tags by word start then count; each count is what its filter finds, hidden photos left out", async () => {
+    const { ids: [p1, p2, p3] } = await placedBatch({ name: "Lake Morton", city: "Thornton", state: "Arizona", country: "US" }, "1971-01-01", "1971-12-31", 3);
+    const [x] = await mkPhotos(1);
+    await apiJson("/api/places", { name: "Lakewood" }); // no photos: not offered
+    const ev = await apiJson("/api/events", { name: "Lake Morton picnic", date_earliest: "1971-07-04", date_latest: "1971-07-04" });
+    await editField(p1, { field: "event", event_id: ev.id });
+    const warren = await mkPerson("Warren Banks", { notes: "He grew up on Lake Morton" });
+    const blake = await mkPerson("Blake");
+    for (const p of [p1, p2, p3]) await mkFace(p, { status: "confirmed", person_id: warren.id });
+    await mkFace(x, { status: "auto", person_id: blake.id });
+    for (const p of [p1, p2, p3]) await tags(p, ["lake", "dock"]);
+    await tags(x, ["Lake", "Lakeside"]);
+    await E.DB.prepare("UPDATE photos SET hidden_at = 1, hidden_by = 'neil@example.com' WHERE id = ?").bind(p3).run();
+    const s = await suggest("LAK");
+    expect(s.map((x) => [x.kind, x.label, x.count, x.match])).toEqual([
+      ["tag", "lake", 3, undefined],
+      ["place", "Lake Morton", 2, undefined],
+      ["event", "Lake Morton picnic, 1971", 1, undefined],
+      ["tag", "lakeside", 1, undefined],
+      ["person", "Blake", 1, undefined], // inside a word
+      ["person", "Warren Banks", 2, "He grew up on Lake Morton"], // only in their own text
+    ]);
+    for (const x of s) {
+      const qs = x.kind === "tag" ? `tag=${encodeURIComponent(x.label)}` : `${x.kind}=${x.id}`;
+      expect((await apiJson(`/api/search?${qs}`)).total).toBe(x.count);
+    }
+    expect(await suggest("l")).toEqual([]);
+    expect(await suggest("  ")).toEqual([]);
+    expect(await suggest("zzz")).toEqual([]);
+    expect((await call("/api/search/suggest?q=lak")).status).toBe(401);
+    expect((await api("/api/search?place=nope")).status).toBe(400);
+  });
+});
