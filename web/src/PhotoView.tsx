@@ -16,6 +16,7 @@ import { Blur } from "./Sensitive";
 import { Comments } from "./Comments";
 import { PhotoPets } from "./Pets";
 import { RestoreCard } from "./Restore";
+import { MiniMap, useZoom, ZoomPill } from "./Zoom";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -44,13 +45,18 @@ async function fetchPhoto(id: string): Promise<Loaded> {
   loaded.set(id, v);
   return v;
 }
-function prefetch(id: string) {
-  if (loaded.has(id)) return;
+const inflight = new Set<string>();
+const PHONE = "(max-width: 699px)"; // the phone layout: filmstrip and details sheet (style.css)
+function prefetch(id: string, image = true, done?: () => void) {
+  if (loaded.has(id) || inflight.has(id)) return;
+  inflight.add(id);
   fetchPhoto(id).then((v) => {
+    done?.();
+    if (!image) return;
     const im = new Image();
     im.onload = () => natural.set(id, { w: im.naturalWidth, h: im.naturalHeight });
     im.src = imgUrl("web", v.photo);
-  }).catch(() => {});
+  }).catch(() => {}).finally(() => inflight.delete(id));
 }
 
 export function PhotoView({ id, review }: { id: string; review: boolean }) {
@@ -68,6 +74,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [note, setNote] = useState("");
   const [noteDirty, setNoteDirty] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [full, setFull] = useState(false); // phones: the details sheet pulled up over the photo
+  const more = useRef<HTMLDetailsElement>(null);
+  const zoom = useZoom();
   const [nat, setNatState] = useState<{ w: number; h: number } | null>(() => natural.get(id) ?? null);
   const setNat = (v: { w: number; h: number }) => { natural.set(id, v); setNatState(v); };
   const [area, setArea] = useState({ w: 0, h: 0 });
@@ -99,7 +108,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const at = list.indexOf(id);
   useEffect(() => {
     if (!photo || at < 0) return;
-    for (const n of [list[at + 1], list[at - 1]]) if (n) prefetch(n);
+    for (const n of [list[at + 1], list[at - 1]]) if (n) prefetch(n, true, () => relist((k) => k + 1));
+    // the phone filmstrip needs each neighbour's version, rotation and sensitivity before it shows a thumbnail
+    if (matchMedia(PHONE).matches) for (const n of list.slice(Math.max(0, at - 3), at + 4)) prefetch(n, false, () => relist((k) => k + 1));
   }, [photo, at, list]);
   // opened directly (a reload, a link, or a screen that keeps no list): swipe through the review queue, or this photo's batch
   const batchId = photo ? ((photo as { batch_id?: string | null }).batch_id ?? "unsorted") : null;
@@ -115,9 +126,10 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       })
       .catch(() => {});
   }, [id, review, batchId, at]);
+  const goTo = (to: string) => location.replace(`#/photo/${to}${review ? "?review=1" : ""}`);
   const go = (d: number) => {
     const to = at >= 0 ? list[at + d] : undefined;
-    if (to) location.replace(`#/photo/${to}${review ? "?review=1" : ""}`);
+    if (to) goTo(to);
   };
   const touch = useRef<{ x: number; y: number } | null>(null);
   useKeys({ ArrowRight: () => go(1), ArrowLeft: () => go(-1) }); // desktop: same as a swipe
@@ -221,6 +233,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const aiCaption = !typedCaption && shownCap && shownCap.source !== "user" ? String(shownCap.value ?? "") : "";
   const boxes = showFaces || review || placing; // the face review queue and tagging always show them
   const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "auto" ? "auto" : f.status === "ignored" ? "ign" : "unk");
+  const zb = zoom.bind(area.w, area.h, dw * s, dh * s);
+  const mk = 96 / Math.max(dw, dh); // mini-map scale
   const chipText = (f: Face) =>
     f.status === "confirmed" ? `${f.person_name} ✓` : f.status === "suggested" ? `${f.person_name ?? "Someone"}?` : f.status === "auto" ? `${f.person_name} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
 
@@ -230,6 +244,20 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         <a href="#" onClick={(e) => { e.preventDefault(); back(); }}>← Back</a>
         {at >= 0 && list.length > 1 && <span className="sub"> · {at + 1} of {list.length} · swipe for more</span>}
       </p>
+      <div className="pbar">
+        <a href="#" onClick={(e) => { e.preventDefault(); back(); }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+          {review ? "Review" : "Photos"}
+        </a>
+        <span className="ppos">{at >= 0 && list.length > 1 ? `${at + 1} of ${list.length}` : ""}</span>
+        <button className="ptool" onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill={photo.starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z" /></svg>
+        </button>
+        <button className="ptool" aria-label="More: rotate, adjust, restore, move, albums, sharing, hide"
+          onClick={() => { setFull(true); if (more.current) { more.current.open = true; requestAnimationFrame(() => more.current?.scrollIntoView({ block: "start" })); } }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+        </button>
+      </div>
       {error && <p className="error">{error}</p>}
       {review && unknown === 0 && (
         <div className="card">
@@ -241,7 +269,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         className={"stage" + (placing ? " placing" : "")}
         ref={stage}
         style={{ aspectRatio: `${dw} / ${dh}` }}
-        onTouchStart={(e) => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }}
+        {...zoom.handlers}
+        // while zoomed a one-finger drag pans (useZoom), so only a swipe at 1x moves to the next photo
+        onTouchStart={(e) => { touch.current = e.touches.length === 1 && !zoom.zoomed ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }}
         onTouchEnd={(e) => {
           const t = touch.current;
           touch.current = null;
@@ -251,7 +281,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         }}
       >
         <Blur on={photo.privacy?.sensitive}>
-        <div className="stagebox" style={{ width: dw * s, height: dh * s }} onClick={placing && !showOrig ? placeAt : undefined}>
+        <div className="stagebox" style={{ width: dw * s, height: dh * s, ...zb.style }} onClick={placing && !showOrig ? placeAt : undefined}>
           <div className="rotbox" style={{ width: sw * s, height: sh * s, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
             {showOrig && origUrl ? (
               <img src={origUrl} alt="" style={{ objectFit: "contain" }} onError={() => { setShowOrig(false); setOrigMsg("This browser can't show the original file. Showing the enhanced copy."); }} />
@@ -280,8 +310,18 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             );
           })}
         </div>
+        <ZoomPill z={zb.z} onReset={zoom.reset} />
+        {zoom.zoomed ? (
+          <MiniMap w={dw * mk} h={dh * mk} view={zb.view} centreOn={zoom.centreOn}>
+            <div className="rotbox" style={{ width: sw * mk, height: sh * mk, transform: `translate(-50%,-50%) rotate(${rot}deg)` }}>
+              <img src={imgUrl("thumb", photo)} alt="" />
+            </div>
+          </MiniMap>
+        ) : !photo.privacy?.sensitive && (
+          <span className="zhint">{list.length > 1 && at >= 0 ? "Swipe for next · pinch to zoom" : "Pinch to zoom"}</span>
+        )}
         <div className="stagetools">
-          <button className={"tool" + (photo.starred ? " on" : "")} onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
+          <button className={"tool star" + (photo.starred ? " on" : "")} onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
             {photo.starred ? "★" : "☆"}
           </button>
           <button className={"tool wide" + (showOrig ? " on" : "")} onClick={toggleOriginal} disabled={origBusy} aria-pressed={showOrig}
@@ -300,7 +340,23 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         </Blur>
       </div>
       {origMsg && <p className="sub">{origMsg}</p>}
+      {at >= 0 && list.length > 1 && (
+        <nav className="pstrip" aria-label="Photos in this list">
+          {[-3, -2, -1, 0, 1, 2, 3].map((k) => {
+            const n = list[at + k];
+            if (!n) return <span key={k} />;
+            const p = loaded.get(n)?.photo;
+            return (
+              <a key={n} href={`#/photo/${n}${review ? "?review=1" : ""}`} aria-current={k === 0 ? "true" : undefined} aria-label={`Photo ${at + k + 1} of ${list.length}`}
+                onClick={(e) => { e.preventDefault(); if (k) goTo(n); }}>
+                {p && <Blur on={p.privacy?.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" /></Blur>}
+              </a>
+            );
+          })}
+        </nav>
+      )}
 
+      <DetailSheet full={full} setFull={setFull}>
       <CaptionBox
         key={"caption:" + typedCaption + "|" + aiCaption}
         photoId={photo.id}
@@ -317,7 +373,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             {showIgnored ? "Hide ignored" : `${ignored} ignored`}
           </button>
         )}
-        {!placing && <button className="chip" onClick={() => { setShowOrig(false); setPlacing(true); }}>+ Tag someone missed</button>}
+        {!placing && <button className="chip" onClick={() => { setShowOrig(false); setPlacing(true); setFull(false); }}>+ Tag someone missed</button>}
       </div>
       <PhotoPets photoId={photo.id} />
       {placing && (
@@ -339,7 +395,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <CameraLine p={photo} />
       <PrivacyBadges privacy={photo.privacy} />
       <AskFamily id={photo.id} onAnswered={load} />
-      <details className="card more">
+      <details className="card more" ref={more}>
         <summary>More: rotate, adjust, restore, move, albums, sharing, hide</summary>
         <button
           className="big"
@@ -365,6 +421,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         <PhotoSharing key={faces.map((f) => f.id + f.status + f.person_id).join()} id={photo.id} />
         <button className="big primary" onClick={() => setSharing(true)}>Share this photo</button>
       </details>
+      </DetailSheet>
       {sharing && <ShareSheet target_type="photo" target_id={photo.id} title={aiCaption || typedCaption || "A photo"} onClose={() => setSharing(false)} />}
 
       {sheetFace && (
@@ -396,6 +453,45 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
 }
 
 type Box = { x: number; y: number; w: number; h: number };
+
+/** Phones: the details below the photo as a sheet that starts half open; its handle drags (or taps) to full and back.
+ *  On wider screens it is display:contents, so the page reads as before. */
+function DetailSheet({ full, setFull, children }: { full: boolean; setFull: (v: boolean) => void; children: React.ReactNode }) {
+  const drag = useRef<{ y: number; dy: number } | null>(null);
+  const dragged = useRef(false);
+  const [dy, setDy] = useState(0);
+  const end = () => {
+    const d = drag.current;
+    drag.current = null;
+    setDy(0);
+    if (d && d.dy < -40) setFull(true);
+    else if (d && d.dy > 40) setFull(false);
+  };
+  // follow the finger while dragging: a half sheet grows upward, a full one slides down
+  const style = !dy ? undefined : full ? { transform: `translateY(${Math.max(dy, 0)}px)` } : { marginTop: Math.min(dy, 160) };
+  return (
+    <section className={"psheet" + (full ? " full" : "")} aria-label="Details" style={style}>
+      <button
+        className="pgrab" aria-label={full ? "Show less" : "Show more details"} aria-expanded={full}
+        onPointerDown={(e) => { drag.current = { y: e.clientY, dy: 0 }; dragged.current = false; e.currentTarget.setPointerCapture(e.pointerId); }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          d.dy = e.clientY - d.y;
+          if (Math.abs(d.dy) > 8) dragged.current = true;
+          if (dragged.current) setDy(d.dy);
+        }}
+        onPointerUp={end}
+        onPointerCancel={end}
+        // the click a drag ends with is not a tap; a keyboard click (detail 0) always toggles
+        onClick={(e) => { if (dragged.current && e.detail) dragged.current = false; else setFull(!full); }}
+      >
+        <span aria-hidden="true" />
+      </button>
+      {children}
+    </section>
+  );
+}
 
 function FaceSheet({ face, draft, photo, onClose, onChanged }: {
   face: Face; draft?: Box; photo: PhotoDetail; onClose: () => void; onChanged: (keepOpen: boolean) => Promise<void>;
