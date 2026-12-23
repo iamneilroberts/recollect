@@ -3,6 +3,8 @@ import { api, basisText, imgUrl, photoList, setPhotoList, usePoll, type Enrich, 
 import { DetailsCard } from "./Details";
 import { FaceCrop } from "./Faces";
 import { MoveBar } from "./Move";
+import { AlbumBar, ShareSheet } from "./Albums";
+import { PhotoSharing } from "./Sharing";
 import { CaptionBox, NoteBox } from "./Note";
 import { reviewQueue, setReviewQueue } from "./Review";
 
@@ -33,6 +35,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [showFaces, setShowFacesState] = useState(facesOn);
   const setShowFaces = (v: boolean) => { facesOn = v; setShowFacesState(v); };
   const [note, setNote] = useState("");
+  const [sharing, setSharing] = useState(false);
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
   const [area, setArea] = useState({ w: 0, h: 0 });
   const stage = useRef<HTMLDivElement>(null);
@@ -241,6 +244,11 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onSaved={load} />
       <h4>Move this photo to another batch</h4>
       <MoveBar ids={[photo.id]} onDone={setNote} />
+      <h4>Add to an album</h4>
+      <AlbumBar ids={[photo.id]} onDone={setNote} />
+      <PhotoSharing key={faces.map((f) => f.id + f.status + f.person_id).join()} id={photo.id} />
+      <button className="big primary" onClick={() => setSharing(true)}>Share this photo</button>
+      {sharing && <ShareSheet target_type="photo" target_id={photo.id} title={aiCaption || typedCaption || "A photo"} onClose={() => setSharing(false)} />}
 
       {sheetFace && (
         <FaceSheet

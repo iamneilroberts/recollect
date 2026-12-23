@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, recheck } from "./api";
+import { AlbumBar } from "./Albums";
 
 /** Pick a batch and move the given photos into it. A back always moves with its front (the server does that). */
 export function MoveBar({ ids, exclude, onDone }: { ids: string[]; exclude?: string; onDone: (note: string) => void }) {
@@ -99,6 +100,13 @@ export function SelectTools({
       <MoveBar
         ids={[...sel.picked]}
         exclude={exclude}
+        onDone={(note) => {
+          sel.stop();
+          onMoved(note);
+        }}
+      />
+      <AlbumBar
+        ids={[...sel.picked]}
         onDone={(note) => {
           sel.stop();
           onMoved(note);

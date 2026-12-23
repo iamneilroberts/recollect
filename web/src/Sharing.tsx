@@ -1,0 +1,153 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, day, imgUrl, setPhotoList, type EgressPerson, type EgressRequest, type PhotoEgress, type Pref } from "./api";
+
+const PREF: Record<Pref, string> = { allow: "Allow", ask: "Ask me", never: "Never" };
+const STATE = { allowed: "Can be shared", pending: "Waiting for an OK", blocked: "Won't be shared" } as const;
+const said = (p: EgressPerson) =>
+  p.override === "allow" ? "said yes for this photo" : p.override === "deny" ? "said no for this photo"
+  : p.decision === "ask" ? "wants to be asked" : p.decision === "never" ? "never shares" : "allows sharing";
+
+/** Who is in this photo and whether each lets it leave the vault; Allow / Deny for this photo where you may decide. */
+export function PhotoSharing({ id }: { id: string }) {
+  const [e, setE] = useState<PhotoEgress | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<PhotoEgress>("GET", `/api/photos/${id}/egress`).then(setE).catch((x) => setError(`Could not load sharing (${x.message})`));
+  }, [id]);
+
+  async function decide(person_id: string, decision: "allow" | "deny" | null) {
+    setBusy(true);
+    setError("");
+    try {
+      setE(await api<PhotoEgress>("PUT", `/api/photos/${id}/egress`, { person_id, decision }));
+    } catch (x) {
+      setError(`Could not change that (${(x as Error).message})`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!e) return error ? <p className="error">{error}</p> : null;
+  return (
+    <section className="card sharing">
+      <h3>Sharing: {STATE[e.state]}</h3>
+      {e.people.length === 0 && <p className="sub">No one is tagged, so links can show it.</p>}
+      {error && <p className="error">{error}</p>}
+      <ul className="eglist">
+        {e.people.map((p) => (
+          <li key={p.person_id}>
+            <span><strong>{p.name}</strong> <span className="sub">{said(p)}</span></span>
+            {p.can_edit && (
+              <span className="row">
+                <button className={"big" + (p.override === "allow" ? " primary" : "")} disabled={busy} aria-pressed={p.override === "allow"} onClick={() => decide(p.person_id, "allow")}>Allow</button>
+                <button className={"big" + (p.override === "deny" ? " primary" : "")} disabled={busy} aria-pressed={p.override === "deny"} onClick={() => decide(p.person_id, "deny")}>Deny</button>
+                {p.override && <button className="linkish" disabled={busy} onClick={() => decide(p.person_id, null)}>Use their usual setting ({PREF[p.pref]})</button>}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+type PersonEgress = { egress_pref?: Pref | null; effective_pref?: Pref; steward_email?: string | null; can_edit_egress?: boolean };
+
+/** The person page's standing sharing preference, and (admin only) who decides for them. */
+export function PersonSharing({ id, name, p, admin, onSaved }: { id: string; name: string; p: PersonEgress; admin: boolean; onSaved: () => void | Promise<void> }) {
+  const [steward, setSteward] = useState(p.steward_email ?? "");
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  if (!p.can_edit_egress) return null;
+
+  const save = async (body: object, done: string) => {
+    setError("");
+    try {
+      await api("PATCH", `/api/people/${id}`, body);
+      setMsg(done);
+      await onSaved();
+    } catch (x) {
+      setError(`Could not save (${(x as Error).message})`);
+    }
+  };
+  const isDefault = p.egress_pref == null;
+  return (
+    <section className="card">
+      <h3>Sharing</h3>
+      <p className="hint">Can photos of {name} leave the vault in a link or download? "Ask me" holds each photo until someone OKs it.</p>
+      <div className="row prefs">
+        {(Object.keys(PREF) as Pref[]).map((k) => (
+          <button key={k} className={"big" + (p.effective_pref === k ? " primary" : "")} aria-pressed={p.effective_pref === k} onClick={() => save({ egress_pref: k }, "Saved. Links change right away.")}>
+            {PREF[k]}{isDefault && p.effective_pref === k ? " (default)" : ""}
+          </button>
+        ))}
+      </div>
+      {!isDefault && <button className="linkish" onClick={() => save({ egress_pref: null }, "Back to the default.")}>Use the default</button>}
+      {admin && (
+        <form onSubmit={(e) => { e.preventDefault(); save({ steward_email: steward.trim() || null }, "Saved."); }}>
+          <label>Who decides for {name} (the email of someone with an account; empty means an admin)<input type="email" value={steward} onChange={(e) => { setSteward(e.target.value); setMsg(""); }} placeholder="name@example.com" /></label>
+          <button className="big">Save</button>
+        </form>
+      )}
+      {msg && <p className="hint">{msg}</p>}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+/** Photos waiting for your OK before they leave the vault. */
+export function Requests() {
+  const [list, setList] = useState<EgressRequest[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(() => {
+    api<{ requests: EgressRequest[] }>("GET", "/api/requests").then((r) => setList(r.requests)).catch((e) => setError(`Could not load requests (${e.message})`));
+  }, []);
+  useEffect(load, [load]);
+
+  async function decide(r: EgressRequest, decision: "approve" | "deny") {
+    setBusy(r.id);
+    setError("");
+    try {
+      await api("POST", `/api/requests/${r.id}`, { decision });
+      setList((l) => l?.filter((x) => x.id !== r.id) ?? null);
+    } catch (e) {
+      setError(`That did not work (${(e as Error).message})`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <main className="page">
+      <p><a href="#/review">← Review</a></p>
+      <h2>Sharing requests</h2>
+      <p className="hint">Someone tried to share or download these. Each waits for an OK for the person named.</p>
+      {error && <p className="error">{error}</p>}
+      {list && list.length === 0 && <p className="empty">Nothing waiting for you.</p>}
+      <div className="changes" onClickCapture={() => list && setPhotoList(list.map((r) => r.photo.id))}>
+        {list?.map((r) => (
+          <div key={r.id} className="change">
+            <a href={`#/photo/${r.photo.id}`} className="cthumb" aria-label="Open photo">
+              <img src={imgUrl("thumb", r.photo)} style={{ transform: `rotate(${r.photo.rotation}deg)` }} alt="" loading="lazy" />
+            </a>
+            <div className="cbody">
+              <strong>{r.person.name}</strong>
+              <p className="cdiff">
+                {r.requested_by} {r.purpose === "download" ? "wants to download the original" : `shared ${r.share_title ? `"${r.share_title}"` : "a link"}`}
+              </p>
+              <p className="sub">{day(r.created_at)}</p>
+              <div className="row">
+                <button className="big primary" disabled={busy === r.id} onClick={() => decide(r, "approve")}>Approve</button>
+                <button className="big" disabled={busy === r.id} onClick={() => decide(r, "deny")}>Deny</button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </main>
+  );
+}

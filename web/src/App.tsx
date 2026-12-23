@@ -8,6 +8,8 @@ import { AutoTags } from "./AutoTags";
 import { Review } from "./Review";
 import { Changes } from "./Changes";
 import { PhotoView } from "./PhotoView";
+import { Album, Albums } from "./Albums";
+import { Requests } from "./Sharing";
 
 export function App() {
   const [email, setEmail] = useState("");
@@ -21,7 +23,8 @@ export function App() {
   const m = path.match(/^#\/batches\/([^/]+)$/);
   const ph = path.match(/^#\/photo\/([^/]+)$/);
   const pe = path.match(/^#\/people\/([^/]+)$/);
-  const sec = path.startsWith("#/batches") ? "batches" : path.startsWith("#/people") ? "people" : path.startsWith("#/review") ? "review" : "gallery";
+  const al = path.match(/^#\/album\/([^/]+)$/);
+  const sec = path.startsWith("#/album") ? "albums" : path.startsWith("#/batches") ? "batches" : path.startsWith("#/people") ? "people" : path.startsWith("#/review") ? "review" : "gallery";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   return (
@@ -30,6 +33,7 @@ export function App() {
         <h1>Recollect</h1>
         <nav>
           <a href="#/" className={cur("gallery")}>Gallery</a>
+          <a href="#/albums" className={cur("albums")}>Albums</a>
           <a href="#/batches" className={cur("batches")}>Batches</a>
           <a href="#/people" className={cur("people")}>People</a>
           <a href="#/review" className={cur("review")}>Review</a>
@@ -40,6 +44,10 @@ export function App() {
         <PhotoView key={ph[1]} id={decodeURIComponent(ph[1])} review={query.includes("review=1")} />
       ) : pe ? (
         <Person key={pe[1]} id={decodeURIComponent(pe[1])} />
+      ) : al ? (
+        <Album key={al[1]} id={decodeURIComponent(al[1])} />
+      ) : sec === "albums" ? (
+        <Albums />
       ) : m ? (
         <Batch key={m[1]} id={decodeURIComponent(m[1])} />
       ) : sec === "batches" ? (
@@ -48,6 +56,8 @@ export function App() {
         <People />
       ) : path.startsWith("#/review/changes") ? (
         <Changes />
+      ) : path.startsWith("#/review/requests") ? (
+        <Requests />
       ) : path.startsWith("#/review/auto") ? (
         <AutoTags />
       ) : sec === "review" ? (

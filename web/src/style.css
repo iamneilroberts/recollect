@@ -173,3 +173,22 @@ input[type=range] { padding:0; border:0; background:none; }
 .cell.cap { min-width:0; }
 @media (max-width:480px) { .grid { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
 .changes { margin-top:.75rem; }
+
+/* M4: albums and sharing */
+.list.albums a { display:flex; gap:.9rem; align-items:center; }
+.badge.eg { white-space:nowrap; max-width:calc(100% - 8px); overflow:hidden; text-overflow:ellipsis; }
+.badge.eg.blocked { background:#b3472f; }
+.badge.eg.pending { background:#f2b134; color:#2b2723; }
+.movebar .albname { width:auto; flex:1; min-width:8rem; margin:0; min-height:3rem; }
+.shares { list-style:none; margin:0; padding:0; }
+.shares li { display:flex; gap:.75rem; align-items:center; background:var(--card); border-radius:10px; padding:.75rem; margin-bottom:.5rem; }
+.shares li > div { flex:1; min-width:0; }
+.shares li.off { opacity:.6; }
+.shares .sub { display:block; margin:.15rem 0 0; font-size:.85rem; overflow-wrap:anywhere; }
+.sharing h3 { margin-top:0; }
+.eglist { list-style:none; margin:0; padding:0; }
+.eglist li { border-top:1px solid rgba(128,128,128,.25); padding:.6rem 0; }
+.eglist li > span:first-child { display:block; }
+.eglist .row { margin:.4rem 0 0; }
+.prefs .big { flex:1; }
+@media (max-width:480px) { header { padding:.75rem .5rem; } header nav { gap:0; } header nav a { padding:.5rem .55rem; font-size:.95rem; } }
