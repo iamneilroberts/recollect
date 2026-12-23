@@ -1170,7 +1170,7 @@ describe("M3 enrich jobs", () => {
       { name: "Tanya", relation: "daughter", birth_year: 1980, death_year: null },
     ]);
     expect(ctx.photos).toEqual([{
-      id: me, batch_id: b.id, seq: 5, rotation: 0, copies_v: 1, back: { id: back, rotation: 0, copies_v: 1 }, note: "Tanya 1-97",
+      id: me, batch_id: b.id, seq: 5, rotation: 0, copies_v: 1, media: "print", back: { id: back, rotation: 0, copies_v: 1 }, note: "Tanya 1-97",
       known: {
         people: { value: priors.people, source: "batch_context", locked: false },
         place: { value: linkedPlace, source: "batch_context", locked: false },

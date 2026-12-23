@@ -1,11 +1,12 @@
 // Dev-only mock of the Worker API (vite serve with MOCK=1). Never imported by src/, so never in dist.
 import type { Plugin } from "vite";
 
-type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[]; enrich_status?: string | null; enriched_at?: number | null; stale?: boolean; enrichAt?: number };
+type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[]; enrich_status?: string | null; enriched_at?: number | null; stale?: boolean; enrichAt?: number;
+  back_suggest?: string | null; back_auto?: number; camera?: string | null; taken_at?: string | null; gps_lat?: number | null; gps_lon?: number | null }; // lane K
 type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number; ref?: string | null };
 type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number; sugAt?: number };
 type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null; egress_pref?: string | null; steward_email?: string | null };
-type Bt = { id: string; title: string; context: string; physical_source: string | null; priors: any; priors_status: string; created_at: number; parseAt?: number };
+type Bt = { id: string; title: string; context: string; physical_source: string | null; media?: string; priors: any; priors_status: string; created_at: number; parseAt?: number };
 
 export function mockApi(): Plugin {
   const b1priors = { people: [{ name: "Kat", relation: "wife" }], place: { name: "Grandma's house", city: "Thornton", state: "Arizona", country: "US" }, date_earliest: "1972-01-01", date_latest: "1975-12-31", event: "Christmas" };
@@ -50,6 +51,16 @@ export function mockApi(): Plugin {
   addPhoto("unsorted", 1100, 800, true, 270, 2003);
   addPhoto("b1", 800, 1100, false, 0, 1975);
   addPhoto("unsorted", 1100, 800, false, 0, 2015);
+  // lane K (#4, #6): in Grandma's album, scan 3 looks like the back of scan 2 (asked on the batch page), scan 4's back
+  // was paired automatically (undo on its photo page), and scan 6 is a digital photo with camera details
+  addPhoto("b1", 800, 1100, false, 0, 1976); // p7
+  addPhoto("b1", 800, 1100, false, 0, null); // p8: looks like p7's back
+  addPhoto("b1", 800, 1100, false, 0, 1977); // p9
+  addPhoto("b1", 800, 1100, false, 0, null); // p10: p9's back, paired automatically
+  addPhoto("b1", 1100, 800, false, 0, 2009); // p11
+  Object.assign(photos.find((p) => p.id === "p8")!, { back_suggest: "p7" });
+  Object.assign(photos.find((p) => p.id === "p10")!, { back_of: "p9", back_auto: 1 });
+  Object.assign(photos.find((p) => p.id === "p11")!, { camera: "Canon PowerShot A80", taken_at: "2009-07-04T14:03:11", gps_lat: 41.5, gps_lon: -73.26 });
   addFace("p1", 0.3, 0.3, 0.2, "confirmed", "kat");
   addFace("p1", 0.7, 0.5, 0.2);
   addFace("p2", 0.25, 0.5, 0.25, "suggested", "kat", basis(1975, 7));
@@ -355,7 +366,8 @@ export function mockApi(): Plugin {
 
   /** dev only: a restored copy is drawn brighter, with "restored" written on it */
   const restoredSvg = (p: P, kind: string) => svg(p, kind).replace("40% 55%", isBw(p.id) ? "70% 50%" : "65% 58%").replace("</svg>", `<text x="8" y="40%" font-size="24" fill="#fff">restored</text></svg>`);
-  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p), caption: best(p, "caption")?.value ?? null, date_label: dateLabel(p), enrich_status: p.enrich_status ?? null, sensitive: sens.has(p.id) });
+  const pub = (p: P) => ({ id: p.id, ready_at: p.ready_at, width: p.sideways ? p.h : p.w, height: p.sideways ? p.w : p.h, rotation: p.rotation, copies_v: p.copies_v, batch_id: p.batch_id, seq: p.seq, back_of: p.back_of, note: p.note ?? null, note_status: p.note_status ?? null, ...counts(p), caption: best(p, "caption")?.value ?? null, date_label: dateLabel(p), enrich_status: p.enrich_status ?? null, sensitive: sens.has(p.id),
+    back_suggest: p.back_suggest ?? null, back_auto: p.back_auto ?? 0, camera: p.camera ?? null, taken_at: p.taken_at ?? null, gps_lat: p.gps_lat ?? null, gps_lon: p.gps_lon ?? null });
   /** dev only: word match on caption, date label, note and tagged names, like the Worker's search; null with no filters */
   // #15: a decade like "70s" / "1970s" comes out of the words; filler words are dropped (roughly as the Worker does)
   const mockUnderstood = (sp: URLSearchParams) => {
@@ -1367,7 +1379,9 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/photos\/(\w+)$/)) && m === "GET") {
           const p = photos.find((x) => x.id === r![1]);
           if (!p) return send({ error: "not found" }, 404);
-          return send({ privacy: privacyOf(p.id), photo: pub(p), back: null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale }, auto_fixes: fixes.filter((x) => x.photo_id === p.id && !x.reverted_at).map(fixOut) }); // same shape as the Worker
+          const bk = photos.find((q) => q.back_of === p.id && !q.discarded);
+          const sf = p.back_suggest ? photos.find((q) => q.id === p.back_suggest) : undefined;
+          return send({ privacy: privacyOf(p.id), photo: pub(p), back: bk ? pub(bk) : null, suggested_front: sf ? pub(sf) : null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale }, auto_fixes: fixes.filter((x) => x.photo_id === p.id && !x.reverted_at).map(fixOut) }); // same shape as the Worker
         }
         if ((r = path.match(/^\/api\/photos\/(\w+)\/star$/)) && m === "PUT") {
           if (!photos.some((x) => x.id === r![1])) return send({ error: "not found" }, 404);
@@ -1489,7 +1503,7 @@ export function mockApi(): Plugin {
         if (path === "/api/batches" && m === "GET")
           return send({ batches: [...batches].sort((a, b) => (a.id === "unsorted" ? 1 : b.id === "unsorted" ? -1 : b.created_at - a.created_at)).map((b) => ({ ...b, active: active === b.id, photo_count: photos.filter((p) => p.batch_id === b.id && !p.discarded).length })) });
         if (path === "/api/batches" && m === "POST") {
-          const b: Bt = { id: `b${batches.length}`, title: body.title, context: body.context ?? "", physical_source: body.physical_source ?? null, priors: null, priors_status: "none", created_at: Date.now() };
+          const b: Bt = { id: `b${batches.length}`, title: body.title, context: body.context ?? "", physical_source: body.physical_source ?? null, media: body.media ?? "print", priors: null, priors_status: "none", created_at: Date.now() };
           if (b.context.trim()) parse(b);
           batches.push(b);
           return send(bview(b));
@@ -1502,6 +1516,7 @@ export function mockApi(): Plugin {
           if (!sub && m === "PATCH") {
             if (body.title !== undefined) b.title = body.title;
             if (body.physical_source !== undefined) b.physical_source = body.physical_source;
+            if (body.media !== undefined) b.media = body.media;
             if (body.context !== undefined && body.context !== b.context) { b.context = body.context; if (b.priors_status !== "edited" && b.context.trim()) parse(b); }
             if (body.priors) { b.priors = body.priors; b.priors_status = "edited"; }
             return send(bview(b));
@@ -1523,7 +1538,8 @@ export function mockApi(): Plugin {
           if (!p) return send({ error: "not found" }, 404);
           if (body.rotation !== undefined) p.rotation = body.rotation;
           if (body.discarded !== undefined) p.discarded = !!body.discarded;
-          if (body.back_of !== undefined) p.back_of = body.back_of;
+          if (body.back_of !== undefined) Object.assign(p, { back_of: body.back_of, back_suggest: null, back_auto: 0 });
+          if (body.back_suggest === null) p.back_suggest = null; // "No, not a back" (#4)
           if (body.caption !== undefined) {
             p.facts = (p.facts ?? []).filter((a: any) => a.field !== "caption");
             const t = (body.caption ?? "").trim();

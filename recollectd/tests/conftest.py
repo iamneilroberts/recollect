@@ -28,6 +28,9 @@ class Fake:
         self.uploads = {}  # upload id -> (meta dict, file bytes) for /agent/uploads/:id[/file]
         self.originals = {}  # photo id -> bytes of /agent/backup/original/:id
         self.restore_put_status = 200  # 409: the restoration was dropped
+        self.media = "print"  # the active batch's media, for /agent/batches/active
+        self.batches = [{"id": "B1", "title": "Shoebox", "media": "digital"}]  # /agent/batches
+        self.photo_status = "uploading"  # what POST /agent/photos answers (ready = already in the vault)
 
 
 @pytest.fixture
@@ -80,9 +83,13 @@ def fake():
                 out = st.scene_photos
             elif self.command == "GET" and self.path == "/agent/faces/unknown":
                 out = st.unknown
+            elif self.command == "GET" and self.path.startswith("/agent/batches/active?"):
+                out = {"batch_id": "unsorted", "media": st.media}
+            elif self.command == "GET" and self.path == "/agent/batches":
+                out = {"batches": st.batches}
             elif self.path == "/agent/photos":
                 st.sha = json.loads(body)["sha256"]
-                out = {"id": "01TEST", "status": "ready" if st.existing_ready else "uploading"}
+                out = {"id": "01TEST", "status": "ready" if st.existing_ready else st.photo_status}
             elif re.fullmatch(r"/agent/photos/01TEST/(original|web|thumb)", self.path):
                 out = {}
             elif self.command == "PUT" and re.fullmatch(r"/agent/(restorations/[^/]+/(full|web|thumb)|photos/[^/]+/view)", self.path):

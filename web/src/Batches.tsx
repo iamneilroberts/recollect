@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { MediaSelect } from "./Ingest";
 
 type Row = { id: string; title: string; physical_source: string | null; priors_status: string; active: boolean; photo_count: number };
 
@@ -10,6 +11,7 @@ export function Batches() {
   const [title, setTitle] = useState("");
   const [context, setContext] = useState("");
   const [source, setSource] = useState("");
+  const [media, setMedia] = useState("print");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -23,7 +25,7 @@ export function Batches() {
     if (!title.trim()) return;
     setBusy(true);
     try {
-      const b = await api<{ id: string }>("POST", "/api/batches", { title: title.trim(), context, physical_source: source.trim() || null });
+      const b = await api<{ id: string }>("POST", "/api/batches", { title: title.trim(), context, physical_source: source.trim() || null, media });
       location.hash = `#/batches/${b.id}`;
     } catch (err) {
       setError(`Could not create the batch (${(err as Error).message})`);
@@ -59,6 +61,7 @@ export function Batches() {
             Where the prints are kept
             <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="Mom's blue album, box 3" />
           </label>
+          <MediaSelect value={media} onChange={setMedia} />
           <div className="row">
             <button className="big primary" disabled={busy || !title.trim()}>
               Create batch

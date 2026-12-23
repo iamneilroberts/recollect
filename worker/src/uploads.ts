@@ -215,7 +215,10 @@ const loadUpload = (db: D1Database, id: string) =>
 
 uploadsAgent.get("/uploads/:id", async (c) => {
   const u = await loadUpload(c.env.DB, c.req.param("id"));
-  return u ? c.json(u) : c.json({ error: "not found" }, 404);
+  if (!u) return c.json({ error: "not found" }, 404);
+  // what the batch holds decides how the homelab makes the copies (#5, #6)
+  const b = await c.env.DB.prepare("SELECT media FROM batches WHERE id = ?").bind(u.batch_id).first<{ media: string }>();
+  return c.json({ ...u, media: b?.media ?? "print" });
 });
 
 uploadsAgent.get("/uploads/:id/file", async (c) => {

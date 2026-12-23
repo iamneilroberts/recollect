@@ -27,7 +27,7 @@ async function hit(db: D1Database, key: string, minute: number): Promise<number>
   ).bind(key, minute).first<{ count: number }>();
   return r!.count;
 }
-const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff" };
+const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff", heic: "image/heic" };
 
 type Share = { id: string; target_type: string; target_id: string; allow_download: number; created_by: string };
 

@@ -12,6 +12,7 @@ class UploadError(Exception):
 class Uploader:
     def __init__(self, cfg: Config, client: httpx.Client | None = None):
         self.cfg = cfg
+        self.last_existed = False
         self.http = client or httpx.Client(timeout=httpx.Timeout(30.0, read=300.0))
         self.headers = {
             "CF-Access-Client-Id": cfg.client_id,
@@ -41,23 +42,30 @@ class Uploader:
                     f.write(chunk)
 
     def upload(self, p: Prepared, source_name: str, source_mtime: float | None = None,
-               upload_id: str | None = None) -> str:
+               upload_id: str | None = None, batch_id: str | None = None) -> str:
         """Returns the photo id once the Worker reports it ready with our sha256. With upload_id (a remote
-        upload), the photo goes to that upload's batch. Raises UploadError / httpx.HTTPError on any failure."""
+        upload), the photo goes to that upload's batch; with batch_id (a folder import), to that batch.
+        Raises UploadError / httpx.HTTPError on any failure."""
         body = {
             "sha256": p.sha256, "ext": p.ext, "bytes": p.bytes, "width": p.width,
             "height": p.height, "dpi": p.dpi, "source_name": source_name,
             "print_w_in": p.print_w_in, "print_h_in": p.print_h_in,
             "enhance": p.enhance,
             "rotation": p.rotation,
+            "media": p.media,
+            "back_score": p.back_score,
+            **(p.facts or {}),
         }
         if source_mtime is not None:
             body["scanned_at"] = int(source_mtime * 1000)
         if upload_id is not None:
             body["upload_id"] = upload_id
+        if batch_id is not None:
+            body["batch_id"] = batch_id
         r = self._req("POST", "/agent/photos", json=body).json()
         pid = r["id"]
-        if r.get("status") == "ready":
+        self.last_existed = r.get("status") == "ready"  # the vault already had this file (same sha256)
+        if self.last_existed:
             return pid
         for kind, path, ctype in (("original", p.original, CONTENT_TYPE[p.ext]),
                                   ("web", p.web, "image/webp"),

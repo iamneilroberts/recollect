@@ -304,7 +304,7 @@ enrichAgent.get("/enrich/context", async (c) => {
   if (!ids.length || ids.length > CHUNK || !ids.every((x) => ID_RE.test(x))) return c.json({ error: "ids must be 1..10 photo ids" }, 400);
   const db = c.env.DB;
   const { results: all } = await db.prepare(
-    `SELECT id, batch_id, seq, rotation, copies_v, note, ${notFlagged("photos")} AS readable FROM photos
+    `SELECT id, batch_id, seq, rotation, copies_v, note, media, ${notFlagged("photos")} AS readable FROM photos
      WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' ORDER BY batch_id, seq`,
   ).bind(JSON.stringify(ids)).all<any>();
   if (all.length !== ids.length) return c.json({ error: "not found" }, 404);
@@ -368,6 +368,7 @@ enrichAgent.get("/enrich/context", async (c) => {
         id: p.id, batch_id: p.batch_id, seq: p.seq, rotation: p.rotation, copies_v: p.copies_v,
         back: back ? { id: back.id, rotation: back.rotation, copies_v: back.copies_v } : null,
         note: p.note,
+        media: p.media ?? "print", // a document, a negative, a digital photo... (#5, #6)
         known,
         named_faces: faces.results.filter((f) => f.photo_id === p.id).map(({ photo_id, ...f }) => f),
       };

@@ -34,6 +34,7 @@ export type Batch = {
   title: string;
   context: string;
   physical_source: string | null;
+  media?: string;
   priors: Priors | null;
   priors_status: "none" | "parsing" | "ready" | "edited" | "failed";
   active: boolean;
@@ -50,7 +51,7 @@ export const setPhotoList = (ids: string[]) => {
   try { sessionStorage.setItem("photoList", JSON.stringify(photoList)); } catch { /* private mode: memory only */ }
 };
 
-export type BatchPhoto = ImgInfo & Counts & NoteInfo & ListMeta & { seq: number; back_of: string | null; width?: number; height?: number };
+export type BatchPhoto = ImgInfo & Counts & NoteInfo & ListMeta & { seq: number; back_of: string | null; width?: number; height?: number; back_suggest?: string | null; back_auto?: number };
 
 export const imgUrl = (kind: "thumb" | "web", p: ImgInfo) => `/img/${kind}/${p.id}?v=${p.copies_v ?? 1}`;
 
@@ -84,7 +85,10 @@ export type Face = {
   match_score: number | null; match_basis: Basis | string | null;
 };
 export type Counts = { faces_total?: number; identified_count?: number; unidentified_count?: number; ignored_count?: number; auto_count?: number };
-export type PhotoDetail = ImgInfo & Counts & NoteInfo & { assertions: Assertion[]; width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[]; starred?: boolean; privacy?: Privacy };
+export type PhotoDetail = ImgInfo & Counts & NoteInfo & { assertions: Assertion[]; width?: number; height?: number; year_lo: number | null; year_hi: number | null; faces: Face[]; starred?: boolean; privacy?: Privacy;
+  // lane K (#4, #6): camera details of a digital photo; this photo's back if paired automatically; a front this scan may be the back of
+  camera?: string | null; taken_at?: string | null; gps_lat?: number | null; gps_lon?: number | null;
+  back?: { id: string; back_auto: number } | null; suggested_front?: (ImgInfo & { seq: number }) | null };
 /** Everything FaceCrop needs: the photo (web copy + rotation) and the box in stored 0..1 coordinates. */
 export type Crop = { photo_id: string; copies_v: number; rotation: number; x: number; y: number; w: number; h: number; sensitive?: boolean };
 export type PersonRow = {

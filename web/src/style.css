@@ -560,3 +560,7 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .cmplabel { position:absolute; top:6px; left:6px; font-size:.75rem; padding:.1rem .5rem; border-radius:999px; background:rgba(0,0,0,.6); color:#fff; pointer-events:none; }
 .cmplabel.right { left:auto; right:6px; }
 .compare .cmpline { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#fff; box-shadow:0 0 3px rgba(0,0,0,.6); pointer-events:none; }
+
+/* lane K: a back and its front side by side (#4) */
+.pairrow { display:flex; gap:.5rem; align-items:center; margin:.5rem 0; }
+.pairthumb { width:4.5rem; height:4.5rem; object-fit:cover; border-radius:8px; flex:none; display:block; }

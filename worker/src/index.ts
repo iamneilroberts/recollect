@@ -26,7 +26,7 @@ import { isStarred, starsApi } from "./stars";
 import { recordsApi } from "./records";
 import { notesAgent, notesApi } from "./remember";
 import { publicShares } from "./sharepage";
-import { withListFields } from "./shown";
+import { markStale, withListFields } from "./shown";
 import { newId } from "./ulid";
 import { exportImg, originalResponse, viewingApi } from "./viewing";
 import { galleriesApi } from "./galleries";
@@ -36,11 +36,13 @@ import { commentsApi } from "./comments";
 import { familyApi } from "./family";
 import { petsApi } from "./pets";
 import { queueViewCopy, restoreAgent, restoreApi, restoreImg } from "./restore";
+import { badCameraFields, cameraDateStatements, ingestAgent, pairStatements } from "./ingest";
 
 type Vars = { email: string; role: string };
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
-const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff" };
+// heic: iPhone photos brought in by the homelab's folder import (#6); browser uploads stay JPEG, PNG and TIFF
+const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff", heic: "image/heic" };
 const ID_RE = /^[0-9A-Z]{26}$/;
 const ROTATIONS = [0, 90, 180, 270];
 const SHA_RE = /^[0-9a-f]{64}$/;
@@ -121,6 +123,7 @@ app.route("/api", commentsApi);
 app.route("/api", restoreApi);
 app.route("/img", restoreImg);
 app.route("/agent", restoreAgent);
+app.route("/agent", ingestAgent);
 
 // ---- browser routes ----
 
@@ -222,7 +225,9 @@ app.post("/agent/photos", async (c) => {
     !isEnhance(b.enhance) ||
     !(b.scanned_at === undefined || b.scanned_at === null || isInt(b.scanned_at)) ||
     !(b.rotation === undefined || b.rotation === null || ROTATIONS.includes(b.rotation)) ||
-    !(b.upload_id === undefined || (typeof b.upload_id === "string" && ID_RE.test(b.upload_id)))
+    !(b.upload_id === undefined || (typeof b.upload_id === "string" && ID_RE.test(b.upload_id))) ||
+    !(b.batch_id === undefined || (typeof b.batch_id === "string" && ID_RE.test(b.batch_id) && b.upload_id === undefined)) ||
+    badCameraFields(b) !== null
   ) {
     return c.json({ error: "invalid body" }, 400);
   }
@@ -231,15 +236,18 @@ app.post("/agent/photos", async (c) => {
   if (existing) return c.json(existing);
   const dpi = b.dpi ?? null;
   const scannedAt: number = b.scanned_at ?? Date.now();
-  // an uploaded scan goes to the batch it was uploaded into; a local scan to the batch whose activation
-  // interval contains the scan time, else the built-in 'unsorted'
+  // an uploaded scan goes to the batch it was uploaded into, a folder import (#32) to the batch it names; a local
+  // scan to the batch whose activation interval contains the scan time, else the built-in 'unsorted'
   const act = b.upload_id
     ? await c.env.DB.prepare("SELECT batch_id FROM uploads WHERE id = ?").bind(b.upload_id).first<{ batch_id: string }>()
+    : b.batch_id
+    ? await c.env.DB.prepare("SELECT id AS batch_id FROM batches WHERE id = ?").bind(b.batch_id).first<{ batch_id: string }>()
     : await c.env.DB.prepare(
         `SELECT batch_id FROM batch_activations WHERE started_at <= ? AND (stopped_at IS NULL OR ? < stopped_at)
          ORDER BY started_at DESC LIMIT 1`,
       ).bind(scannedAt, scannedAt).first<{ batch_id: string }>();
   if (b.upload_id && !act) return c.json({ error: "unknown upload" }, 400);
+  if (b.batch_id && !act) return c.json({ error: "unknown batch" }, 400);
   const batchId = act?.batch_id ?? "unsorted";
   const rotation = b.rotation ?? 0;
   // seq is picked inside the INSERT statement (one atomic write in D1); the UNIQUE(batch_id, seq) index is
@@ -249,10 +257,11 @@ app.post("/agent/photos", async (c) => {
     try {
       const insert = c.env.DB.prepare(
         `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, dpi, print_w_in, print_h_in, source_name, enhance, created_at,
-                             batch_id, seq, scanned_at, rotation, rotation_source)
-         VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?), ?, ?, ?)`,
+                             batch_id, seq, scanned_at, rotation, rotation_source, media, taken_at, camera, gps_lat, gps_lon, back_score)
+         VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, b.enhance ? JSON.stringify(b.enhance) : null, Date.now(),
-        batchId, batchId, scannedAt, rotation, b.rotation == null ? null : "auto");
+        batchId, batchId, scannedAt, rotation, b.rotation == null ? null : "auto",
+        b.media ?? null, b.taken_at ?? null, b.camera ?? null, b.gps_lat ?? null, b.gps_lon ?? null, b.back_score ?? null);
       // an upload records the photo it made in the same transaction, so a re-run is not taken for a duplicate
       await c.env.DB.batch(b.upload_id ? [insert, madeByUpload(c.env.DB, b.upload_id, id)] : [insert]);
       return c.json({ id, status: "uploading" });
@@ -334,10 +343,13 @@ app.post("/agent/photos/:id/complete", async (c) => {
     const b = await c.env.DB.prepare(
       "SELECT b.id, b.context, b.priors FROM batches b JOIN photos p ON p.batch_id = b.id WHERE p.id = ? AND b.priors IS NOT NULL",
     ).bind(row.id).first<{ id: string; context: string; priors: string }>();
+    const p = (await c.env.DB.prepare("SELECT media, taken_at FROM photos WHERE id = ?").bind(row.id).first<{ media: string | null; taken_at: string | null }>())!;
     await c.env.DB.batch([
       ...(b ? await batchContextStatements(c.env.DB, b.id, JSON.parse(b.priors), b.context, [row.id]) : []),
-      queueFaces(c.env.DB, row.id),
-      c.env.DB.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id = ? AND back_of IS NULL AND discarded = 0").bind(row.id),
+      ...(p.taken_at ? cameraDateStatements(c.env.DB, row.id, p.taken_at) : []),
+      ...(p.media === "document" ? [] : [queueFaces(c.env.DB, row.id)]), // a document has no faces to find (#5)
+      ...(await pairStatements(c.env.DB, row.id)), // before the enrich queue: a back is not read on its own (#4)
+      c.env.DB.prepare("UPDATE photos SET enrich_status = 'queued' WHERE id = ? AND back_of IS NULL AND back_suggest IS NULL AND discarded = 0").bind(row.id),
     ]);
   }
   return c.json({ id: row.id, status: "ready", sha256: row.sha256 });
@@ -345,7 +357,7 @@ app.post("/agent/photos/:id/complete", async (c) => {
 
 // ---- photo detail and edits (browser) ----
 
-const PHOTO_COLS = "id, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, rotation_source, copies_v, batch_id, seq, back_of, discarded, faces_total, identified_count, unidentified_count, ignored_count, note, note_status";
+const PHOTO_COLS = "id, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, rotation_source, copies_v, batch_id, seq, back_of, discarded, faces_total, identified_count, unidentified_count, ignored_count, note, note_status, ext, media, taken_at, camera, gps_lat, gps_lon, back_suggest, back_auto";
 
 app.get("/api/photos/:id", async (c) => {
   const id = c.req.param("id");
@@ -353,6 +365,11 @@ app.get("/api/photos/:id", async (c) => {
   const photo = await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ? AND status = 'ready'`).bind(id).first();
   if (!photo) return c.json({ error: "not found" }, 404);
   const back = await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE back_of = ? AND status = 'ready' AND discarded = 0 LIMIT 1`).bind(id).first();
+  // this scan may be the back of another (#4): that front, unless hidden from this user
+  const sug = (photo as any).back_suggest as string | null;
+  const backOf = sug && !(await unseenIds(c.env.DB, [sug], c.get("email"), c.get("role"))).size
+    ? await c.env.DB.prepare("SELECT id, seq, rotation, copies_v FROM photos WHERE id = ? AND status = 'ready' AND discarded = 0 AND back_of IS NULL").bind(sug).first()
+    : null;
   const { results } = await c.env.DB.prepare(
     `SELECT id, field, value, source, confidence, evidence, status, locked, created_at FROM assertions
      WHERE subject_type = 'photo' AND subject_id = ? AND status NOT IN ('superseded','rejected') AND pending = 0 ORDER BY id`,
@@ -366,21 +383,22 @@ app.get("/api/photos/:id", async (c) => {
   const years = (await photoYears(c.env.DB, [id])).get(id);
   const starred = await isStarred(c.env.DB, c.get("email"), id);
   const privacy = await privacyOf(c.env.DB, (await frontFlags(c.env.DB, id))!, c.get("email"), c.get("role"));
-  return c.json({ photo, back, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, starred, privacy, ...(await enrichDetail(c.env.DB, id)) });
+  return c.json({ photo, back, suggested_front: backOf, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, starred, privacy, ...(await enrichDetail(c.env.DB, id)) });
 });
 
 app.patch("/api/photos/:id", async (c) => {
   const id = c.req.param("id");
   const b: any = await c.req.json().catch(() => null);
   if (!ID_RE.test(id)) return c.json({ error: "not found" }, 404);
-  const photo = await c.env.DB.prepare("SELECT id, batch_id, rotation, rotation_source, note FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string; rotation: number; rotation_source: string | null; note: string | null }>();
+  const photo = await c.env.DB.prepare("SELECT id, batch_id, rotation, rotation_source, note, back_of FROM photos WHERE id = ?").bind(id).first<{ id: string; batch_id: string; rotation: number; rotation_source: string | null; note: string | null; back_of: string | null }>();
   if (!photo) return c.json({ error: "not found" }, 404);
   if (!b || typeof b !== "object" ||
       !(b.rotation === undefined || ROTATIONS.includes(b.rotation)) ||
       !(b.discarded === undefined || typeof b.discarded === "boolean") ||
       !(b.note === undefined || b.note === null || (typeof b.note === "string" && b.note.length <= MAX_NOTE)) ||
       !(b.caption === undefined || b.caption === null || (typeof b.caption === "string" && b.caption.length <= 1000)) ||
-      !(b.back_of === undefined || b.back_of === null || (typeof b.back_of === "string" && ID_RE.test(b.back_of))))
+      !(b.back_of === undefined || b.back_of === null || (typeof b.back_of === "string" && ID_RE.test(b.back_of))) ||
+      !(b.back_suggest === undefined || b.back_suggest === null))
     return c.json({ error: "invalid body" }, 400);
   const sets: string[] = [];
   const args: unknown[] = [];
@@ -396,13 +414,21 @@ app.patch("/api/photos/:id", async (c) => {
       const hasBack = await c.env.DB.prepare("SELECT 1 AS x FROM photos WHERE back_of = ? LIMIT 1").bind(id).first();
       if (hasBack) return c.json({ error: "this photo already has a back" }, 400);
     }
-    sets.push("back_of = ?");
+    // a back is read with its front, never on its own; one taken out of a pair is read as a photo again
+    if (b.back_of !== null) sets.push("enrich_status = NULL");
+    else sets.push("enrich_status = CASE WHEN back_of IS NOT NULL AND discarded = 0 THEN 'queued' ELSE enrich_status END");
+    sets.push("back_of = ?", "back_suggest = NULL", "back_auto = 0"); // a person decided (#4)
     args.push(b.back_of);
-    if (b.back_of !== null) sets.push("enrich_status = NULL"); // a back is read with its front, never on its own
   }
+  // "not a back" on a suggested pairing (#4): it is read as a photo
+  if (b.back_suggest === null && b.back_of === undefined)
+    sets.push("enrich_status = CASE WHEN back_suggest IS NOT NULL AND back_of IS NULL AND enrich_status IS NULL AND discarded = 0 THEN 'queued' ELSE enrich_status END", "back_suggest = NULL");
   const note = b.note === undefined ? undefined : (b.note ?? "").trim() || null;
   const stmts: D1PreparedStatement[] = [];
   if (sets.length) stmts.push(c.env.DB.prepare(`UPDATE photos SET ${sets.join(", ")} WHERE id = ?`).bind(...args, id));
+  // the front that lost this back and the one that gained it were read without it: both can learn more (#4)
+  const fronts = b.back_of === undefined || b.back_of === photo.back_of ? [] : [photo.back_of, b.back_of].filter((f): f is string => !!f);
+  if (fronts.length) stmts.push(markStale(c.env.DB, "id IN (SELECT value FROM json_each(?))", JSON.stringify(fronts)));
   if (b.rotation !== undefined && (b.rotation !== photo.rotation || photo.rotation_source !== "user")) stmts.push(queueFaces(c.env.DB, id));
   if (note !== undefined && note !== photo.note) stmts.push(...(await noteStatements(c.env.DB, id, note, c.get("email"))));
   // a caption a person typed is a locked 'user' assertion; a new one replaces it, an empty one removes it

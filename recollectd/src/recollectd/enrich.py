@@ -212,6 +212,7 @@ def build_input(ctx: dict, ids: list[str]) -> tuple[dict, dict[str, dict]]:
             "ref": ref, "batch_id": p.get("batch_id"), "seq": p.get("seq"),
             "image": f"{ref}.jpg", "back_image": f"{ref}-back.jpg" if p.get("back") else None,
             "note": p.get("note"),
+            **({"media": p["media"]} if p.get("media") not in (None, "print") else {}),
             "known": {f: {"value": k.get("value"), "source": k.get("source"), "locked": bool(k.get("locked"))}
                       for f, k in (p.get("known") or {}).items()},
             "named_faces": [{"name": f["name"], **displayed_position(f["x"], f["y"], f["w"], f["h"], rot)}
