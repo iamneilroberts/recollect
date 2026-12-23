@@ -259,3 +259,6 @@ label.check.prop.off { opacity:.55; }
 .badge.how.linked { background:#256b42; }
 .badge.how.suggested { background:#f2b134; color:#2b2723; }
 .badge.how.rechecked { background:#1a62ab; }
+.questions .question { margin:.35rem 0 .75rem; }
+.questions .question p { margin:.15rem 0 .4rem; }
+.questions textarea { width:100%; box-sizing:border-box; }
