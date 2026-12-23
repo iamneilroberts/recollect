@@ -514,7 +514,8 @@ enrichApi.get("/changes", async (c) => {
        WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}${inBatch}${shared}
        ORDER BY p.batch_id, p.seq, a.field, a.id LIMIT 1000`,
     ).bind(...args).all<any>(),
-    db.prepare(`SELECT COUNT(*) AS n FROM photos p WHERE p.enrich_stale = 1 AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL${inBatch}`)
+    // what "Look again" ({stale: true}) would queue: the AI does not read hidden or sensitive photos
+    db.prepare(`SELECT COUNT(*) AS n FROM photos p WHERE p.enrich_stale = 1 AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND ${notFlagged("p")}${inBatch}`)
       .bind(...args).first<{ n: number }>(),
   ]);
   const shown = await shownValues(db, [...new Set(list.results.map((r) => r.photo_id as string))]);

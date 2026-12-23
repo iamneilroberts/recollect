@@ -146,6 +146,15 @@ describe("hidden: backs and ids in a request body", () => {
     expect([home.added, home.recent.map((x: any) => x.id)]).toEqual([1, [other]]);
   });
 
+  it("photos with new info: the count leaves out hidden and sensitive photos, matching what Look again queues", async () => {
+    const [a, b, h] = [await mkPhoto(), await mkPhoto(), await mkPhoto()];
+    await E.DB.prepare("UPDATE photos SET enrich_stale = 1 WHERE id IN (?, ?, ?)").bind(a, b, h).run();
+    await req(ADMIN, `/api/photos/${h}/hide`, {});
+    await req(KID, `/api/photos/${b}/sensitive`, {});
+    expect((await get(KID, "/api/changes")).stale).toBe(1);
+    expect((await req(KID, "/api/enrich", { stale: true }).then((r) => r.json()) as any).queued).toBe(1);
+  });
+
   it("a hidden id in a request body behaves exactly like an unknown id", async () => {
     const [p, q] = [await mkPhoto(), await mkPhoto()];
     await req(ADMIN, `/api/photos/${p}/hide`, {});
