@@ -218,7 +218,8 @@ def build_input(ctx: dict, ids: list[str]) -> tuple[dict, dict[str, dict]]:
                             for f in p.get("named_faces") or []],
         })
     neighbours = [{k: v for k, v in nb.items() if k != "id"} for nb in ctx.get("neighbours", [])]
-    return {"batches": ctx.get("batches", {}), "people": ctx.get("people", []), "photos": photos,
+    return {"batches": ctx.get("batches", {}), "people": ctx.get("people", []),
+            "records": ctx.get("records", {"places": [], "events": []}), "photos": photos,
             "neighbours": neighbours}, refs
 
 

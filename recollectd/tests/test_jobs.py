@@ -18,7 +18,7 @@ def test_claims_runs_and_posts_result_with_token(cfg, fake, fake_claude):
     fake.jobs.append(JOB)
     r = JobRunner(cfg)
     assert r.poll_once() is True
-    assert json.loads(fake.requests[0][3]) == {"kinds": ["parse_priors", "enrich", "faces", "match"]}
+    assert json.loads(fake.requests[0][3]) == {"kinds": ["parse_priors", "enrich", "faces", "match", "parse_note"]}
     assert posted(fake, "/agent/jobs/J1/result") == [{"claim_token": "tok1", "result": GOOD}]
     assert r.poll_once() is False  # queue empty
 
