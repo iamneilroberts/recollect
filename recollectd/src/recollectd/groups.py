@@ -7,24 +7,37 @@ NEVER = -1e9  # two faces in one photo are never one person
 
 
 def _average_linkage(sims: np.ndarray, photos: np.ndarray, t: float) -> list[list[int]]:
-    """Joins the two groups with the highest mean similarity while it is at least t."""
+    """Joins the two groups with the highest mean similarity while it is at least t (ties: lowest index first).
+    Keeps each row's best partner, so a merge costs O(m) plus a rescan of the rows whose best partner was merged."""
     m = len(sims)
     sums = sims.astype(np.float64)
     sums[photos[:, None] == photos[None, :]] = NEVER
     np.fill_diagonal(sums, -np.inf)
     sizes = np.ones(m)
+    avg = sums.copy()
+    best, arg = avg.max(axis=1), avg.argmax(axis=1)
     members = [[i] for i in range(m)]
     while True:
-        avg = sums / np.outer(sizes, sizes)
-        a, b = np.unravel_index(int(np.argmax(avg)), avg.shape)
-        if avg[a, b] < t:
+        a = int(np.argmax(best))
+        if best[a] < t:
             break
+        b = int(arg[a])
         sums[a, :] += sums[b, :]
-        sums[:, a] += sums[:, b]
-        sums[b, :] = sums[:, b] = sums[a, a] = -np.inf
+        sums[:, a] = sums[a, :]
+        sums[a, a] = sums[b, :] = sums[:, b] = -np.inf
         sizes[a] += sizes[b]
+        avg[a, :] = avg[:, a] = sums[a, :] / (sizes[a] * sizes)
+        avg[b, :] = avg[:, b] = -np.inf
+        best[b] = -np.inf
         members[a] += members[b]
         members[b] = []
+        for k in np.nonzero((arg == a) | (arg == b))[0]:
+            if k != b:
+                best[k], arg[k] = avg[k].max(), avg[k].argmax()
+        col = avg[:, a]
+        better = (col > best) | ((col == best) & (a < arg))
+        better[a] = better[b] = False
+        best[better], arg[better] = col[better], a
     return [g for g in members if g]
 
 

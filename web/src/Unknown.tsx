@@ -40,7 +40,7 @@ export function UnknownFaces() {
       {groups && groups.length === 0 && (
         <p className="empty">No groups right now. New ones appear after new photos are checked for faces. Faces that show up only once are in <a href="#/review">Review</a>.</p>
       )}
-      {groups?.map((g) => <GroupCard key={g.id} g={g} people={people} onNamed={async (msg) => { setNote(msg); await load(); }} />)}
+      {groups?.map((g) => <GroupCard key={g.id + ":" + g.faces.map((f) => f.face_id).join(",")} g={g} people={people} onNamed={async (msg) => { setNote(msg); await load(); }} />)}
     </main>
   );
 }
@@ -65,7 +65,8 @@ function GroupCard({ g, people, onNamed }: { g: Group; people: PersonRow[]; onNa
     setError("");
     try {
       const target = pick ? { person_id: pick.id } : { person: { display_name: typed } };
-      const r = await api<{ named: number; skipped: number }>("POST", "/api/face-groups/name", { face_ids: yes, not_ids: [...out], ...target });
+      const r = await api<{ named: number; skipped: number }>("POST", "/api/face-groups/name", { face_ids: yes, not_ids: g.faces.filter((f) => out.has(f.face_id)).map((f) => f.face_id), ...target });
+      setOut(new Set()); setQ(""); setPick(null); setBusy(false);
       await onNamed(`Named ${plural(r.named, "face")} as ${name}.` + (r.skipped ? ` ${plural(r.skipped, "face")} left as they were (already named, or someone said they aren't ${name}).` : ""));
     } catch (e) {
       setError(`That did not work (${(e as Error).message})`);

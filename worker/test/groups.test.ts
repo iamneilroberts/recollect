@@ -61,6 +61,7 @@ async function claim(kind: string) {
 }
 const result = (j: { id: string; claim_token: string }, res: unknown) => post(`/agent/jobs/${j.id}/result`, { claim_token: j.claim_token, result: res }, true);
 async function runGroupJob(groups: string[][]) {
+  await E.DB.prepare("UPDATE jobs SET updated_at = 0 WHERE kind = 'group'").run(); // past the cooldown
   await E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'group', 'queued', '{}', 0, 0)").bind(newId()).run();
   return result((await claim("group"))!, { groups });
 }
@@ -116,6 +117,19 @@ describe("group jobs", () => {
     expect((await get("/api/face-groups/count")).groups).toBe(0);
   });
 
+  it("a queued group job waits while one runs and for a few minutes after one finishes", async () => {
+    const f = await unknownFaces(2);
+    const queue = () => E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'group', 'queued', '{}', 0, 0)").bind(newId()).run();
+    await queue();
+    const first = (await claim("group"))!;
+    await queue();
+    expect(await claim("group")).toBeNull(); // one is running
+    await result(first, { groups: [f] });
+    expect(await claim("group")).toBeNull(); // just finished
+    await E.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(Date.now() - 4 * 60 * 1000, first.id).run();
+    expect(await claim("group")).not.toBeNull();
+  });
+
   it("refuses a group of one and a face in two groups", async () => {
     const f = await unknownFaces(3);
     expect((await runGroupJob([[f[0]]])).status).toBe(400);
@@ -147,6 +161,15 @@ describe("naming a group", () => {
     const j = (await claim("match"))!;
     await result(j, { updates: [{ face_id: f[1], person_id: kat, match_score: 0.7, match_basis: null }] });
     expect(await face(f[1])).toMatchObject({ status: "unknown", person_id: null });
+  });
+
+  it("an unticked face named as that person in the meantime gets no 'not this person'", async () => {
+    const kat = await mkPerson("Kat");
+    const [a] = await unknownFaces(1);
+    const b = await mkFace(await mkPhoto(), "confirmed", kat);
+    await post("/api/face-groups/name", { face_ids: [a], not_ids: [b], person_id: kat });
+    expect(await face(b)).toMatchObject({ status: "confirmed", person_id: kat });
+    expect(await rejections(b)).toEqual([]);
   });
 
   it("an unticked face suggested as that person goes back to unknown", async () => {

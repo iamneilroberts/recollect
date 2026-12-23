@@ -12,6 +12,8 @@ const MAX_GROUPED = 50000;
 const CHUNK = 500;
 const LIST_GROUPS = 100;
 const LIST_FACES = 200; // per group
+/** A queued group job waits until this long after the last one finished, so a scanning session regroups every few minutes, not after every photo. */
+export const GROUP_COOLDOWN_MS = 3 * 60 * 1000;
 
 /** Queue a group job unless one is already queued. Run after new faces arrive and after matching changes which faces are unknown. */
 export const queueGroup = (db: D1Database) => {
@@ -152,7 +154,7 @@ groupApi.post("/face-groups/name", async (c) => {
     ).bind(ids, personId, email, now),
     db.prepare(
       `INSERT OR IGNORE INTO face_rejections (face_id, person_id, created_at)
-       SELECT id, ?2, ?3 FROM faces WHERE id IN (SELECT value FROM json_each(?1))`,
+       SELECT id, ?2, ?3 FROM faces WHERE id IN (SELECT value FROM json_each(?1)) AND status IN ('unknown','suggested','auto')`,
     ).bind(outs, personId, now),
     db.prepare(
       `UPDATE faces SET status = 'unknown', person_id = NULL, match_score = NULL, match_basis = NULL, updated_at = ?3

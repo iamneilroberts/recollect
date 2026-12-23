@@ -3,7 +3,7 @@ import { batchContextStatements, type HEnv } from "./batches";
 import { applyEnrichResult, checkEnrichResult, materializeStatements, validateEnrichResult } from "./enrich";
 import { applyFacesResult, applyMatchResult, checkFacesResult, checkMatchResult, validateFacesResult, validateMatchResult } from "./faceresults";
 import { queueMatch } from "./faces";
-import { applyGroupResult, validateGroupResult } from "./facegroups";
+import { applyGroupResult, GROUP_COOLDOWN_MS, validateGroupResult } from "./facegroups";
 import { applyNote, markNoteFailed } from "./notes";
 import { sha256Hex, validatePriors } from "./priors";
 import { Linker } from "./records";
@@ -62,10 +62,14 @@ jobs.post("/next", async (c) => {
   const marks = kinds.map(() => "?").join(",");
   const job = await db.prepare(
     `UPDATE jobs SET status = 'running', claim_token = ?, heartbeat_at = ?, attempts = attempts + 1, updated_at = ?
-     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND kind IN (${marks}) ORDER BY created_at, id LIMIT 1)
+     WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND kind IN (${marks})
+                   -- one group job at a time, and not within the cooldown after the last one
+                   AND NOT (kind = 'group' AND EXISTS (SELECT 1 FROM jobs g WHERE g.kind = 'group'
+                     AND (g.status = 'running' OR (g.status = 'done' AND g.updated_at > ?))))
+                 ORDER BY created_at, id LIMIT 1)
        AND status = 'queued'
      RETURNING id, kind, payload, claim_token`,
-  ).bind(token, now, now, ...kinds).first<{ id: string; kind: string; payload: string; claim_token: string }>();
+  ).bind(token, now, now, ...kinds, now - GROUP_COOLDOWN_MS).first<{ id: string; kind: string; payload: string; claim_token: string }>();
   if (!job) return c.json({ job: null });
   return c.json({ job: { id: job.id, kind: job.kind, payload: JSON.parse(job.payload), claim_token: job.claim_token } });
 });
