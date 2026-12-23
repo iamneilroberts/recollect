@@ -681,6 +681,9 @@ export function mockApi(): Plugin {
   type Up = { id: string; batch_id: string; name: string; bytes: number; at: number; state: string; photo_id: string | null; duplicate: boolean; error: string | null; retried?: boolean };
   const uploads: Up[] = [];
   const keys: { id: string; label: string; batch_id: string; created_at: number; last_used_at: number | null; off?: boolean }[] = [];
+  // lane P: scan station keys and the one batch this member scans into
+  const stationKeys: { id: string; label: string; created_at: number; last_used_at: number | null; off?: boolean }[] = [];
+  let scanTarget: string | null = null;
   let upN = 0;
   const advanceUploads = () => {
     for (const u of uploads) {
@@ -800,6 +803,27 @@ export function mockApi(): Plugin {
           const k = { id: `k${keys.length + 1}`, label: body.label.trim(), batch_id: body.batch_id, created_at: Date.now(), last_used_at: null };
           keys.push(k);
           return send({ ...k, key: "rk_mockKey" + Math.random().toString(36).slice(2, 14) });
+        }
+        if (path === "/api/scan-target") {
+          if (m === "PUT") {
+            if (body.batch_id !== null && !batches.some((b) => b.id === body.batch_id && b.id !== "unsorted")) return send({ error: "choose a batch first" }, 400);
+            scanTarget = body.batch_id;
+          }
+          const b = batches.find((x) => x.id === scanTarget);
+          return send({ batch_id: b?.id ?? null, title: b?.title ?? null, ...(m === "GET" ? { keys: stationKeys.filter((k) => !k.off).length } : {}) });
+        }
+        if (path === "/api/station-keys" && m === "GET") return send({ keys: stationKeys.filter((k) => !k.off).reverse().map(({ off, ...k }) => k) });
+        if (path === "/api/station-keys" && m === "POST") {
+          if (!body.label?.trim()) return send({ error: "invalid body" }, 400);
+          const k = { id: `s${stationKeys.length + 1}`, label: body.label.trim(), created_at: Date.now(), last_used_at: null };
+          stationKeys.push(k);
+          return send({ ...k, key: "rs_mockKey" + Math.random().toString(36).slice(2, 14) });
+        }
+        if ((r = path.match(/^\/api\/station-keys\/(\w+)$/)) && m === "DELETE") {
+          const k = stationKeys.find((x) => x.id === r![1] && !x.off);
+          if (!k) return send({ error: "not found" }, 404);
+          k.off = true;
+          return send({ ok: true });
         }
         if ((r = path.match(/^\/api\/upload-keys\/(\w+)$/)) && m === "DELETE") {
           const k = keys.find((x) => x.id === r![1] && !x.off);

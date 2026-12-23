@@ -5,6 +5,7 @@ import { SelectTools, useSelection } from "./Move";
 import { NoteBox } from "./Note";
 import { RememberBox } from "./Remember";
 import { UploadBox } from "./Upload";
+import { ScanIntoToggle } from "./Station";
 import { Blur } from "./Sensitive";
 import { appendText, MicButton } from "./Dictation";
 import { MediaSelect, SuggestedBacks } from "./Ingest";
@@ -194,6 +195,7 @@ export function Batch({ id }: { id: string }) {
         </section>
       )}
 
+      {!isUnsorted && <ScanIntoToggle batchId={batch.id} />}
       {!isUnsorted && <UploadBox batchId={batch.id} onAdded={loadPhotos} />}
       {!isUnsorted && (
         <p><a className="big btnlink" href={`#/batches/${batch.id}/capture`}>Take photos of prints with this phone's camera</a></p>

@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { sha256Hex } from "./priors";
 import { newToken } from "./shares";
+import { NO_BATCH, stationKeyRow, stationKeyUsed } from "./stations";
 import { newId } from "./ulid";
 import { unseenIds } from "./visibility";
 
@@ -13,11 +14,13 @@ import { unseenIds } from "./visibility";
 export const MAX_UPLOAD = 95_000_000;
 /** Files one upload key may send in 24 hours. */
 export const KEY_DAILY_CAP = 500;
-const EXTS: Record<string, "jpg" | "png" | "tif"> = { jpg: "jpg", jpeg: "jpg", png: "png", tif: "tif", tiff: "tif" };
-const TYPES = { jpg: "image/jpeg", png: "image/png", tif: "image/tiff" };
+// heic: phone photos sent by the Windows scan station (the homelab decodes them, as for its folder import)
+const EXTS: Record<string, "jpg" | "png" | "tif" | "heic"> = { jpg: "jpg", jpeg: "jpg", png: "png", tif: "tif", tiff: "tif", heic: "heic", heif: "heic" };
+const TYPES = { jpg: "image/jpeg", png: "image/png", tif: "image/tiff", heic: "image/heic" };
+const HEIF_BRANDS = ["heic", "heix", "mif1", "msf1", "hevc"];
 const ID_RE = /^[0-9A-Z]{26}$/;
 
-type Upload = { id: string; batch_id: string; name: string; ext: "jpg" | "png" | "tif"; bytes: number; modified_at: number | null; source: string | null; quad: string | null };
+type Upload = { id: string; batch_id: string; name: string; ext: "jpg" | "png" | "tif" | "heic"; bytes: number; modified_at: number | null; source: string | null; quad: string | null };
 
 /** The print's corners found by the phone capture page (#22): 8 numbers from 0 to 1, or null. Undefined when bad. */
 export function parseQuad(q: string | undefined): number[] | null | undefined {
@@ -32,6 +35,9 @@ function sniff(b: Uint8Array): string | null {
   const at = (...xs: number[]) => xs.every((x, i) => b[i] === x);
   if (at(0xff, 0xd8, 0xff)) return "jpg";
   if (at(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "png";
+  // HEIF: an 'ftyp' box at offset 4, then the brand
+  const box = String.fromCharCode(...b.slice(4, 12));
+  if (box.startsWith("ftyp") && HEIF_BRANDS.includes(box.slice(4))) return "heic";
   if (at(0x49, 0x49, 0x2a, 0x00) || at(0x4d, 0x4d, 0x00, 0x2a) || at(0x49, 0x49, 0x2b, 0x00) || at(0x4d, 0x4d, 0x00, 0x2b)) return "tif";
   return null;
 }
@@ -49,7 +55,7 @@ async function receive(c: any, batchId: string, email: string, keyId: string | n
   const name = (c.req.query("name") ?? "").trim();
   const dot = name.lastIndexOf(".");
   const ext = dot > 0 ? EXTS[name.slice(dot + 1).toLowerCase()] : undefined;
-  if (!ext || name.length > 255) return c.json({ error: "only JPEG, PNG and TIFF files can be uploaded" }, 415);
+  if (!ext || name.length > 255) return c.json({ error: "only JPEG, PNG, TIFF and HEIC files can be uploaded" }, 415);
   const mod = Number(c.req.query("modified"));
   const modified = Number.isInteger(mod) && mod > 0 ? mod : null;
   const len = Number(c.req.header("Content-Length"));
@@ -66,11 +72,11 @@ async function receive(c: any, batchId: string, email: string, keyId: string | n
   } catch {
     return c.json({ error: "the upload did not finish" }, 422);
   }
-  const head = await c.env.BUCKET.get(key, { range: { offset: 0, length: 8 } });
+  const head = await c.env.BUCKET.get(key, { range: { offset: 0, length: 12 } });
   const kind = head ? sniff(new Uint8Array(await head.arrayBuffer())) : null;
   if (kind !== ext) {
     await c.env.BUCKET.delete(key);
-    return c.json({ error: "this file is not a JPEG, PNG or TIFF image" }, 415);
+    return c.json({ error: "this file is not a JPEG, PNG, TIFF or HEIC image" }, 415);
   }
   const now = Date.now();
   const jobId = newId();
@@ -184,13 +190,16 @@ uploadsApi.delete("/upload-keys/:id", async (c) => {
 
 // ---- the folder uploader (/u): an upload key, not Access, is the credential ----
 
-type KeyVars = { Bindings: HEnv["Bindings"]; Variables: { key: { id: string; email: string; batch_id: string; title: string } } };
+// a scan station key (rs_, stations.ts) sends into whichever batch its member scans into; that may be none (null)
+type KeyVars = { Bindings: HEnv["Bindings"]; Variables: { key: { id: string; email: string; batch_id: string | null; title: string | null; station?: boolean } } };
 export const keyUploads = new Hono<KeyVars>();
 
 keyUploads.use("*", async (c, next) => {
-  const key = /^Bearer (rk_[A-Za-z0-9_-]{10,100})$/.exec(c.req.header("Authorization") ?? "")?.[1];
+  const key = /^Bearer (r[ks]_[A-Za-z0-9_-]{10,100})$/.exec(c.req.header("Authorization") ?? "")?.[1];
   // the key's owner must still be a member and its batch must still exist
-  const row = key
+  const row = key?.startsWith("rs_")
+    ? await stationKeyRow(c.env.DB, key).then((r) => r && { ...r, station: true })
+    : key
     ? await c.env.DB.prepare(
         `SELECT k.id, k.email, k.batch_id, b.title FROM upload_keys k JOIN users u ON u.email = k.email JOIN batches b ON b.id = k.batch_id
          WHERE k.token_hash = ? AND k.revoked_at IS NULL`,
@@ -205,13 +214,15 @@ keyUploads.get("/check", (c) => c.json({ batch_title: c.get("key").title }));
 
 keyUploads.put("/upload", async (c) => {
   const k = c.get("key");
+  if (!k.batch_id) return c.json({ error: NO_BATCH }, 409);
   // checked before the body is read
   const used = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM uploads WHERE key_id = ? AND created_at > ?")
     .bind(k.id, Date.now() - 86_400_000).first<{ n: number }>();
   if ((used?.n ?? 0) >= KEY_DAILY_CAP)
     return c.json({ error: `this key has sent ${KEY_DAILY_CAP} files today, the most it can; try again tomorrow` }, 429);
   const res = await receive(c, k.batch_id, k.email, k.id);
-  if (res.status === 200) await c.env.DB.prepare("UPDATE upload_keys SET last_used_at = ? WHERE id = ?").bind(Date.now(), k.id).run();
+  if (res.status === 200)
+    await (k.station ? stationKeyUsed(c.env.DB, k.id) : c.env.DB.prepare("UPDATE upload_keys SET last_used_at = ? WHERE id = ?").bind(Date.now(), k.id).run());
   return res;
 });
 

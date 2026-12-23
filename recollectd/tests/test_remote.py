@@ -1,5 +1,9 @@
 import io
 import json
+import shutil
+import subprocess
+
+import pytest
 
 from PIL import Image
 
@@ -101,3 +105,16 @@ def test_phone_capture_original_untouched_copies_straightened_from_the_corners(c
     assert abs(w / h - max(side(0, 1), side(3, 2)) / max(side(0, 3), side(1, 2))) < 0.05  # the print's outline, not the photo's 4:3
     left, right = a[h // 2, int(w * .15)], a[h // 2, int(w * .85)]
     assert left[0] > left[2] + 60 and right[2] > right[0] + 60
+
+
+@pytest.mark.skipif(not (shutil.which("heif-enc") and shutil.which("heif-convert")), reason="libheif tools missing")
+def test_heic_from_the_scan_station_is_decoded_and_kept_as_the_original(cfg, fake, tmp_path):
+    src = tmp_path / "src.png"
+    src.write_bytes(png())
+    heic = tmp_path / "IMG_0003.HEIC"
+    subprocess.run(["heif-enc", "-A", "-q", "90", str(src), "-o", str(heic)], check=True, capture_output=True)
+    data = heic.read_bytes()
+    add_upload(fake, data, name="IMG_0003.HEIC", ext="heic", media="digital")
+    assert JobRunner(cfg).poll_once() is True
+    assert posted(fake, "/agent/photos")[0]["ext"] == "heic"
+    assert next(r[3] for r in fake.requests if r[1].endswith("/original")) == data
