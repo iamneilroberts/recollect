@@ -125,8 +125,7 @@ export function Album({ id }: { id: string }) {
         {d.album.kind === "batch" && d.album.batch_id && <> · <a href={`#/batches/${d.album.batch_id}`}>open the batch</a></>}
       </p>
       {error && <p className="error">{error}</p>}
-      {d.photos.length > 0 && search.box}
-      {search.searching && <p className="sub">{view.length} of {plural(d.photos.length, "photo")} match</p>}
+      {d.photos.length > 0 && search.bar(null, search.searching ? `${view.length} of ${d.photos.length}` : undefined)}
       {!sel.on ? (
         <div className="tools">
           <button className="big primary" disabled={!d.photos.length} onClick={() => setSharing(true)}>Share</button>

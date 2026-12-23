@@ -15,6 +15,7 @@ export function Review() {
   const [note, setNote] = useState("");
   const [requests, setRequests] = useState(0);
   const [groups, setGroups] = useState(0);
+  const [email, setEmail] = useState("");
 
   useEffect(() => {
     api<{ photos: ReviewPhoto[]; totals: { auto?: number; requests?: number } }>("GET", "/api/review")
@@ -29,6 +30,7 @@ export function Review() {
       .then((r) => { setChanges(groupChanges(r.changes).length); setStale(r.stale); })
       .catch(() => {});
     api<{ groups: number }>("GET", "/api/face-groups/count").then((r) => setGroups(r.groups)).catch(() => {});
+    api<{ email: string }>("GET", "/api/me").then((m) => setEmail(m.email)).catch(() => {});
   }, []);
 
   const left = photos?.reduce((n, p) => n + (p.unidentified_count ?? 0), 0) ?? 0;
@@ -58,6 +60,7 @@ export function Review() {
           </a>
         ))}
       </div>
+      {email && <p className="who">Signed in as {email}</p>}
     </main>
   );
 }
