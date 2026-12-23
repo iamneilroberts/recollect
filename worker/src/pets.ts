@@ -129,7 +129,7 @@ petsApi.get("/photos/:id/pets", async (c) => {
   if (!(await readyPhoto(db, id))) return c.json({ error: "not found" }, 404);
   const pets = await tagged(db, id);
   let suggestion = null;
-  if (!pets.length) {
+  if (!pets.length && !(await db.prepare("SELECT 1 FROM pet_dismissed WHERE photo_id = ?").bind(id).first())) {
     const shown = resolve(await liveAssertions(db, [id], ["tags", "category"])).get(id) ?? {};
     const animal = animalIn(shown.tags?.value, shown.category?.value);
     if (animal) {
@@ -139,6 +139,14 @@ petsApi.get("/photos/:id/pets", async (c) => {
     }
   }
   return c.json({ pets, suggestion });
+});
+
+/** "Not a pet": no pet suggestion on this photo again (tagging a pet by hand still works). */
+petsApi.post("/photos/:id/pets/dismiss", async (c) => {
+  const db = c.env.DB, id = c.req.param("id");
+  if (!(await readyPhoto(db, id))) return c.json({ error: "not found" }, 404);
+  await db.prepare("INSERT OR IGNORE INTO pet_dismissed (photo_id, dismissed_by, dismissed_at) VALUES (?, ?, ?)").bind(id, c.get("email"), Date.now()).run();
+  return c.json({ ok: true });
 });
 
 petsApi.put("/photos/:id/pets/:pet", async (c) => {

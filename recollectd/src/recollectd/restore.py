@@ -17,7 +17,7 @@ from recollectd import adjust as adjust_
 from recollectd.enhance import enhance
 from recollectd.remote import SUFFIX, Unreadable
 from recollectd.uploader import UploadError
-from recollectd.stage0 import _dpi, crop_to_print, flatten, make_derivatives, to_8bit
+from recollectd.stage0 import _dpi, crop_to_print, flatten, make_derivatives, prepare, to_8bit
 
 VERSION = 1
 FIXES = ("dust", "fade", "colorize", "upscale")  # also the order they run in
@@ -218,5 +218,30 @@ def view_copy_job(up, p: dict, work: Path) -> dict:
         up._req("PUT", f"/agent/photos/{pid}/view", content=(d / "view.jpg").read_bytes(),
                 headers={"Content-Type": "image/jpeg"})
         return {"width": w, "height": h}
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def recopy_job(up, p: dict, work: Path) -> dict:
+    """The batch's kind changed: makes the web and thumb copies again from the original as that kind (crop, negative
+    inversion, slide mount) and puts them to the Worker. The original is only read. The result says how they were made."""
+    pid = p["recopy_of"]
+    d = work / "recopy" / pid
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        src = _fetch_original(up, pid, p["ext"], d)
+        try:
+            prep = prepare(src, d / "work", p["media"], scanner=p.get("scanner", True), quad=p.get("quad"))
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as e:
+            raise Unreadable("the original is not a readable image") from e
+        for part, f in (("web", prep.web), ("thumb", prep.thumb)):
+            try:
+                up._req("PUT", f"/agent/photos/{pid}/{part}", content=f.read_bytes(), headers={"Content-Type": "image/webp"})
+            except UploadError as e:
+                if " -> 409 " in str(e):
+                    raise Dropped("this photo shows a restored copy someone kept; it was left as it is") from e
+                raise
+        return {"media": prep.media, "enhance": prep.enhance, "rotation": prep.rotation,
+                "print_w_in": prep.print_w_in, "print_h_in": prep.print_h_in, "back_score": prep.back_score}
     finally:
         shutil.rmtree(d, ignore_errors=True)

@@ -82,6 +82,9 @@ export function mockApi(): Plugin {
   type Pt = { id: string; name: string; species: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
   const pets: Pt[] = [{ id: "pt1", name: "Rex", species: "dog", birth_year: 2004, death_year: 2016, notes: "Chased every car." }];
   const petTags: { photo: string; pet: string }[] = [{ photo: "p1", pet: "pt1" }];
+  const petDismissed = new Set<string>(); // photos marked "Not a pet"
+  const photoMedia = new Map<string, string>(); // what each photo's copies were made as (default print)
+  const redoing = new Map<string, { media: string; at: number }>(); // copies being redone, done at `at`
   const petOut = (x: Pt) => {
     const ts = petTags.filter((t) => t.pet === x.id);
     const c = ts.length ? photos.find((p) => p.id === ts[0].photo)! : null;
@@ -741,7 +744,7 @@ export function mockApi(): Plugin {
 
   // ---- scanner control (#2): the mock "homelab" applies a command 2 s after it was sent; a flatbed scan adds 2 photos
   const station = { loop: "running", state: "waiting", resolution: 300, last_scan_at: Date.now() - 90_000 as number | null, scans: 4, error: null as string | null, error_at: null as number | null,
-    flatbed: { configured: true, film: true }, reported_at: Date.now(), online: true };
+    flatbed: { configured: true, film: true }, next_back: false, reported_at: Date.now(), online: true };
   const scanCmds: { id: string; command: string; args: any; by: string; state: string; error: string | null; created_at: number }[] = [];
   const advanceScanner = () => {
     station.reported_at = Date.now();
@@ -751,6 +754,7 @@ export function mockApi(): Plugin {
       if (c.command === "start") { station.loop = "running"; station.state = "waiting"; }
       if (c.command === "stop") { station.loop = "stopped"; station.state = "unknown"; }
       if (c.command === "settings") station.resolution = c.args.resolution;
+      if (c.command === "back") station.next_back = c.args.on;
       if (c.command === "flatbed" && active) { addPhoto(active, 800, 1100); addPhoto(active, 1100, 800); }
     }
   };
@@ -811,7 +815,7 @@ export function mockApi(): Plugin {
         advanceScanner();
         if (path === "/api/scanner" && m === "GET") return send({ station, commands: scanCmds.slice(-5).reverse() });
         if (path === "/api/scanner/commands" && m === "POST") {
-          if (!["start", "stop", "settings", "flatbed"].includes(body.command)) return send({ error: "unknown command" }, 400);
+          if (!["start", "stop", "settings", "flatbed", "back"].includes(body.command)) return send({ error: "unknown command" }, 400);
           const { command, ...args } = body;
           for (const c of scanCmds) if (c.state === "queued" && (c.command === command || (["start", "stop"].includes(c.command) && ["start", "stop"].includes(command)))) { c.state = "failed"; c.error = "replaced by a newer command"; }
           scanCmds.push({ id: `sc${scanCmds.length + 1}`, command, args, by: ME, state: "queued", error: null, created_at: Date.now() });
@@ -953,13 +957,14 @@ export function mockApi(): Plugin {
           const mini = (x: { id: string; name: string; species: string | null }) => ({ id: x.id, name: x.name, species: x.species });
           const tagged = () => petTags.filter((t) => t.photo === p.id).map((t) => mini(pets.find((q) => q.id === t.pet)!));
           if (r[2] && m === "PUT") { if (!pets.some((q) => q.id === r![2])) return send({ error: "not found" }, 404); if (!petTags.some((t) => t.photo === p.id && t.pet === r![2])) petTags.push({ photo: p.id, pet: r[2] }); return send({ pets: tagged() }); }
+          if (r[2] === "dismiss" && m === "POST") { petDismissed.add(p.id); return send({ ok: true }); }
           if (r[2] && m === "DELETE") { const i = petTags.findIndex((t) => t.photo === p.id && t.pet === r![2]); if (i >= 0) petTags.splice(i, 1); return send({ pets: tagged() }); }
           if (!r[2] && m === "GET") {
             const now = tagged();
             const tags: string[] = (best(p, "tags")?.value ?? []).map((x: string) => x.toLowerCase());
             const animal = ["dog", "cat"].find((a) => tags.includes(a));
             let suggestion: any = null;
-            if (animal && !now.length) { const same = pets.filter((q) => q.species === animal); suggestion = { animal, pets: (same.length ? same : pets).map(mini) }; }
+            if (animal && !now.length && !petDismissed.has(p.id)) { const same = pets.filter((q) => q.species === animal); suggestion = { animal, pets: (same.length ? same : pets).map(mini) }; }
             return send({ pets: now, suggestion });
           }
         }
@@ -1630,6 +1635,13 @@ export function mockApi(): Plugin {
             if (body.context !== undefined && body.context !== b.context) { b.context = body.context; if (b.priors_status !== "edited" && b.context.trim()) parse(b); }
             if (body.priors) { b.priors = body.priors; b.priors_status = "edited"; }
             return send(bview(b));
+          }
+          if (sub === "/recopy") { // redo the copies after a kind change: the mock "homelab" does one every 1.5 s
+            const now = Date.now(), kind = b.media ?? "print";
+            for (const [pid, j] of redoing) if (j.at <= now) { photoMedia.set(pid, j.media); redoing.delete(pid); }
+            const other = photos.filter((p) => p.batch_id === b.id && (photoMedia.get(p.id) ?? "print") !== kind);
+            if (m === "POST") other.filter((p) => !redoing.has(p.id)).forEach((p, i) => redoing.set(p.id, { media: kind, at: now + 1500 * (i + 1) }));
+            return send({ to_redo: other.filter((p) => !redoing.has(p.id)).length, kept: 0, working: other.filter((p) => redoing.has(p.id)).length });
           }
           if (sub === "/parse") { parse(b); return send(bview(b)); }
           if (sub === "/start") { active = b.id; lastScan = Date.now() - 5000; return send(bview(b)); }

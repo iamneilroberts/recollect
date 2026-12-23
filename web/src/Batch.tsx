@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, imgUrl, recheck, setPhotoList, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
+import { RedoCopies } from "./RedoCopies";
 import { dateText, TileBody } from "./Details";
 import { SelectTools, useSelection } from "./Move";
 import { NoteBox } from "./Note";
@@ -334,7 +335,8 @@ export function Batch({ id }: { id: string }) {
               Where the prints are kept
               <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="Mom's blue album, box 3" />
             </label>
-            <MediaSelect value={media} onChange={setMedia} note={photos.length ? "A change applies to photos added from now on." : undefined} />
+            <MediaSelect value={media} onChange={setMedia} note={photos.length ? "A change applies to photos added from now on; after saving you can redo the copies of the ones here." : undefined} />
+            <RedoCopies batchId={id} media={batch?.media} />
             <button className="big" onClick={saveDetails} disabled={!title.trim()}>
               Save
             </button>

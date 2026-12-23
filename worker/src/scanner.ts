@@ -20,7 +20,7 @@ const ONLINE_MS = 3 * 60_000;
 /** Every command the app may send, and the only values each may carry. */
 const SHEETFED_DPI = [300, 600]; // what the Z300 backend offers
 const FLATBED_DPI = [300, 600, 1200, 2400];
-type Cmd = { command: "start" | "stop" | "settings" | "flatbed"; args: Record<string, string | number> };
+type Cmd = { command: "start" | "stop" | "settings" | "flatbed" | "back"; args: Record<string, string | number | boolean> };
 
 export function parseCommand(b: any): Cmd | string {
   if (!b || typeof b !== "object" || Array.isArray(b)) return "invalid body";
@@ -33,6 +33,9 @@ export function parseCommand(b: any): Cmd | string {
     case "settings":
       if (!only("resolution")) return "unexpected field";
       return SHEETFED_DPI.includes(b.resolution) ? { command: "settings", args: { resolution: b.resolution } } : "resolution must be 300 or 600";
+    case "back": // "next scan is the back of the last one" (#4): one scan, then it turns itself off
+      if (!only("on")) return "unexpected field";
+      return typeof b.on === "boolean" ? { command: "back", args: { on: b.on } } : "on must be true or false";
     case "flatbed": {
       if (!only("source", "resolution", "mode")) return "unexpected field";
       const source = b.source ?? "flatbed", mode = b.mode ?? "color", resolution = b.resolution ?? (source === "film" ? 2400 : 600);
@@ -50,7 +53,7 @@ const LOOPS = ["running", "stopped", "failed", "unknown"];
 const STATES = ["waiting", "scanning", "misfeed", "jam", "no_scanner", "error", "unknown"];
 export type Status = {
   loop: string; state: string; resolution: number | null; last_scan_at: number | null; scans: number | null;
-  error: string | null; error_at: number | null; flatbed: { configured: boolean; film: boolean };
+  error: string | null; error_at: number | null; flatbed: { configured: boolean; film: boolean }; next_back: boolean;
 };
 
 /** The station's report, cleaned, or null when it is not one. Only known values are kept. */
@@ -66,6 +69,7 @@ export function cleanStatus(s: any): Status | null {
     error: typeof s.error === "string" && s.error.trim() ? s.error.trim().slice(0, 300) : null,
     error_at: int(s.error_at),
     flatbed: { configured: s.flatbed?.configured === true, film: s.flatbed?.configured === true && s.flatbed?.film === true },
+    next_back: s.next_back === true,
   };
 }
 
@@ -117,7 +121,7 @@ scannerApi.post("/scanner/commands", async (c) => {
   }
   // the newest start/stop or settings wins: an older one still waiting is dropped, so a homelab that was off does not
   // replay a string of stale commands when it comes back
-  const group = cmd.command === "start" || cmd.command === "stop" ? ["start", "stop"] : cmd.command === "settings" ? ["settings"] : [];
+  const group = cmd.command === "start" || cmd.command === "stop" ? ["start", "stop"] : cmd.command === "flatbed" ? [] : [cmd.command];
   const id = newId();
   await db.batch([
     ...(group.length

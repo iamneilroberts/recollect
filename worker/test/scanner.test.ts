@@ -62,6 +62,7 @@ describe("scanner commands", () => {
       { command: "settings", resolution: "600; reboot" },
       { command: "flatbed", source: "adf" },
       { command: "flatbed", mode: "lineart" },
+      { command: "back", on: "yes" },
       [],
       null,
     ]) expect((await send(bad)).status).toBe(400);

@@ -120,3 +120,16 @@ def test_only_the_z300_loops_scans_get_its_colour_fix(cfg, fake):
     sent = {b["source_name"]: b["enhance"] for b in (json.loads(r[3]) for r in fake.requests if r[1] == "/agent/photos")}
     assert sent["scan-20261223-101500.png"].get("scanner") is not False
     assert sent["flatbed-20261223-101600-1.png"]["scanner"] is False
+
+
+def test_a_told_back_waits_for_the_scan_before_it_and_says_so_on_complete(cfg, fake):
+    import json
+    back = make_scan(cfg, "scan-20261223-101510-back-of-20261223-101500.png")
+    front = make_scan(cfg, "scan-20261223-101500.png")
+    d = Daemon(cfg, clock=lambda: 0.0)
+    d.handle(back)  # the scan before it is still in the inbox: the back waits
+    assert back.exists() and not fake.requests
+    front.unlink()
+    d.handle(back)
+    done = [r for r in fake.requests if r[1].endswith("/complete")]
+    assert not back.exists() and [json.loads(r[3]) for r in done] == [{"back": True, "front": "scan-20261223-101500.png"}]

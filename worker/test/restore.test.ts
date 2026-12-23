@@ -86,7 +86,7 @@ describe("restoration (#7)", () => {
     const id = await photo();
     const r = (await (await send("POST", `/api/photos/${id}/restore`, { fixes: ["dust"], adjust: { warmth: 30, contrast: 0, brightness: -100 } })).json()) as any;
     expect(r.restoration.request).toEqual({ fixes: ["dust"], base: "enhanced", adjust: { brightness: -100, warmth: 30 } });
-    const job = await E.DB.prepare("SELECT payload FROM jobs").first<{ payload: string }>();
+    const job = await (E.DB as D1Database).prepare("SELECT payload FROM jobs").first<{ payload: string }>();
     expect(JSON.parse(job!.payload).adjust).toEqual({ brightness: -100, warmth: 30 });
     for (const adjust of [{ warmth: 101 }, { warmth: 1.5 }, { sharpen: 5 }, [3], "x"])
       expect((await send("POST", `/api/photos/${id}/restore`, { fixes: [], adjust })).status).toBe(400);

@@ -4,6 +4,8 @@ The browser never talks to the homelab. A member's command is a 'scanner' job on
 (kinds = SCANNER_KINDS, so a long enrich job never holds up a stop) claims it and ScanControl applies it:
   start / stop  -> systemctl --user start|stop <scan-loop unit>
   settings      -> the scan loop's settings file (watch-scan.sh reads it before every scan)
+  back          -> the "next-is-back" file beside it: the loop names its next scan scan-<time>-back.png and removes
+                   the file, and the daemon tells the Worker that scan is the back of the one before it (#4)
   flatbed       -> scanimage on the configured flatbed, split into prints, each written into the inbox
 Every program is run with an argv list (never a shell), and every value comes from an allowlist.
 Status (loop running?, the loop's .scan-status file, settings, flatbed set up?) is posted every minute and on change.
@@ -55,6 +57,10 @@ class ScanConfig:
     @property
     def status_file(self) -> Path:
         return self.inbox / ".scan-status"
+
+    @property
+    def back_flag(self) -> Path:
+        return self.settings.with_name("next-is-back")  # watch-scan.sh looks for it beside its settings file
 
     @classmethod
     def from_env(cls, inbox: Path, env=None) -> "ScanConfig | None":
@@ -131,6 +137,7 @@ class ScanControl:
             "last_scan_at": last * 1000 if last else None, "scans": _int(kv.get("scans")),
             "error": (kv.get("error") or "")[:200] or None, "error_at": err_at * 1000 if err_at else None,
             "flatbed": {"configured": bool(self.sc.flatbed_device), "film": bool(self.sc.flatbed_device and self.sc.film_source)},
+            "next_back": self.sc.back_flag.exists(),
         }
 
     # ---- commands ----
@@ -145,6 +152,8 @@ class ScanControl:
             msg = self._unit(cmd)
         elif cmd == "settings":
             msg = self._settings(args.get("resolution"))
+        elif cmd == "back":
+            msg = self._back(args.get("on"))
         elif cmd == "flatbed":
             msg = self.flatbed_scan(args.get("source", "flatbed"), args.get("resolution", 600), args.get("mode", "color"))
         else:
@@ -169,6 +178,17 @@ class ScanControl:
         tmp.write_text(f"resolution={resolution}\n")
         tmp.replace(p)  # the loop never reads a half-written file
         return f"next scans at {resolution} dpi"
+
+    def _back(self, on) -> str:
+        if on is not True and on is not False:
+            raise Refused("on must be true or false")
+        f = self.sc.back_flag
+        if on:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("1\n")
+            return "the next scan is the back of the last one"
+        f.unlink(missing_ok=True)
+        return "the next scan is a new photo"
 
     def flatbed_scan(self, source: str, resolution: int, mode: str) -> str:
         """Scans the whole flatbed, splits it into prints and puts each one in the inbox (lossless PNG, the scan's dpi)."""

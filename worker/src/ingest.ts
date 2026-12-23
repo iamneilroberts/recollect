@@ -65,10 +65,12 @@ export function outlineGap(a: Side, b: Side): number | null {
 /**
  * Run as a photo becomes ready. A back is scanned right after its front, or sometimes just before it, so the scan
  * before this one in the batch is the only candidate: this one is a back of it, or it is a back of this one.
+ * told: the scanner was told "next scan is the back of the last one" (see toldBack).
  */
-export async function pairStatements(db: D1Database, id: string): Promise<D1PreparedStatement[]> {
+export async function pairStatements(db: D1Database, id: string, told?: Told): Promise<D1PreparedStatement[]> {
   const cur = await db.prepare(`SELECT ${SIDE}, batch_id FROM photos WHERE id = ?`).bind(id).first<Side & { batch_id: string }>();
   if (!cur || cur.back_of) return [];
+  if (told) return toldBack(db, cur, told);
   const prev = await db.prepare(
     `SELECT ${SIDE} FROM photos WHERE batch_id = ? AND seq < ? AND status = 'ready' AND discarded = 0 ORDER BY seq DESC LIMIT 1`,
   ).bind(cur.batch_id, cur.seq).first<Side>();
@@ -98,6 +100,39 @@ export async function pairStatements(db: D1Database, id: string): Promise<D1Prep
        WHERE id = ?1 AND back_suggest IS NULL AND ${free}`,
     ).bind(back.id, front.id)];
   return [];
+}
+
+/** A told back (#4): the scan loop's file scan-<time>-back-of-<front time>.png; front is that front's file name. */
+export type Told = { front: string | null };
+export const FRONT_RE = /^scan-\d{8}-\d{6}\.png$/;
+
+/**
+ * A told back pairs at once only with the scan loop's own scan just before it in the batch (other photos, such as a
+ * phone upload, may sit in between), and only when that is the file the loop scanned as the front: if the front's file
+ * failed ingest, an older scan is never taken instead. Otherwise, or when that front has a back already, a person is
+ * asked (back_suggest), so the AI does not read the back as a photo meanwhile.
+ */
+async function toldBack(db: D1Database, cur: Side & { batch_id: string }, told: Told): Promise<D1PreparedStatement[]> {
+  const prev = await db.prepare(
+    `SELECT p.id, p.back_of, p.back_suggest, p.source_name, EXISTS (SELECT 1 FROM photos x WHERE x.back_of = p.id) AS has_back FROM photos p
+     WHERE p.batch_id = ? AND p.seq < ? AND p.status = 'ready' AND p.discarded = 0 AND p.source_name LIKE 'scan-%'
+       AND NOT EXISTS (SELECT 1 FROM uploads u WHERE u.photo_id = p.id)
+     ORDER BY p.seq DESC LIMIT 1`,
+  ).bind(cur.batch_id, cur.seq).first<{ id: string; back_of: string | null; back_suggest: string | null; source_name: string; has_back: number }>();
+  if (!prev) return [];
+  if (told.front !== null && prev.source_name === told.front && !prev.back_of && !prev.has_back)
+    return [
+      db.prepare(
+        `UPDATE photos SET back_of = ?2, back_auto = 1, back_suggest = NULL, back_score = 1,
+                enrich_status = CASE WHEN enrich_status = 'running' THEN enrich_status ELSE NULL END
+         WHERE id = ?1 AND back_of IS NULL AND NOT EXISTS (SELECT 1 FROM photos x WHERE x.back_of IN (?1, ?2))`,
+      ).bind(cur.id, prev.id),
+      markStale(db, "id = ?", prev.id),
+    ];
+  return [db.prepare(
+    `UPDATE photos SET back_suggest = ?2, enrich_status = CASE WHEN enrich_status = 'queued' THEN NULL ELSE enrich_status END
+     WHERE id = ?1 AND back_of IS NULL AND back_suggest IS NULL`,
+  ).bind(cur.id, prev.back_of ?? prev.back_suggest ?? prev.id)]; // a back (or a likely one) before it: its front
 }
 
 // ---- homelab routes ----

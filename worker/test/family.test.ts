@@ -25,7 +25,7 @@ beforeAll(async () => {
 const ADMIN = "neil@example.com", MOM = "mom@example.com", KID = "kid@example.com";
 
 beforeEach(async () => {
-  await E.DB.exec("DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM relationships; DELETE FROM relationships_removed; DELETE FROM pets; DELETE FROM photo_pets; DELETE FROM comments; DELETE FROM reactions; DELETE FROM audit_log;");
+  await E.DB.exec("DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM assertions; DELETE FROM jobs; DELETE FROM relationships; DELETE FROM relationships_removed; DELETE FROM pets; DELETE FROM photo_pets; DELETE FROM pet_dismissed; DELETE FROM comments; DELETE FROM reactions; DELETE FROM audit_log;");
   await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES (?, 'admin', 0), (?, 'member', 0), (?, 'member', 0)").bind(ADMIN, MOM, KID).run();
 });
 
@@ -195,6 +195,15 @@ describe("pets (#13)", () => {
     expect(page.photos).toEqual([expect.objectContaining({ id: p, sensitive: true })]);
     expect((await get(KID, "/api/pets")).pets[0]).toMatchObject({ photo_count: 1, cover: { id: p, sensitive: true } });
     expect((await req(KID, `/api/photos/${h}/pets`)).status).toBe(404);
+  });
+
+  it("Not a pet: the suggestion goes away for good on that photo only", async () => {
+    const [q, r] = [await mkPhoto(), await mkPhoto()];
+    await req(MOM, "/api/pets", { name: "Biscuit", species: "cat" });
+    for (const x of [q, r]) await assert(x, "tags", ["kitten"]);
+    expect((await req(KID, `/api/photos/${q}/pets/dismiss`, {})).status).toBe(200);
+    expect((await get(MOM, `/api/photos/${q}/pets`)).suggestion).toBeNull();
+    expect((await get(MOM, `/api/photos/${r}/pets`)).suggestion).toMatchObject({ animal: "cat" });
   });
 });
 
