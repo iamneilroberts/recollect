@@ -72,6 +72,7 @@ Nine slices. M0 to M5 are built in order and each is usable on its own. MC, MR a
 - Each person has a standing preference: allow, ask me, or never. They can override it per photo.
 - A photo leaves the vault only if every tagged person permits it. People without accounts (deceased, children, non-members) are represented by a steward, by default the admin.
 - "Ask me" requests wait in the app until the person signs in. A preference change applies at once to links that already exist.
+- Override 2026-12-22: keyword search box in the Gallery, album pages and Add photos (every word must match captions, descriptions, places, events, tags, print text, tagged names, batch title or note; a year or decade matches the date range). Natural-language search stays parked (#15).
 - **Done when:** a photo with a "never" person does not appear through a share link of its album, an "ask me" person sees a pending request they can approve or deny, and revoking a link stops access immediately.
 
 ### M5. Re-pass: "I remembered something"
@@ -191,3 +192,4 @@ Rules while locked:
 | 2026-12-22 | Override: per-photo notes and swiping between photos added to M1. Rotate added to the photo view as a fix. | Neil |
 | 2026-12-22 | Overrides: tagging a person without a detected face, and changing a wrong person tag, added to M2. | Neil |
 | 2026-12-22 | Override: confidence-controlled auto-tagging (#27) added to M2, as a separate 'auto' status the user reviews. Typed captions built early from M3 (editing a field locks it). | Neil |
+| 2026-12-22 | Override: keyword search box (Gallery, album pages, Add photos) added to M4. Add photos picker for albums built as part of M4 albums. | Neil |

@@ -451,6 +451,17 @@ export function mockApi(): Plugin {
           }
           return send({ changed });
         }
+        if (path === "/api/search") {
+          // dev only: word match on caption, date label, note and tagged names, like the Worker's /api/search
+          const words = (url.searchParams.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+          if (!words.length) return send({ photos: [], total: 0 });
+          const hits = photos.filter((p) => !p.discarded && !p.back_of).map(pub).filter((v) => {
+            const names = faces.filter((f) => f.photo_id === v.id && f.person_id && f.status !== "ignored").map((f) => pname(f.person_id) ?? "");
+            const text = [v.caption ?? "", v.date_label ?? "", v.note ?? "", ...names].join(" ").toLowerCase();
+            return words.every((w) => text.includes(w));
+          }).sort((a, b) => b.ready_at - a.ready_at);
+          return send({ photos: hits, total: hits.length });
+        }
         if (path === "/api/photos") return send({ photos: photos.filter((p) => !p.discarded && !p.back_of).map(pub).sort((a, b) => b.ready_at - a.ready_at), next: null });
         if (path === "/api/batches" && m === "GET")
           return send({ batches: [...batches].sort((a, b) => (a.id === "unsorted" ? 1 : b.id === "unsorted" ? -1 : b.created_at - a.created_at)).map((b) => ({ ...b, active: active === b.id, photo_count: photos.filter((p) => p.batch_id === b.id && !p.discarded).length })) });

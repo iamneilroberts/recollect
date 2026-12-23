@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, day, imgUrl, plural, setPhotoList, type AlbumPhoto, type AlbumRow, type Share } from "./api";
 import { TileBody } from "./Details";
 import { useSelection } from "./Move";
+import { useSearch } from "./Search";
 
 export function Albums() {
   const [albums, setAlbums] = useState<AlbumRow[] | null>(null);
@@ -66,6 +67,7 @@ export function Album({ id }: { id: string }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const sel = useSelection();
+  const search = useSearch();
 
   const load = useCallback(async () => {
     try {
@@ -80,6 +82,8 @@ export function Album({ id }: { id: string }) {
 
   if (!d) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
   const manual = d.album.kind === "manual";
+  const hitIds = new Set((search.hits ?? []).map((h) => h.id));
+  const view = search.hits ? d.photos.filter((p) => hitIds.has(p.id)) : d.photos;
   const out = d.photos.filter((p) => p.egress !== "allowed").length;
 
   const run = async (what: string, f: () => Promise<unknown>) => {
@@ -121,6 +125,8 @@ export function Album({ id }: { id: string }) {
         {d.album.kind === "batch" && d.album.batch_id && <> · <a href={`#/batches/${d.album.batch_id}`}>open the batch</a></>}
       </p>
       {error && <p className="error">{error}</p>}
+      {d.photos.length > 0 && search.box}
+      {search.searching && <p className="sub">{view.length} of {plural(d.photos.length, "photo")} match</p>}
       {!sel.on ? (
         <div className="tools">
           <button className="big primary" disabled={!d.photos.length} onClick={() => setSharing(true)}>Share</button>
@@ -132,18 +138,18 @@ export function Album({ id }: { id: string }) {
       ) : (
         <div className="tools selecting">
           <span>{sel.picked.size} selected</span>
-          <button className="big" onClick={() => sel.setPicked(new Set(d.photos.map((p) => p.id)))}>Select all</button>
+          <button className="big" onClick={() => sel.setPicked(new Set(view.map((p) => p.id)))}>Select all</button>
           <button className="big" onClick={sel.stop}>Cancel</button>
           <button className="big danger" disabled={!sel.picked.size} onClick={takeOut}>Remove from album</button>
         </div>
       )}
       {note && <p className="note">{note}</p>}
       <div className="grid strip">
-        {d.photos.map((p) => (
+        {view.map((p) => (
           <button
             key={p.id}
             className={"cell cap" + (sel.picked.has(p.id) ? " picked" : "")}
-            onClick={() => { if (sel.on) return sel.toggle(p.id); setPhotoList(d.photos.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
+            onClick={() => { if (sel.on) return sel.toggle(p.id); setPhotoList(view.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
             aria-label={sel.on ? "Select photo" : "Open photo"}
             aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
           >

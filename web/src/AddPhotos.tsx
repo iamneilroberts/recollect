@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, plural, type AlbumPhoto, type AlbumRow, type ImgInfo, type ListMeta } from "./api";
 import { TileBody } from "./Details";
+import { useSearch } from "./Search";
 
 type Tile = ImgInfo & ListMeta;
 type Source = { kind: "all" } | { kind: "batches" } | { kind: "albums" } | { kind: "batch" | "album"; id: string; title: string };
@@ -65,9 +66,11 @@ export function AddPhotos({ albumId }: { albumId: string }) {
     }
   }
 
+  const s = useSearch();
   const inAlbum = album?.ids ?? new Set<string>();
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const open = (tiles ?? []).filter((t) => !inAlbum.has(t.id));
+  const shown = src.kind === "all" && s.hits ? s.hits : tiles;
+  const open = (shown ?? []).filter((t) => !inAlbum.has(t.id));
   const allOn = open.length > 0 && open.every((t) => picked.has(t.id));
   const top = src.kind === "batch" ? "batches" : src.kind === "album" ? "albums" : src.kind;
 
@@ -105,7 +108,8 @@ export function AddPhotos({ albumId }: { albumId: string }) {
           {(src.kind === "batch" || src.kind === "album") && (
             <p><button className="linkbtn" onClick={() => setSrc({ kind: src.kind === "batch" ? "batches" : "albums" })}>← {src.kind === "batch" ? "Batches" : "Albums"}</button> · <strong>{src.title}</strong></p>
           )}
-          {tiles === null ? <p className="empty">Loading…</p> : (
+          {src.kind === "all" && s.box}
+          {shown === null ? <p className="empty">Loading…</p> : (
             <>
               {open.length > 0 && (
                 <button className="big" onClick={() => setPicked((s) => { const n = new Set(s); open.forEach((t) => (allOn ? n.delete(t.id) : n.add(t.id))); return n; })}>
@@ -113,7 +117,7 @@ export function AddPhotos({ albumId }: { albumId: string }) {
                 </button>
               )}
               <div className="grid strip">
-                {tiles.map((t) => {
+                {shown.map((t) => {
                   const there = inAlbum.has(t.id);
                   return (
                     <button
@@ -129,8 +133,8 @@ export function AddPhotos({ albumId }: { albumId: string }) {
                   );
                 })}
               </div>
-              {src.kind === "all" && next && <button className="big" onClick={more}>Load more</button>}
-              {tiles.length === 0 && <p className="empty">No photos here.</p>}
+              {src.kind === "all" && next && !s.searching && <button className="big" onClick={more}>Load more</button>}
+              {shown.length === 0 && <p className="empty">{s.searching && src.kind === "all" ? "No photos match." : "No photos here."}</p>}
             </>
           )}
         </>

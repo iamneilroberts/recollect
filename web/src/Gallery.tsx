@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { setPhotoList, usePoll, type Counts, type ListMeta } from "./api";
 import { TileBody } from "./Details";
 import { MoveBar, SelectTools, useSelection } from "./Move";
+import { useSearch } from "./Search";
 
 type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number } & Counts & ListMeta;
 type Page = { photos: Photo[]; next: string | null };
@@ -38,6 +39,9 @@ export function Gallery() {
   }, [refresh]);
   usePoll(refresh, 5000, true);
 
+  const s = useSearch();
+  const list = (s.hits as Photo[] | null) ?? photos;
+
   async function loadMore() {
     if (!next) return;
     const r = await fetch(`/api/photos?limit=60&before=${encodeURIComponent(next)}`);
@@ -53,14 +57,16 @@ export function Gallery() {
   return (
     <>
       {error && <p className="error">{error}</p>}
-      <SelectTools sel={sel} allIds={photos.map((p) => p.id)} onMoved={setNote} />
+      {s.box}
+      {s.searching && <p className="sub">{s.total === 1 ? "1 photo matches" : `${s.total} photos match`}{s.total > list.length ? ` (showing ${list.length})` : ""}</p>}
+      <SelectTools sel={sel} allIds={list.map((p) => p.id)} onMoved={setNote} />
       {note && <p className="note">{note}</p>}
       <main className="grid">
-        {photos.map((p) => (
+        {list.map((p) => (
           <button
             key={p.id}
             className={"cell cap" + (sel.picked.has(p.id) ? " picked" : "")}
-            onClick={() => { if (sel.on) return sel.toggle(p.id); setPhotoList(photos.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
+            onClick={() => { if (sel.on) return sel.toggle(p.id); setPhotoList(list.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
             aria-label={sel.on ? "Select photo" : "Open photo"}
             aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
           >
@@ -68,8 +74,9 @@ export function Gallery() {
           </button>
         ))}
       </main>
-      {photos.length === 0 && !error && <p className="empty">No photos yet. New scans appear here on their own.</p>}
-      {next && (
+      {!s.searching && photos.length === 0 && !error && <p className="empty">No photos yet. New scans appear here on their own.</p>}
+      {s.searching && list.length === 0 && <p className="empty">No photos match.</p>}
+      {next && !s.searching && (
         <div className="more">
           <button onClick={loadMore}>Load more</button>
         </div>

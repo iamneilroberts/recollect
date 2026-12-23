@@ -1738,3 +1738,28 @@ describe("M4 security review fixes", () => {
     expect((await pub(s.path)).status).toBe(404);
   });
 });
+
+describe("keyword search", () => {
+  it("every word must match captions, people, notes or years; signed-out callers are refused", async () => {
+    const [a, b, c2] = await mkPhotos(3);
+    await call(`/api/photos/${a}`, json(await asUser(), { caption: "Kids on the dock at the lake" }, "PATCH"));
+    await call(`/api/photos/${b}`, json(await asUser(), { caption: "Birthday cake at the lake house" }, "PATCH"));
+    await editField(a, { field: "date_earliest", value: "1985-06-01" });
+    await editField(a, { field: "date_latest", value: "1985-08-31" });
+    const kat = await mkPerson("Kat", { full_name: "Kat Rollins" });
+    await mkFace(b, { status: "confirmed", person_id: kat.id });
+    await E.DB.prepare("UPDATE photos SET note = 'grandma took this' WHERE id = ?").bind(c2).run();
+    const find = async (q: string) => ((await (await call(`/api/search?q=${encodeURIComponent(q)}`, { headers: await asUser() })).json()) as any).photos.map((p: any) => p.id).sort();
+    expect(await find("lake")).toEqual([a, b].sort());
+    expect(await find("LAKE dock")).toEqual([a]);
+    expect(await find("rollins lake")).toEqual([b]);
+    expect(await find("1985")).toEqual([a]);
+    expect(await find("1980s lake")).toEqual([a]);
+    expect(await find("1990s")).toEqual([]);
+    expect(await find("grandma")).toEqual([c2]);
+    expect(await find("   ")).toEqual([]);
+    const hit = ((await (await call(`/api/search?q=dock`, { headers: await asUser() })).json()) as any).photos[0];
+    expect(hit).toMatchObject({ id: a, caption: "Kids on the dock at the lake", date_label: "1985" });
+    expect((await call("/api/search?q=lake")).status).toBe(401);
+  });
+});
