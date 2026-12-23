@@ -22,7 +22,7 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 ## Wave 4: hardware and long tail
 - [ ] K ingest (#6, #32, #4, #5), L restoration (#7), M family extras (#11, #13, #16, #25) — building
 - [ ] N hardware (#1, #2, #3, #22) — needs Neil at scanner
-- [ ] #21 multi-tenant — ask Neil
+- [x] #21 multi-tenant — closed as not planned (Neil: "Keep single family")
 
 ## Neil (needs a person)
 - [ ] Acceptance checks M1–M5, ME; SPEC §8 success test (see git history of this file for the detail list)
