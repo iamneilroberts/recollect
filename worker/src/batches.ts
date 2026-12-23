@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "./env";
 import { queueMatch } from "./faces";
 import { type Priors, sha256Hex, validatePriors } from "./priors";
+import { markStale, withListFields } from "./shown";
 import { newId } from "./ulid";
 
 export type HEnv = { Bindings: Env; Variables: { email: string; role: string } };
@@ -28,6 +29,7 @@ export function priorFields(priors: Priors): [string, unknown, string | null][] 
  * Statements that (re)write the batch_context assertions of the ready photos in a batch
  * (or of some photos): old unlocked ones become superseded, one new one per non-null prior field.
  * A field a person locked on the photo is left alone and gets no new batch_context assertion.
+ * Photos already enriched are marked as able to learn more.
  */
 export async function batchContextStatements(
   db: D1Database, batchId: string, priors: Priors | null, context: string, photoIds?: string[],
@@ -40,6 +42,7 @@ export async function batchContextStatements(
        WHERE subject_type = 'photo' AND source = 'batch_context' AND locked = 0 AND status != 'superseded'
          AND subject_id IN (SELECT id FROM photos WHERE batch_id = ?${only})`,
     ).bind(batchId, ...onlyArgs),
+    markStale(db, `batch_id = ?${only}`, batchId, ...onlyArgs),
   ];
   if (!priors) return stmts;
   const hash = await sha256Hex(context);
@@ -202,10 +205,10 @@ batches.get("/:id/photos", async (c) => {
   if (!(await getBatchRow(c.env.DB, id))) return c.json({ error: "not found" }, 404);
   const { results } = await c.env.DB.prepare(
     `SELECT id, seq, ready_at, scanned_at, width, height, print_w_in, print_h_in, rotation, copies_v, batch_id, back_of,
-            faces_total, identified_count, unidentified_count, ignored_count, note, note_status
+            faces_total, identified_count, unidentified_count, ignored_count, note, note_status, enrich_status
      FROM photos WHERE batch_id = ? AND status = 'ready' AND discarded = 0 ORDER BY seq DESC LIMIT 500`,
-  ).bind(id).all();
-  return c.json({ photos: results });
+  ).bind(id).all<{ id: string }>();
+  return c.json({ photos: await withListFields(c.env.DB, results) });
 });
 
 const ID_RE = /^[0-9A-Z]{26}$/;

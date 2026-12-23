@@ -1,0 +1,409 @@
+// M3 enrichment: the `enrich` job (materialize, context, result), and the browser routes for fields, re-checks and
+// changes to confirm. The contract is docs/summaries/m3-plan.md "Build contract".
+import { Hono } from "hono";
+import type { HEnv } from "./batches";
+import { validDate } from "./priors";
+import { liveAssertions, resolve, type Shown, shownValues } from "./shown";
+
+const ID_RE = /^[0-9A-Z]{26}$/;
+export const CHUNK = 10;
+export const QUIET_MS = 2 * 60 * 1000;
+const MAX_IDS = 500;
+
+// ---- field rules (shared by Claude's result and a person's edit) ----
+
+const BAD = Symbol("bad");
+type Rule = (v: unknown) => unknown; // the normalized value, null for "no opinion", or BAD
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const onlyKeys = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).every((k) => keys.includes(k));
+/** A string of at most `max`; trimmed, and an empty one is no opinion. */
+const text = (max: number): Rule => (v) => (typeof v === "string" && v.length <= max ? v.trim() || null : BAD);
+const oneOf = (list: string[]): Rule => (v) => (typeof v === "string" && list.includes(v) ? v : BAD);
+const strings = (n: number, max: number): Rule => (v) =>
+  Array.isArray(v) && v.length <= n && v.every((s) => typeof s === "string" && s.length <= max) ? (v.length ? v : null) : BAD;
+const PLACE_KEYS = ["name", "city", "state", "country"];
+const place: Rule = (v) => {
+  if (!isObj(v) || !onlyKeys(v, PLACE_KEYS)) return BAD;
+  const out: Record<string, string | null> = {};
+  for (const k of PLACE_KEYS) {
+    const s = v[k] === undefined || v[k] === null ? null : text(200)(v[k]);
+    if (s === BAD) return BAD;
+    out[k] = s as string | null;
+  }
+  return PLACE_KEYS.some((k) => out[k] !== null) ? out : null;
+};
+
+export const FIELDS: Record<string, Rule> = {
+  category: oneOf(["candid people", "posed group", "portrait", "baby or child", "event", "scenery", "building", "vehicle", "pet or animal", "document or other"]),
+  caption: text(300),
+  description: text(1200),
+  date_earliest: (v) => (validDate(v) ? v : BAD),
+  date_latest: (v) => (validDate(v) ? v : BAD),
+  date_precision: oneOf(["day", "month", "season", "year", "range", "decade"]),
+  place,
+  event: text(200),
+  occasion: oneOf(["Christmas", "Easter", "Thanksgiving", "birthday", "wedding", "graduation", "vacation", "reunion", "funeral", "holiday other", "none"]),
+  setting: oneOf(["indoor", "outdoor"]),
+  scene: text(100),
+  tags: strings(20, 50),
+  visible_text: text(2000),
+  back_text: text(2000),
+  color_type: oneOf(["black-and-white", "toned", "hand-tinted", "color"]),
+  has_date_stamp: (v) => (typeof v === "boolean" ? v : BAD),
+  open_questions: strings(5, 300),
+};
+/** Fields where a re-run replaces an AI value nobody accepted instead of asking. */
+const FREE_TEXT = new Set(["caption", "description", "tags", "visible_text", "back_text", "scene", "open_questions"]);
+
+type Entry = { value: unknown; confidence: number; evidence: string[] };
+export type EnrichResult = { model: string | null; photos: { id: string; fields: Record<string, Entry> }[] };
+type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** Strict: unknown keys, unknown fields, ids outside the job, and bad values are refused. Null values are dropped. */
+export function validateEnrichResult(r: unknown, jobIds: string[]): Result<EnrichResult> {
+  const bad = (error: string) => ({ ok: false as const, error });
+  if (!isObj(r) || !onlyKeys(r, ["model", "photos"]) || !Array.isArray(r.photos)) return bad("result must be {model, photos}");
+  if (!(r.model === undefined || r.model === null || (typeof r.model === "string" && r.model.length <= 100))) return bad("bad model");
+  const seen = new Set<string>();
+  const photos: EnrichResult["photos"] = [];
+  for (const p of r.photos) {
+    if (!isObj(p) || !onlyKeys(p, ["id", "fields"]) || !isObj(p.fields)) return bad("photo must be {id, fields}");
+    if (typeof p.id !== "string" || !jobIds.includes(p.id)) return bad("photo id is not in this job");
+    if (seen.has(p.id)) return bad("duplicate photo id");
+    seen.add(p.id);
+    const fields: Record<string, Entry> = {};
+    for (const [f, e] of Object.entries(p.fields)) {
+      if (!FIELDS[f]) return bad(`unknown field ${f}`);
+      if (!isObj(e) || !onlyKeys(e, ["value", "confidence", "evidence"])) return bad(`${f} must be {value, confidence, evidence}`);
+      if (e.value === null || e.value === undefined) continue;
+      const value = FIELDS[f](e.value);
+      if (value === BAD) return bad(`bad ${f}`);
+      if (typeof e.confidence !== "number" || !(e.confidence >= 0 && e.confidence <= 1)) return bad(`${f} confidence must be 0..1`);
+      const ev = e.evidence ?? [];
+      if (!Array.isArray(ev) || ev.length > 5 || !ev.every((s) => typeof s === "string" && s.length <= 300)) return bad(`bad ${f} evidence`);
+      if (value !== null) fields[f] = { value, confidence: e.confidence, evidence: ev };
+    }
+    const lo = fields.date_earliest?.value as string | undefined;
+    const hi = fields.date_latest?.value as string | undefined;
+    if (!lo !== !hi) return bad("date_earliest and date_latest come together");
+    if (lo && hi && lo > hi) return bad("date_earliest is after date_latest");
+    photos.push({ id: p.id, fields });
+  }
+  return { ok: true, value: { model: (r.model as string | null | undefined) ?? null, photos } };
+}
+
+/** back_text only for a photo that has a back. */
+export async function checkEnrichResult(db: D1Database, res: EnrichResult): Promise<string | null> {
+  const withBack = res.photos.filter((p) => p.fields.back_text).map((p) => p.id);
+  if (!withBack.length) return null;
+  const { results } = await db.prepare(
+    "SELECT back_of FROM photos WHERE back_of IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0",
+  ).bind(JSON.stringify(withBack)).all<{ back_of: string }>();
+  const has = new Set(results.map((r) => r.back_of));
+  return withBack.every((id) => has.has(id)) ? null : "back_text for a photo without a back";
+}
+
+// ---- apply ----
+
+const canon = (v: unknown) => JSON.stringify(v);
+const lc = (s: unknown) => (typeof s === "string" ? s.trim().toLowerCase() : null);
+/** Every non-null part of the new place agrees with the shown place where that part is known. */
+const placeAgrees = (n: any, s: any) => isObj(n) && isObj(s) && PLACE_KEYS.every((k) => n[k] === null || s[k] === null || s[k] === undefined || lc(n[k]) === lc(s[k]));
+
+/** 1 = hold for confirmation, 0 = apply now. `shown` is the value showing before this run. */
+function pendingOf(field: string, value: unknown, shown: Shown | undefined): 0 | 1 {
+  if (!shown || canon(value) === canon(shown.value)) return 0;
+  if (shown.source === "claude" && FREE_TEXT.has(field)) return 0; // an AI value nobody accepted
+  if (field === "place" && placeAgrees(value, shown.value)) return 0;
+  return 1;
+}
+
+/** Dates go together: a range inside the shown range (one shown end alone counts for both) is a refinement. */
+function datePending(fields: Record<string, Entry>, shown: Record<string, Shown>): 0 | 1 {
+  const lo = (shown.date_earliest ?? shown.date_latest)?.value;
+  const hi = (shown.date_latest ?? shown.date_earliest)?.value;
+  if (typeof lo !== "string" || typeof hi !== "string") return 0;
+  return (fields.date_earliest.value as string) >= lo && (fields.date_latest.value as string) <= hi ? 0 : 1;
+}
+
+/**
+ * Apply rules: a locked field is skipped; a field with nothing shown, the same value, a refinement, or (free text)
+ * an AI value nobody accepted gets the new value at once; anything else is held as pending. Pending is decided against
+ * the value showing before this run. An older waiting Claude change for the field is always superseded; older
+ * unlocked Claude values only when the new one applies at once, so a shown value stays while a change waits.
+ * Photos of the job missing from the result are marked failed.
+ */
+export async function applyEnrichResult(db: D1Database, jobId: string, jobIds: string[], res: EnrichResult) {
+  const ids = res.photos.map((p) => p.id);
+  const live = await liveAssertions(db, ids);
+  const shownAll = resolve(live);
+  const lockedSet = new Set(live.filter((a) => a.locked).map((a) => `${a.subject_id}|${a.field}`));
+  const supersede: { p: string; f: string; pe: number }[] = [];
+  const insert: { p: string; f: string; v: string; c: number; e: string; pe: number }[] = [];
+  for (const p of res.photos) {
+    const shown = shownAll.get(p.id) ?? {};
+    const dates = p.fields.date_earliest ? datePending(p.fields, shown) : null;
+    for (const [f, e] of Object.entries(p.fields)) {
+      if (lockedSet.has(`${p.id}|${f}`)) continue;
+      const pe = f === "date_earliest" || f === "date_latest" || (f === "date_precision" && dates !== null) ? dates! : pendingOf(f, e.value, shown[f]);
+      supersede.push({ p: p.id, f, pe });
+      insert.push({ p: p.id, f, v: JSON.stringify(e.value), c: e.confidence, e: JSON.stringify(e.evidence), pe });
+    }
+  }
+  const now = Date.now();
+  const missing = jobIds.filter((id) => !ids.includes(id));
+  await db.batch([
+    db.prepare(
+      `UPDATE assertions SET status = 'superseded', pending = 0
+       WHERE subject_type = 'photo' AND source = 'claude' AND locked = 0 AND status = 'proposed'
+         AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE json_extract(j.value, '$.p') = assertions.subject_id
+                     AND json_extract(j.value, '$.f') = assertions.field AND (json_extract(j.value, '$.pe') = 0 OR assertions.pending = 1))`,
+    ).bind(JSON.stringify(supersede)),
+    db.prepare(
+      `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, model, job_id, pending, created_at)
+       SELECT 'photo', json_extract(j.value, '$.p'), json_extract(j.value, '$.f'), json_extract(j.value, '$.v'), 'claude',
+              json_extract(j.value, '$.c'), json_extract(j.value, '$.e'), 'proposed', 0, ?2, ?3, json_extract(j.value, '$.pe'), ?4
+       FROM json_each(?1) j
+       WHERE NOT EXISTS (SELECT 1 FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = json_extract(j.value, '$.p')
+                         AND a.field = json_extract(j.value, '$.f') AND a.locked = 1 AND a.status NOT IN ('superseded','rejected'))`,
+    ).bind(JSON.stringify(insert), res.model, jobId, now),
+    db.prepare("UPDATE photos SET enrich_status = 'done', enriched_at = ?, enrich_stale = 0 WHERE id IN (SELECT value FROM json_each(?)) AND back_of IS NULL")
+      .bind(now, JSON.stringify(ids)),
+    db.prepare("UPDATE photos SET enrich_status = 'failed' WHERE id IN (SELECT value FROM json_each(?)) AND enrich_status = 'running'")
+      .bind(JSON.stringify(missing)),
+  ]);
+  return { fields: insert.length, pending: insert.filter((r) => r.pe).length };
+}
+
+// ---- jobs ----
+
+/**
+ * Turn queued photos into enrich jobs of up to 10 per batch, in seq order. A short chunk waits until the batch has
+ * had no new scan for 2 minutes. One D1 batch, so concurrent pollers never put a photo in two jobs.
+ * (CHUNK is inlined: D1 binds numbers as REAL, which would make the division fractional.)
+ */
+export const materializeStatements = (db: D1Database, now: number) => [
+  db.prepare(
+    `INSERT INTO jobs (id, kind, status, payload, created_at, updated_at)
+     SELECT 'enrich-' || ?1 || '-' || q.batch_id || '-' || printf('%04d', q.chunk) || '-' || lower(hex(randomblob(4))), 'enrich', 'queued',
+            json_object('photo_ids', json_group_array(q.id ORDER BY q.seq, q.id), 'batch_id', q.batch_id), ?1, ?1
+     FROM (SELECT id, batch_id, seq, (ROW_NUMBER() OVER (PARTITION BY batch_id ORDER BY seq, id) - 1) / ${CHUNK} AS chunk
+           FROM photos WHERE enrich_status = 'queued' AND status = 'ready' AND discarded = 0 AND back_of IS NULL) q
+     GROUP BY q.batch_id, q.chunk
+     HAVING COUNT(*) = ${CHUNK} OR (SELECT MAX(s.scanned_at) FROM photos s WHERE s.batch_id = q.batch_id) < ?2`,
+  ).bind(now, now - QUIET_MS),
+  db.prepare(
+    `UPDATE photos SET enrich_status = 'running'
+     WHERE enrich_status = 'queued' AND id IN (SELECT j.value FROM jobs, json_each(jobs.payload, '$.photo_ids') j
+                                              WHERE jobs.kind = 'enrich' AND jobs.status = 'queued' AND jobs.created_at = ?)`,
+  ).bind(now),
+];
+
+export const enrichAgent = new Hono<HEnv>();
+
+const NEIGHBOUR_FIELDS = ["caption", "date_earliest", "date_latest", "place", "event"];
+
+enrichAgent.get("/enrich/context", async (c) => {
+  const ids = [...new Set((c.req.query("ids") ?? "").split(",").filter(Boolean))];
+  if (!ids.length || ids.length > CHUNK || !ids.every((x) => ID_RE.test(x))) return c.json({ error: "ids must be 1..10 photo ids" }, 400);
+  const db = c.env.DB;
+  const sel = JSON.stringify(ids);
+  const { results: photos } = await db.prepare(
+    "SELECT id, batch_id, seq, rotation, copies_v, note FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' ORDER BY batch_id, seq",
+  ).bind(sel).all<any>();
+  if (photos.length !== ids.length) return c.json({ error: "not found" }, 404);
+  const batchIds = JSON.stringify([...new Set(photos.map((p) => p.batch_id as string))]);
+  const [backs, faces, batchRows, neighbours] = await Promise.all([
+    db.prepare("SELECT id, back_of, rotation, copies_v FROM photos WHERE back_of IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0")
+      .bind(sel).all<any>(),
+    db.prepare(
+      `SELECT f.photo_id, pe.display_name AS name, f.x, f.y, f.w, f.h FROM faces f JOIN people pe ON pe.id = f.person_id
+       WHERE f.photo_id IN (SELECT value FROM json_each(?)) AND f.status = 'confirmed' ORDER BY f.photo_id, f.x, f.id`,
+    ).bind(sel).all<any>(),
+    db.prepare("SELECT id, title, context, priors FROM batches WHERE id IN (SELECT value FROM json_each(?))").bind(batchIds).all<any>(),
+    // up to 6 front photos per batch nearest by seq to the chunk, not in it
+    db.prepare(
+      `SELECT id, seq FROM (
+         SELECT n.id, n.seq, ROW_NUMBER() OVER (PARTITION BY n.batch_id ORDER BY
+           (SELECT MIN(ABS(n.seq - c.seq)) FROM photos c WHERE c.id IN (SELECT value FROM json_each(?1)) AND c.batch_id = n.batch_id), n.seq) AS rn
+         FROM photos n WHERE n.batch_id IN (SELECT value FROM json_each(?2)) AND n.status = 'ready' AND n.discarded = 0
+           AND n.back_of IS NULL AND n.id NOT IN (SELECT value FROM json_each(?1)))
+       WHERE rn <= 6 ORDER BY seq`,
+    ).bind(sel, batchIds).all<{ id: string; seq: number }>(),
+  ]);
+  const batches: Record<string, unknown> = {};
+  const priorNames: string[] = [];
+  for (const b of batchRows.results) {
+    const priors = b.priors ? JSON.parse(b.priors) : null;
+    for (const p of priors?.people ?? []) priorNames.push(p.name);
+    batches[b.id] = { title: b.title, context: b.context, priors };
+  }
+  const { results: people } = await db.prepare(
+    `SELECT display_name AS name, relation_to_me AS relation, birth_year, death_year FROM people
+     WHERE id IN (SELECT person_id FROM faces WHERE photo_id IN (SELECT value FROM json_each(?1)) AND status = 'confirmed')
+        OR lower(display_name) IN (SELECT lower(value) FROM json_each(?2)) OR lower(full_name) IN (SELECT lower(value) FROM json_each(?2))
+     ORDER BY display_name COLLATE NOCASE, id`,
+  ).bind(sel, JSON.stringify(priorNames)).all();
+  const shown = await shownValues(db, [...ids, ...neighbours.results.map((n) => n.id)]);
+  return c.json({
+    batches,
+    people,
+    photos: photos.map((p) => {
+      const back = backs.results.find((b) => b.back_of === p.id);
+      const known: Record<string, unknown> = {};
+      for (const [f, s] of Object.entries(shown.get(p.id) ?? {})) known[f] = { value: s.value, source: s.source, locked: s.locked };
+      return {
+        id: p.id, batch_id: p.batch_id, seq: p.seq, rotation: p.rotation, copies_v: p.copies_v,
+        back: back ? { id: back.id, rotation: back.rotation, copies_v: back.copies_v } : null,
+        note: p.note,
+        known,
+        named_faces: faces.results.filter((f) => f.photo_id === p.id).map(({ photo_id, ...f }) => f),
+      };
+    }),
+    neighbours: neighbours.results.map((n) => {
+      const s = shown.get(n.id) ?? {};
+      return { id: n.id, seq: n.seq, ...Object.fromEntries(NEIGHBOUR_FIELDS.map((f) => [f, s[f]?.value ?? null])) };
+    }),
+  });
+});
+
+// ---- browser ----
+
+/** Photo detail additions: the shown value per field, the changes waiting, and where enrichment stands. */
+export async function enrichDetail(db: D1Database, photoId: string) {
+  const [shownMap, pend, st] = await Promise.all([
+    shownValues(db, [photoId]),
+    db.prepare("SELECT id AS assertion_id, field, value, evidence FROM assertions WHERE subject_type = 'photo' AND subject_id = ? AND pending = 1 AND status = 'proposed' ORDER BY id")
+      .bind(photoId).all<any>(),
+    db.prepare("SELECT enrich_status, enriched_at, enrich_stale FROM photos WHERE id = ?").bind(photoId).first<any>(),
+  ]);
+  const shown = shownMap.get(photoId) ?? {};
+  return {
+    shown,
+    pending: pend.results.map((a) => ({
+      assertion_id: a.assertion_id, field: a.field, value: JSON.parse(a.value), evidence: a.evidence ? JSON.parse(a.evidence) : [],
+      current: shown[a.field] ? { value: shown[a.field].value, source: shown[a.field].source } : null,
+    })),
+    enrich: { status: st?.enrich_status ?? null, enriched_at: st?.enriched_at ?? null, stale: !!st?.enrich_stale },
+  };
+}
+
+/** A person's edit or accept locks the field: changes waiting for it no longer apply. */
+export const dropPending = (db: D1Database, photoId: string, field: string) =>
+  db.prepare("UPDATE assertions SET status = 'superseded', pending = 0 WHERE subject_type = 'photo' AND subject_id = ? AND field = ? AND pending = 1")
+    .bind(photoId, field);
+
+export const enrichApi = new Hono<HEnv>();
+
+enrichApi.patch("/photos/:id/fields", async (c) => {
+  const id = c.req.param("id");
+  const db = c.env.DB;
+  const photo = ID_RE.test(id) ? await db.prepare("SELECT id FROM photos WHERE id = ? AND status = 'ready'").bind(id).first() : null;
+  if (!photo) return c.json({ error: "not found" }, 404);
+  const b: any = await c.req.json().catch(() => null);
+  const field = b?.field;
+  if (!isObj(b) || typeof field !== "string" || !FIELDS[field]) return c.json({ error: "invalid body" }, 400);
+  if (b.accept !== undefined) {
+    if (!onlyKeys(b, ["field", "accept"]) || !Number.isInteger(b.accept)) return c.json({ error: "invalid body" }, 400);
+    const [r] = await db.batch([
+      db.prepare(
+        `UPDATE assertions SET locked = 1, status = 'accepted'
+         WHERE id = ? AND subject_type = 'photo' AND subject_id = ? AND field = ? AND pending = 0 AND status NOT IN ('superseded','rejected')`,
+      ).bind(b.accept, id, field),
+      dropPending(db, id, field),
+    ]);
+    if (!r.meta.changes) return c.json({ error: "not a value of this field" }, 400);
+  } else {
+    if (!onlyKeys(b, ["field", "value"])) return c.json({ error: "invalid body" }, 400);
+    const value = FIELDS[field](b.value);
+    if (value === BAD || value === null) return c.json({ error: `bad ${field}` }, 400);
+    // dates are edited one end at a time: each edit must keep earliest <= the other end showing now
+    if (field === "date_earliest" || field === "date_latest") {
+      const other = (await shownValues(db, [id], [field === "date_earliest" ? "date_latest" : "date_earliest"])).get(id);
+      const o = (other?.date_latest ?? other?.date_earliest)?.value as string | undefined;
+      if (o && (field === "date_earliest" ? (value as string) > o : (value as string) < o))
+        return c.json({ error: "date_earliest is after date_latest" }, 400);
+    }
+    await db.batch([
+      db.prepare("UPDATE assertions SET status = 'superseded' WHERE subject_type = 'photo' AND subject_id = ? AND field = ? AND source = 'user' AND status != 'superseded'")
+        .bind(id, field),
+      dropPending(db, id, field),
+      db.prepare(
+        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at)
+         VALUES ('photo', ?, ?, ?, 'user', NULL, '[]', 'accepted', 1, ?, ?)`,
+      ).bind(id, field, JSON.stringify(value), c.get("email"), Date.now()),
+    ]);
+  }
+  return c.json({ shown: (await shownValues(db, [id])).get(id) ?? {} });
+});
+
+enrichApi.post("/enrich", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  const db = c.env.DB;
+  if (!isObj(b) || Object.keys(b).length !== 1) return c.json({ error: "invalid body" }, 400);
+  let scope: string;
+  let arg: unknown[] = [];
+  if (b.photo_ids !== undefined) {
+    const ids = b.photo_ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > MAX_IDS || !ids.every((x) => typeof x === "string" && ID_RE.test(x)))
+      return c.json({ error: "invalid body" }, 400);
+    scope = "id IN (SELECT value FROM json_each(?))";
+    arg = [JSON.stringify(ids)];
+  } else if (b.batch_id !== undefined) {
+    if (typeof b.batch_id !== "string" || !(await db.prepare("SELECT 1 AS x FROM batches WHERE id = ?").bind(b.batch_id).first()))
+      return c.json({ error: "not found" }, 404);
+    scope = "batch_id = ?";
+    arg = [b.batch_id];
+  } else if (b.stale === true) {
+    scope = "enrich_stale = 1";
+  } else return c.json({ error: "invalid body" }, 400);
+  // a photo whose job is running keeps it: its result will mark it done
+  const r = await db.prepare(
+    `UPDATE photos SET enrich_status = 'queued'
+     WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL AND enrich_status IS NOT 'running' AND ${scope}`,
+  ).bind(...arg).run();
+  return c.json({ queued: r.meta.changes });
+});
+
+enrichApi.get("/changes", async (c) => {
+  const db = c.env.DB;
+  const batchId = c.req.query("batch_id");
+  const inBatch = batchId ? " AND p.batch_id = ?" : "";
+  const args = batchId ? [batchId] : [];
+  const [list, stale] = await Promise.all([
+    db.prepare(
+      `SELECT a.id AS assertion_id, a.subject_id AS photo_id, a.field, a.value, a.evidence, a.confidence, p.copies_v, p.rotation
+       FROM assertions a JOIN photos p ON p.id = a.subject_id
+       WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND p.status = 'ready' AND p.discarded = 0${inBatch}
+       ORDER BY p.batch_id, p.seq, a.field, a.id LIMIT 1000`,
+    ).bind(...args).all<any>(),
+    db.prepare(`SELECT COUNT(*) AS n FROM photos p WHERE p.enrich_stale = 1 AND p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL${inBatch}`)
+      .bind(...args).first<{ n: number }>(),
+  ]);
+  const shown = await shownValues(db, [...new Set(list.results.map((r) => r.photo_id as string))]);
+  return c.json({
+    changes: list.results.map((r) => {
+      const cur = shown.get(r.photo_id)?.[r.field];
+      return {
+        assertion_id: r.assertion_id, photo_id: r.photo_id, field: r.field, value: JSON.parse(r.value),
+        evidence: r.evidence ? JSON.parse(r.evidence) : [], confidence: r.confidence,
+        current: cur ? { value: cur.value, source: cur.source } : null,
+        photo: { id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation },
+      };
+    }),
+    stale: stale?.n ?? 0,
+  });
+});
+
+enrichApi.post("/changes", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  const ids = b?.assertion_ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_IDS || !ids.every((x) => Number.isInteger(x) && x > 0) ||
+      !["accept", "keep"].includes(b.action)) return c.json({ error: "invalid body" }, 400);
+  const set = b.action === "accept" ? "pending = 0, status = 'accepted', locked = 1" : "pending = 0, status = 'rejected'";
+  const r = await c.env.DB.prepare(
+    `UPDATE assertions SET ${set} WHERE id IN (SELECT value FROM json_each(?)) AND pending = 1 AND status = 'proposed'`,
+  ).bind(JSON.stringify(ids)).run();
+  return c.json({ changed: r.meta.changes });
+});

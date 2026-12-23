@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { better, markStale } from "./shown";
 import { newId } from "./ulid";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -64,7 +65,6 @@ export const recountOfFaces = (db: D1Database, faceIds: string[]) =>
 
 export type PhotoYears = { year_lo: number | null; year_hi: number | null; date_locked: boolean };
 const NO_YEARS: PhotoYears = { year_lo: null, year_hi: null, date_locked: false };
-const SOURCE_RANK: Record<string, number> = { user: 0, batch_context: 1, rule: 2, face_match: 3, claude: 4, jev: 5 };
 
 const yearOf = (v: unknown): number | null => {
   if (typeof v === "number" && Number.isInteger(v)) return v;
@@ -74,7 +74,8 @@ const yearOf = (v: unknown): number | null => {
 
 /**
  * Current best date range per photo, in years. The winning date_earliest / date_latest assertion is the one that is
- * locked first, then by source (user > batch_context > rule > face_match > claude > jev), then confidence, then newest.
+ * locked first, then by source (user > batch_context > rule > face_match > claude > jev), then confidence, then newest
+ * (`better` in shown.ts); pending values are left out.
  * With only one of the two fields, it gives both ends. `photoIds` null = every photo that has a face.
  */
 export async function photoYears(db: D1Database, photoIds: string[] | null): Promise<Map<string, PhotoYears>> {
@@ -82,13 +83,10 @@ export async function photoYears(db: D1Database, photoIds: string[] | null): Pro
   const stmt = db.prepare(
     `SELECT id, subject_id, field, value, source, confidence, locked FROM assertions
      WHERE subject_type = 'photo' AND field IN ('date_earliest','date_latest') AND status NOT IN ('superseded','rejected')
-       AND subject_id ${scope}`,
+       AND pending = 0 AND subject_id ${scope}`,
   );
   const { results } = await (photoIds ? stmt.bind(JSON.stringify(photoIds)) : stmt).all<any>();
   const best = new Map<string, { lo?: any; hi?: any }>();
-  const better = (a: any, b: any) =>
-    b.locked - a.locked || (SOURCE_RANK[a.source] ?? 9) - (SOURCE_RANK[b.source] ?? 9) ||
-    (b.confidence ?? -1) - (a.confidence ?? -1) || b.id - a.id;
   const parsed = results
     .map((r) => { let v: unknown = null; try { v = JSON.parse(r.value); } catch { /* skip */ } return { ...r, year: yearOf(v) }; })
     .filter((r) => r.year !== null);
@@ -251,6 +249,8 @@ faceApi.patch("/people/:id", async (c) => {
     const args = keys.map((k) => (k === "nicknames" && val[k] ? JSON.stringify(val[k]) : val[k]));
     stmts.push(db.prepare(`UPDATE people SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).bind(...args, Date.now(), id));
     if (birth !== cur.birth_year || death !== cur.death_year) stmts.push(queueMatch(db));
+    if (birth !== cur.birth_year || death !== cur.death_year || (val.display_name !== undefined && val.display_name !== cur.display_name))
+      stmts.push(markStale(db, "id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status = 'confirmed')", id));
     await db.batch(stmts);
   }
   return c.json(personOut(await db.prepare("SELECT * FROM people WHERE id = ?").bind(id).first()));
@@ -301,6 +301,7 @@ faceApi.post("/faces/bulk", async (c) => {
   if (b.action === "reject")
     stmts.push(db.prepare(`INSERT OR IGNORE INTO face_rejections (face_id, person_id, created_at) SELECT id, person_id, ? FROM faces WHERE ${pick}`).bind(now, sel));
   stmts.push(act, recountOfFaces(db, JSON.parse(sel)), queueMatch(db));
+  if (b.action === "confirm") stmts.push(markStale(db, "id IN (SELECT photo_id FROM faces WHERE id IN (SELECT value FROM json_each(?)))", sel));
   const res = await db.batch(stmts);
   return c.json({ changed: res[b.action === "reject" ? 1 : 0].meta.changes });
 });
@@ -368,6 +369,7 @@ faceApi.post("/faces/:id", async (c) => {
       return c.json({ error: "invalid body" }, 400);
   }
   stmts.push(recountPhotos(db, [face.photo_id]), queueMatch(db));
+  if (["confirm", "new_person", "clear"].includes(b.action)) stmts.push(markStale(db, "id = ?", face.photo_id));
   await db.batch(stmts);
   const out = await db.prepare(
     "SELECT id, photo_id, status, person_id, match_score, match_basis FROM faces WHERE id = ?",
@@ -409,6 +411,7 @@ faceApi.post("/photos/:id/faces", async (c) => {
        VALUES (?, ?, ?, ?, ?, ?, 0, 'confirmed', ?, 1, ?, ?, ?, ?)`,
     ).bind(id, photoId, b.x, b.y, b.w, b.h, personId, email, now, now, now),
     recountPhotos(db, [photoId]),
+    markStale(db, "id = ?", photoId),
   );
   await db.batch(stmts);
   return c.json({ face: { id, photo_id: photoId, status: "confirmed", person_id: personId, manual: 1 } });
