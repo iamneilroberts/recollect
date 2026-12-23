@@ -19,8 +19,12 @@ const supersedeNoteFacts = (db: D1Database, photoId: string) =>
      WHERE subject_type = 'photo' AND subject_id = ? AND source = 'user' AND locked = 0 AND status != 'superseded'`,
   ).bind(photoId);
 
-/** Statements that save a note (null clears it) and queue reading it. */
-export async function noteStatements(db: D1Database, photoId: string, note: string | null, creator: string) {
+/**
+ * Statements that save a note (null clears it) and queue reading it. With `prev`, the note is written only if it is
+ * still `prev` (compare-and-set): the caller checks the first statement's changes and retries on 0. The other
+ * statements are harmless then: the note that won is being read anew, and a job for a note that lost is ignored.
+ */
+export async function noteStatements(db: D1Database, photoId: string, note: string | null, creator: string, prev?: string | null) {
   const now = Date.now();
   // facts read from the old note go now, so the photo never shows facts its note no longer says
   const common = [supersedeNoteFacts(db, photoId), queueMatch(db), markStale(db, "id = ?", photoId)];
@@ -30,7 +34,9 @@ export async function noteStatements(db: D1Database, photoId: string, note: stri
     return [db.prepare("UPDATE photos SET note = ?, note_status = NULL WHERE id = ?").bind(note, photoId), ...common];
   const payload = { photo_id: photoId, context: note, context_hash: await sha256Hex(note), creator };
   return [
-    db.prepare("UPDATE photos SET note = ?, note_status = 'parsing' WHERE id = ?").bind(note, photoId),
+    prev === undefined
+      ? db.prepare("UPDATE photos SET note = ?, note_status = 'parsing' WHERE id = ?").bind(note, photoId)
+      : db.prepare("UPDATE photos SET note = ?, note_status = 'parsing' WHERE id = ? AND note IS ?").bind(note, photoId, prev),
     ...common,
     db.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'parse_priors', 'queued', ?, ?, ?)")
       .bind(newId(), JSON.stringify(payload), now, now),

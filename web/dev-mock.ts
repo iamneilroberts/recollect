@@ -609,6 +609,36 @@ export function mockApi(): Plugin {
     }
   };
 
+  // the homelab "reads" a photo's note after 2 s; people are capitalised words
+  const setNote = (p: P, note: string | null) => {
+    p.note = (note ?? "").trim() || null;
+    p.note_status = p.note ? "parsing" : null;
+    p.facts = [];
+    if (p.note) setTimeout(() => {
+      const names = [...new Set<string>(p.note!.match(/\b[A-Z][a-z]+\b/g) ?? [])].map((name) => ({ name, relation: null }));
+      const yr = p.note!.match(/\b(19|20)\d\d\b/)?.[0];
+      p.facts = [
+        ...(names.length ? [{ field: "people", value: names, source: "user", locked: false }] : []),
+        ...(yr ? [{ field: "date_earliest", value: `${yr}-01-01`, source: "user", locked: false }, { field: "date_latest", value: `${yr}-12-31`, source: "user", locked: false }] : []),
+      ];
+      p.note_status = "parsed";
+    }, 2000);
+  };
+  // ---- help queues (lane I): ask-the-family questions, feed skips, the help tally ----
+  const logins = [{ email: ME, person: null as string | null }, { email: "kat@example.com", person: "kat" }, { email: "milo@example.com", person: "sal" }];
+  type Qn = { id: string; photo_id: string; text: string; asked_by: string; ask_to: string | null; status: "open" | "answered"; answer: string | null; answered_by: string | null; created_at: number; answered_at: number | null };
+  const questions: Qn[] = [
+    { id: "q1", photo_id: "p3", text: "Who is the little one in the front?", asked_by: "kat@example.com", ask_to: ME, status: "open", answer: null, answered_by: null, created_at: Date.now() - 3600_000, answered_at: null },
+    { id: "q2", photo_id: "p4", text: "Was this the year we went to the lake?", asked_by: "milo@example.com", ask_to: null, status: "open", answer: null, answered_by: null, created_at: Date.now() - 7200_000, answered_at: null },
+  ];
+  const skips = new Map<string, number>();
+  const helpLog: { email: string; kind: string; n: number; at: number }[] = [
+    { email: ME, kind: "face", n: 3, at: Date.now() - 86_400_000 }, { email: "kat@example.com", kind: "date", n: 9, at: Date.now() - 2 * 3600_000 },
+  ];
+  // a shoebox of loose prints with no date or place yet (#28)
+  batches.push({ id: "b2", title: "Shoebox from the attic", context: "", physical_source: "shoebox", priors: null, priors_status: "none", created_at: 2 });
+  for (let i = 0; i < 5; i++) addPhoto("b2", i % 2 ? 1100 : 800, i % 2 ? 800 : 1100);
+
   return {
     name: "recollect-dev-mock",
     apply: "serve",
@@ -834,7 +864,7 @@ export function mockApi(): Plugin {
           overrides.set(`${q.photo_id}|${q.person_id}`, body.decision === "approve" ? "allow" : "deny");
           return send({ ok: true });
         }
-        // #40 Home: what's new (everything in the mock counts as "this week") and a fake GET /api/attention (lane I's contract)
+        // #40 Home: what's new (everything in the mock counts as "this week"); GET /api/attention is with the help queues below
         if (path === "/api/home" && m === "GET") {
           const live = fronts().sort((a, b) => b.ready_at - a.ready_at);
           const named = people.map((pe) => ({ id: pe.id, name: pe.display_name, photos: new Set(faces.filter((f) => f.person_id === pe.id && f.status === "confirmed").map((f) => f.photo_id)).size })).filter((x) => x.photos).sort((a, b) => b.photos - a.photos).slice(0, 3);
@@ -844,16 +874,6 @@ export function mockApi(): Plugin {
             places: places.slice(-2).map(({ id, name, city, state }) => ({ id, name, city, state })), events: events.slice(-1).map(({ id, name }) => ({ id, name })),
             notes: notes.filter((x) => x.status === "applied").slice(-2).map((x) => ({ id: x.id, text: x.text, target_type: x.target_type, target_id: x.target_id, photos: x.photos.size })),
           });
-        }
-        if (path === "/api/attention" && m === "GET") {
-          const live = fronts();
-          const cards = [
-            { kind: "faces", title: "Faces to name", count: live.reduce((t, p) => t + counts(p).unidentified_count, 0), href: "#/review", sub: "Who is in these photos?" },
-            { kind: "changes", title: "Guesses to check", count: live.reduce((t, p) => t + pendingOf(p).length, 0), href: "#/review/changes", sub: "Recollect thinks it found a better answer" },
-            { kind: "requests", title: "Asked to share", count: openRequests().length, href: "#/review/requests", sub: "Someone asked to share a photo" },
-            { kind: "duplicates", title: "Might be the same", count: (({ places: a, people: b }) => a.length + b.length)(hygiene()), href: "#/tidy", sub: "Places or people that may be the same" },
-          ];
-          return send({ cards });
         }
         if (path === "/api/me") return send({ email: ME, role: "admin" });
         if (path === "/api/hidden") return send({ photos: photos.filter((p) => hid.has(p.id) && !p.discarded).map((p) => ({ ...pub(p), hidden_by: hid.get(p.id)!.by, hidden_at: hid.get(p.id)!.at })) });
@@ -940,6 +960,7 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/api\/faces\/(\w+)$/)) && m === "POST") {
           const f = faces.find((q) => q.id === r![1]);
           if (!f) return send({ error: "not found" }, 404);
+          if (body.expect !== undefined && body.expect !== f.status) return send({ error: "someone just answered this one", status: f.status }, 409);
           const reset = () => { f.status = "unknown"; f.person_id = null; f.match_score = null; f.match_basis = null; };
           const a = body.action;
           if (a === "confirm") { f.status = "confirmed"; f.person_id = body.person_id; f.match_basis = null; }
@@ -989,6 +1010,116 @@ export function mockApi(): Plugin {
             if (f.person_id === pid && f.status !== "confirmed") Object.assign(f, { status: "unknown", person_id: null, match_score: null, match_basis: null });
           }
           return send({ person_id: pid, named, skipped: body.face_ids.length - named });
+        }
+        // ---- help queues (lane I) ----
+        {
+          const shown = fronts().filter((p) => !sens.has(p.id)); // the feed and Home counts skip hidden and sensitive photos
+          const photoOf = (p: P) => { const x = pub(p); return { id: p.id, copies_v: p.copies_v, rotation: p.rotation, width: x.width, height: x.height }; };
+          const accName = (email: string | null) => (email ? pname(logins.find((a) => a.email === email)?.person ?? null) ?? email : null);
+          const forMe = (q: Qn) => q.status === "open" && (q.ask_to === ME || (q.ask_to === null && q.asked_by !== ME)) && shown.some((p) => p.id === q.photo_id);
+          const aiQs = shown.flatMap((p) => { const v = best(p, "open_questions")?.value; return (Array.isArray(v) ? v : []).filter((t: string) => !(p.note ?? "").includes(`Q: ${t}`)).map((t: string) => ({ p, t })); });
+          const missing = (p: P, f: "date" | "place") => (f === "date" ? !best(p, "date_earliest") && !best(p, "date_latest") : !best(p, "place"));
+          const changeCards = () => {
+            const out = new Map<string, any>();
+            for (const p of shown) for (const c of pendingOf(p)) {
+              const key = `change:${p.id}:${c.field.startsWith("date_") ? "date" : c.field}`;
+              if (!out.has(key)) out.set(key, { kind: "change", key, photo: photoOf(p), changes: [] });
+              out.get(key).changes.push({ ...c, photo_id: p.id, confidence: asr.find((a) => a.id === c.assertion_id)!.confidence });
+            }
+            return [...out.values()];
+          };
+          if (path === "/api/attention") {
+            const dup = hygiene();
+            const n = {
+              asked: questions.filter(forMe).length, requests: openRequests().length,
+              faces: shown.reduce((t, p) => t + counts(p).unidentified_count, 0), changes: changeCards().length,
+              basics: shown.filter((p) => missing(p, "date") || missing(p, "place")).length, questions: aiQs.length,
+              duplicates: dup.places.length + dup.people.length,
+            };
+            const cards = [
+              { kind: "asked", title: "Answer family questions", count: n.asked, href: "#/feed/questions", sub: "Someone asked you about a photo" },
+              { kind: "requests", title: "Approve sharing", count: n.requests, href: "#/review/requests", sub: "Someone asked to share a photo" },
+              { kind: "faces", title: "Name faces", count: n.faces, href: "#/feed/faces", sub: "Who is in these photos?" },
+              { kind: "changes", title: "Check AI guesses", count: n.changes, href: "#/feed/changes", sub: "Recollect thinks it found a better answer" },
+              { kind: "basics", title: "Add dates and places", count: n.basics, href: "#/feed/basics", sub: "Photos with no date or place yet" },
+              { kind: "questions", title: "Answer photo questions", count: n.questions, href: "#/feed/questions", sub: "Things Recollect wondered about" },
+              { kind: "duplicates", title: "Possible duplicates", count: n.duplicates, href: "#/tidy", sub: "Places or people that may be the same" },
+            ];
+            return send({ cards: cards.filter((c) => c.count > 0) });
+          }
+          if (path === "/api/feed" && m === "GET") {
+            const kind = url.searchParams.get("kind") ?? "all";
+            const live = liveGroups();
+            const inGroup = new Set(live.flatMap((g) => g.faces.map((f) => f.face_id)));
+            const crop = (f: Fc) => { const p = photos.find((x) => x.id === f.photo_id)!; return { face_id: f.id, photo_id: p.id, copies_v: p.copies_v, rotation: p.rotation, x: f.x, y: f.y, w: f.w, h: f.h }; };
+            const onShown = (f: Fc) => shown.some((p) => p.id === f.photo_id);
+            const mixed = (lists: any[][]) => { const out: any[] = []; for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]); return out; };
+            const build: Record<string, () => any[]> = {
+              questions: () => [
+                ...questions.filter(forMe).map((q) => ({ kind: "question", key: `q:${q.id}`, photo: photoOf(photos.find((p) => p.id === q.photo_id)!), question: { id: q.id, text: q.text, from: accName(q.asked_by), to_me: q.ask_to === ME } })),
+                ...aiQs.map(({ p, t }) => ({ kind: "question", key: `aiq:${p.id}:${t.length}`, photo: photoOf(p), question: { id: null, text: t, from: null, to_me: false } })),
+              ],
+              faces: () => mixed([
+                faces.filter((f) => f.status === "suggested" && onShown(f)).sort((a, b) => (b.match_score ?? 0) - (a.match_score ?? 0))
+                  .map((f) => ({ kind: "face", mode: "suggested", key: `face:${f.id}`, photo: photoOf(photos.find((p) => p.id === f.photo_id)!), face: crop(f), person: { id: f.person_id, name: pname(f.person_id) } })),
+                live.map((g) => ({ kind: "face", mode: "group", key: `group:${g.id}`, photo: photoOf(photos.find((p) => p.id === g.faces[0].photo_id)!), face: g.faces[0], group: { id: g.id, size: g.size, faces: g.faces.slice(0, 12) } })),
+                faces.filter((f) => f.status === "unknown" && !f.manual && onShown(f) && !inGroup.has(f.id))
+                  .map((f) => ({ kind: "face", mode: "single", key: `face:${f.id}`, photo: photoOf(photos.find((p) => p.id === f.photo_id)!), face: crop(f) })),
+              ]),
+              changes: changeCards,
+              basics: () => (["date", "place"] as const).flatMap((field) => {
+                const byBatch = new Map<string, P[]>();
+                for (const p of shown) if (missing(p, field)) byBatch.set(p.batch_id, [...(byBatch.get(p.batch_id) ?? []), p]);
+                return [...byBatch].flatMap(([bid, ps]) => {
+                  const runs: P[][] = [];
+                  for (const p of ps.sort((a, b) => a.seq - b.seq)) { const run = runs[runs.length - 1]; if (run && p.seq - run[run.length - 1].seq <= 4 && run.length < 12) run.push(p); else runs.push([p]); }
+                  const b = batches.find((x) => x.id === bid)!;
+                  return runs.map((run) => ({ kind: "basics", key: `basics:${field}:${run[0].id}`, field, photo: photoOf(run[0]), batch: { id: bid, title: b.title, missing: ps.length }, photos: run.map(photoOf) }));
+                });
+              }).sort((a, b) => b.batch.missing - a.batch.missing || b.photos.length - a.photos.length),
+            };
+            if (kind !== "all" && !build[kind]) return send({ error: "unknown kind" }, 400);
+            const now = Date.now();
+            const lists = (kind === "all" ? Object.keys(build) : [kind]).map((k) => build[k]().filter((c) => !((skips.get(c.key) ?? 0) > now)));
+            return send({ cards: mixed(lists).slice(0, 30) });
+          }
+          if (path === "/api/feed/skip" && m === "POST") { skips.set(body.key, Date.now() + 3 * 86_400_000); return send({ ok: true }); }
+          const stats = (tz: number) => {
+            const DAY = 86_400_000, shift = tz * 60_000, today = Math.floor((Date.now() - shift) / DAY), mine = helpLog.filter((h) => h.email === ME);
+            const by: Record<string, number> = { face: 0, change: 0, question: 0, date: 0, place: 0 };
+            for (const h of mine) if (Math.floor((h.at - shift) / DAY) === today) by[h.kind] += h.n;
+            const days = new Set(mine.map((h) => Math.floor((h.at - shift) / DAY)));
+            let streak = 0;
+            for (let d = days.has(today) ? today : today - 1; days.has(d); d--) streak++;
+            return { today: { total: Object.values(by).reduce((a, b) => a + b, 0), ...by }, streak, family_week: helpLog.filter((h) => h.at > Date.now() - 7 * DAY).reduce((t, h) => t + h.n, 0) };
+          };
+          if (path === "/api/help/stats") return send(stats(Number(url.searchParams.get("tz") ?? 0)));
+          if (path === "/api/help/log" && m === "POST") { helpLog.push({ email: ME, kind: body.kind, n: body.n, at: Date.now() }); return send(stats(body.tz ?? 0)); }
+          if (path === "/api/questions/recipients") return send({ recipients: logins.filter((a) => a.email !== ME).map((a) => ({ email: a.email, name: pname(a.person) })) });
+          if (path === "/api/questions" && m === "POST") {
+            const text = String(body.text ?? "").replace(/\s+/g, " ").trim();
+            if (!text || !shown.some((p) => p.id === body.photo_id)) return send({ error: "invalid body" }, 400);
+            const q: Qn = { id: `q${questions.length + 1}`, photo_id: body.photo_id, text, asked_by: ME, ask_to: body.to ?? null, status: "open", answer: null, answered_by: null, created_at: Date.now(), answered_at: null };
+            questions.push(q);
+            return send(q);
+          }
+          if ((r = path.match(/^\/api\/photos\/(\w+)\/questions$/))) {
+            const list = questions.filter((q) => q.photo_id === r![1]).sort((a, b) => Number(a.status === "answered") - Number(b.status === "answered") || b.created_at - a.created_at);
+            return send({ questions: list.map((q) => ({ ...q, asked_by_name: accName(q.asked_by), ask_to_name: accName(q.ask_to), answered_by_name: accName(q.answered_by) })) });
+          }
+          if ((r = path.match(/^\/api\/photos\/(\w+)\/answer$/)) && m === "POST") {
+            const p = shown.find((x) => x.id === r![1]);
+            const answer = String(body.answer ?? "").replace(/\s+/g, " ").trim();
+            if (!p || !answer) return send({ error: "invalid body" }, 400);
+            const q = body.question_id ? questions.find((x) => x.id === body.question_id && x.photo_id === p.id) : null;
+            if (body.question_id && !q) return send({ error: "not found" }, 404);
+            const note = `${p.note ? p.note + "\n" : ""}Q: ${q ? q.text : body.question} A: ${answer}`;
+            if (note.length > 2000) return send({ error: "the photo's note is full" }, 409);
+            setNote(p, note);
+            const first = !q || q.status === "open";
+            if (q && first) Object.assign(q, { status: "answered", answer, answered_by: ME, answered_at: Date.now() });
+            return send({ ok: true, note, first });
+          }
         }
         if (path === "/api/auto/level" && m === "PUT") {
           autoLevel = body.threshold;
@@ -1160,20 +1291,7 @@ export function mockApi(): Plugin {
             const t = (body.caption ?? "").trim();
             if (t) p.facts.push({ field: "caption", value: t, source: "user", locked: true });
           }
-          if (body.note !== undefined) { // the homelab "reads" the note after 2 s; people are capitalised words
-            p.note = (body.note ?? "").trim() || null;
-            p.note_status = p.note ? "parsing" : null;
-            p.facts = [];
-            if (p.note) setTimeout(() => {
-              const names = [...new Set<string>(p.note.match(/\b[A-Z][a-z]+\b/g) ?? [])].map((name) => ({ name, relation: null }));
-              const yr = p.note.match(/\b(19|20)\d\d\b/)?.[0];
-              p.facts = [
-                ...(names.length ? [{ field: "people", value: names, source: "user", locked: false }] : []),
-                ...(yr ? [{ field: "date_earliest", value: `${yr}-01-01`, source: "user", locked: false }, { field: "date_latest", value: `${yr}-12-31`, source: "user", locked: false }] : []),
-              ];
-              p.note_status = "parsed";
-            }, 2000);
-          }
+          if (body.note !== undefined) setNote(p, body.note);
           return send(pub(p));
         }
         send({ error: "not found" }, 404);

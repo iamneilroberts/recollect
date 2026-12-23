@@ -5,6 +5,7 @@ import { FaceCrop } from "./Faces";
 import { MoveBar } from "./Move";
 import { AlbumBar, ShareSheet } from "./Albums";
 import { PhotoSharing } from "./Sharing";
+import { AskFamily } from "./Ask";
 import { CaptionBox, NoteBox } from "./Note";
 import { PrivacyBadges, PrivacyControls } from "./Settings";
 import { reviewQueue, setReviewQueue } from "./Review";
@@ -325,6 +326,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
       <PrivacyBadges privacy={photo.privacy} />
+      <AskFamily id={photo.id} onAnswered={load} />
       <details className="card more">
         <summary>More: rotate, move, albums, sharing, hide</summary>
         <button

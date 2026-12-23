@@ -5,6 +5,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import type { Env } from "./env";
+import { questionsFor } from "./help";
 import { myRequests } from "./egress";
 import { notHidden } from "./visibility";
 
@@ -44,7 +45,10 @@ export async function buildDigest(db: D1Database, email: string, since: number):
     const n = (await myRequests(db, email, "member")).filter((r) => r.created_at > since).length;
     if (n) { items += n; lines.push(`${plural(n, "photo is", "photos are")} waiting for you to say whether it can be shared: ${APP_URL}/#/review/requests`); }
   }
-  // prefs.question: the ask-the-family queue (#10) is not built yet; it adds its count here.
+  if (prefs.question) {
+    const n = await questionsFor(db, email, since);
+    if (n) { items += n; lines.push(`${plural(n, "family question is", "family questions are")} waiting for you: ${APP_URL}/#/feed/questions`); }
+  }
   if (prefs.new_photo_of_me) {
     const r = await db.prepare(
       `SELECT COUNT(DISTINCT f.photo_id) AS n FROM users u JOIN faces f ON f.person_id = u.person_id JOIN photos p ON p.id = f.photo_id

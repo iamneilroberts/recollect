@@ -159,6 +159,13 @@ inputs_hash: hash of everything the claim was derived from
 
 Resolution per field: a locked assertion wins. Otherwise the highest-ranked source wins (user, batch context, rule, face match, Claude, Jev), then the highest confidence. The winner is copied to the `photos` row. History is kept, so the UI can show why the app believes something.
 
+### 4.3 Help queues (migration 0017)
+
+- `questions`: a family member's question about a photo, to one account (`ask_to`) or everyone (NULL). An answer is appended to the photo's note as "Q: … A: …" (the same path as answering the AI's open questions), so the note reader proposes facts; no field is written directly.
+- `feed_skips`: "Skip" in the help feed hides a card from that person for 3 days.
+- `help_log`: one row per answer given in the feed (kind, how many photos or faces it covered), for today's count, the day streak and the family's weekly total. Written by the browser after the real action succeeds.
+- `GET /api/attention` (Home cards) and `GET /api/feed` count and list only photos matching `VISIBLE` in `worker/src/help.ts`, the one place for the hide-in-vault rule.
+
 ## 5. Learning and re-pass
 
 The app does not train models. It learns by growing three things: the face gallery, the entity records, and the set of reviewed photos used for similar-photo lookup. A re-pass spreads new knowledge in three levels, cheapest first:

@@ -16,6 +16,7 @@ import { Requests } from "./Sharing";
 import { Tidy } from "./Tidy";
 import { Home } from "./Home";
 import { Admin, Hidden, Settings } from "./Settings";
+import { Feed } from "./Feed";
 import { GalleryPage } from "./Galleries";
 import { Layouts } from "./Layouts";
 import { PlaceMap, Timeline } from "./Timeline";
@@ -44,6 +45,7 @@ export function App() {
   const aladd = path.match(/^#\/album\/([^/]+)\/add$/);
   const allay = path.match(/^#\/album\/([^/]+)\/layouts$/);
   const gal = path.match(/^#\/galleries\/([^/]+)$/);
+  const feed = path.match(/^#\/feed\/(\w+)$/);
   const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy)/.test(path) ? "people" : path.startsWith("#/review") ? "review" : /^#\/(photo|timeline|map)/.test(path) ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
@@ -69,7 +71,9 @@ export function App() {
           ))}
         </nav>
       </header>
-      {ph ? (
+      {feed ? (
+        <Feed key={feed[1]} kind={feed[1]} />
+      ) : ph ? (
         <PhotoView key={ph[1]} id={decodeURIComponent(ph[1])} review={query.includes("review=1")} />
       ) : pe ? (
         <Person key={pe[1]} id={decodeURIComponent(pe[1])} />
