@@ -99,7 +99,7 @@ export function Feed({ kind }: { kind: string }) {
     s: () => { if (c && !done[c.key]) skip(cur, c); },
     y: () => press(here(), "y"),
     n: () => press(here(), "n"),
-    "/": () => here()?.querySelector<HTMLElement>("input, textarea")?.focus(),
+    "/": () => { const f = here()?.querySelector<HTMLElement>("input, textarea"); if (f) f.focus(); else press(here(), "/"); },
     Escape: close,
   });
 
@@ -110,13 +110,15 @@ export function Feed({ kind }: { kind: string }) {
         <div className="ftitle">
           <strong>{TITLE[kind] ?? "Help out"}</strong>
           <span className="sub">
+            {cards && cards.length > 0 ? `${Math.min(cur + 1, cards.length)} / ${cards.length} · ` : ""}
             {session ? `${plural(session, "answer")} this visit` : "Swipe up for the next one"}
             {stats && stats.streak > 1 ? ` · ${stats.streak} days in a row` : ""}
           </span>
           <span className="sub keyhint">Keys: Y yes · N no · S skip · J/K next/back · / type a name, Enter saves it · Esc close</span>
         </div>
-        {cards && cards.length > 0 && <span className="fpos">{Math.min(cur + 1, cards.length)} / {cards.length}</span>}
+        {stats && stats.today.total > 0 && <span className="ftoday"><b>{stats.today.total}</b> today</span>}
       </div>
+      {cards && cards.length > 0 && <span className="ftrack" aria-hidden="true"><span style={{ width: `${(Math.min(cur + 1, cards.length) / cards.length) * 100}%` }} /></span>}
       {error && <p className="error">{error}</p>}
       <div className="feedscroll" ref={box} onScroll={(e) => setCur(Math.round(e.currentTarget.scrollTop / Math.max(1, e.currentTarget.clientHeight)))}>
         {cards?.map((c, i) => {
@@ -131,7 +133,7 @@ export function Feed({ kind }: { kind: string }) {
                 <div className="fstage" />
               )}
               <div className="ffoot">
-                {!done[c.key] && <button className="fskip" onClick={() => skip(i, c)}>Skip</button>}
+                {!done[c.key] && <button className="fskip" onClick={() => skip(i, c)}>Skip for now</button>}
                 <a href={`#/photo/${c.photo.id}`}>Open photo</a>
               </div>
             </section>
@@ -167,12 +169,12 @@ function Stage({ p }: { p: Photo }) {
 
 function CardBody({ c, people, onDone }: { c: Card; people: PersonRow[]; onDone: Done }) {
   if (c.kind === "face" && c.mode === "group") return <GroupBody c={c} people={people} onDone={onDone} />;
+  if (c.kind === "face" && c.mode === "suggested") return <SuggestedBody c={c} people={people} onDone={onDone} />;
   if (c.kind === "basics") return <BasicsBody c={c} onDone={onDone} />;
   return (
     <>
       <Stage p={c.photo} />
       <div className="fpanel">
-        {c.kind === "face" && c.mode === "suggested" && <SuggestedBody c={c} onDone={onDone} />}
         {c.kind === "face" && c.mode === "single" && <SingleBody c={c} people={people} onDone={onDone} />}
         {c.kind === "change" && groupChanges(c.changes).map((row) => (
           <ChangeItem key={row.key} c={{ ...row, photo: undefined }} onDone={() => onDone("change", 1, "Thanks. Saved.")} />
@@ -197,25 +199,37 @@ function useAct(onError: (m: string) => void, onDone: Done) {
   return { busy, run };
 }
 
-function SuggestedBody({ c, onDone }: { c: Extract<Card, { kind: "face" }>; onDone: Done }) {
+/** "Is this Kat?": the face as large as fits, Yes and No at the bottom in thumb reach, or a different name. */
+function SuggestedBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" }>; people: PersonRow[]; onDone: Done }) {
   const [err, setErr] = useState("");
+  const [other, setOther] = useDraft(`${c.key}|other`, false);
   const { busy, run } = useAct(setErr, onDone);
   const who = c.person!.name;
   const act = (body: object, msg: string) => run(async () => { await api("POST", `/api/faces/${c.face.face_id}`, { ...body, expect: "suggested" }); onDone("face", 1, msg); });
   return (
     <>
-      <div className="fhead"><FaceCrop crop={c.face} className="med" /><p className="fq">Is this {who}?</p></div>
-      <div className="row">
-        <button className="big primary" data-key="y" disabled={busy} onClick={() => act({ action: "confirm", person_id: c.person!.id }, `Yes, ${who}. Saved.`)}>Yes</button>
-        <button className="big" data-key="n" disabled={busy} onClick={() => act({ action: "reject" }, `Not ${who}. Saved.`)}>No</button>
+      <div className="fstage fface"><FaceCrop crop={c.face} className="fill" /></div>
+      <div className="fpanel">
+        <p className="fq big">Is this {who}?</p>
+        <p className="sub">It looks like photos where {who} is already named. Only you can say for sure.</p>
+        {other ? (
+          <NamePicker draft={c.key} people={people.filter((p) => p.id !== c.person!.id)} count={1} busy={busy} focus
+            onSave={(t, name) => act("person_id" in t ? { action: "confirm", ...t } : { action: "new_person", ...t }, `Named ${name}. Saved.`)} />
+        ) : (
+          <button className="big pill" data-key="/" disabled={busy} onClick={() => setOther(true)}>Someone else? Type a name</button>
+        )}
+        {err && <p className="error">{err}</p>}
+        <div className="fanswers">
+          <button className="big primary" data-key="y" disabled={busy} onClick={() => act({ action: "confirm", person_id: c.person!.id }, `Yes, ${who}. Saved.`)}>Yes, {who}</button>
+          <button className="big" data-key="n" disabled={busy} onClick={() => act({ action: "reject" }, `Not ${who}. Saved.`)}>No</button>
+        </div>
       </div>
-      {err && <p className="error">{err}</p>}
     </>
   );
 }
 
 /** Type a name or tap someone already added. `count` is how many faces the name goes to. */
-function NamePicker({ draft, people, count, busy, onSave }: { draft: string; people: PersonRow[]; count: number; busy: boolean; onSave: (target: object, name: string) => void }) {
+function NamePicker({ draft, people, count, busy, focus, onSave }: { draft: string; people: PersonRow[]; count: number; busy: boolean; focus?: boolean; onSave: (target: object, name: string) => void }) {
   const [q, setQ] = useDraft(`${draft}|name`, "");
   const [chosen, setChosen] = useState<PersonRow | null>(null);
   const typed = q.trim();
@@ -224,7 +238,7 @@ function NamePicker({ draft, people, count, busy, onSave }: { draft: string; peo
   const name = pick?.display_name ?? typed;
   return (
     <>
-      <input value={q} onChange={(e) => { setQ(e.target.value); setChosen(null); }} placeholder="Type a name"
+      <input value={q} onChange={(e) => { setQ(e.target.value); setChosen(null); }} placeholder="Type a name" autoFocus={focus}
         onKeyDown={(e) => {
           // Enter saves only to someone already added; a new person still takes a tap, so a typo can't make one
           if (e.key === "Enter" && pick && count && !busy) { e.preventDefault(); onSave({ person_id: pick.id }, name); }
