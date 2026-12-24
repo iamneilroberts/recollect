@@ -731,3 +731,6 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .sugs .k { font-size:.9rem; color:var(--muted); }
 @media (max-width:640px) { .sbar { position:relative; } .sfield { position:static; } .sugs { left:0; right:0; } } /* a phone: the list spans the whole row */
 @media (prefers-color-scheme: dark) { .sugs { background:var(--card); box-shadow:0 6px 24px #0008; } .sugs .ic, .sugs li.hl { background:#3a332c; } }
+/* signed in, but not on the family list yet */
+.notmember { max-width:30rem; padding-top:12vh; }
+.notmember .wordmark { margin-bottom:1.5rem; }
