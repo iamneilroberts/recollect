@@ -70,6 +70,7 @@ Each stage is cheaper than the next, and later stages only get what earlier ones
 ### 3.1 Stage 0 details
 
 - Same print scanned twice (issue #1 step 5, 0027): stage 0 stores a 64-bit difference hash of the web copy at 4 turns (`photos.dhash`, after flat edges such as the scanner bed and a white border are trimmed, so a scan with its border cropped off still matches) and a sharpness score (variance of the Laplacian at 1024 px). `/api/duplicates` pairs ready, shown, non-back, non-document photos within 6 of 64 bits on each request; only answers are stored (`duplicate_dismissed`). "Keep" copies the other scan's person-confirmed dates, place, event, description and people to the kept one with the bulk-apply rules, then hides the other (`hidden_by` = who answered, `duplicate_of` = the scan kept), so it is undone from the Hidden photos page. Nothing skips stages 2 and 3. Older photos: `recollectd/scripts/backfill_dhash.py`.
+- Search by main colour (issue #1, 0030): stage 0 names up to 3 main colours of the web copy with their shares (red, orange, yellow, green, blue, purple, pink, brown), or says it is black and white or sepia (`recollectd/colour.py`: HSV on a 128 px copy after the same edge trim, very dark and paper-white pixels ignored; thresholds in the module). One `photo_colours` row per colour; `/api/search?colour=<name>` matches a photo when the colour is among them. Older photos: `recollectd/scripts/backfill_colour.py`.
 - Print size in inches comes from pixels divided by dpi. Print format is dating evidence (square 3.5 inch prints, 3.5 by 5, 4 by 6).
 - The scanner returns the full sheet width (2550 px at 300 dpi) with the print on a dark background. The original is the scan file exactly as scanned. Stage 0 finds the print by columns (a column is background when almost all of it matches the dark background) and uses that crop, plus a small margin, only for the web copy, the thumbnail and the print size. Changed in M0 (2026-12-18): storing the crop as the original cut picture content off 6 of 20 dark test prints.
 
@@ -164,6 +165,7 @@ A person picks fixes on one photo (More, Restore); the Worker queues a `restore`
 | `stars` | per-user favourite: email, photo (0014, #37). Private to that user; feeds the Starred search filter |
 | `hygiene_dismissed` | place or person pairs a member marked "Not the same" (#38), so they are not suggested again |
 | `duplicate_dismissed` | photo pairs a member answered "Keep both" or "Not the same photo" (0027), so they are not asked again |
+| `photo_colours` | a photo's main colours from stage 0 (0030): photo, name, share; the search colour filter |
 | `notify_prefs`, `notify_outbox` | per-user email choices (share_request, question, new_photo_of_me) and the digests built for sending (0016, #18) |
 | `galleries` | smart galleries (0018, #30): title, saved search filters (JSON), maker. Published as a `shares` row with target `album` / `gallery:<id>` |
 | `gallery_takedowns` | a viewer took a photo out of a published gallery; `pending`/`kept` keep it out, `restored` lets it back |
