@@ -566,6 +566,7 @@ export function mockApi(): Plugin {
   const personSide = (x: Pe) => { const r = prow(x); return { ...x, nicknames: x.nicknames, linked: linked(x.id), photo_count: r.confirmed_count, cover: r.cover }; };
   const hygiene = () => ({ places: pairsOf("place", places, placeWhy, placeOut), people: pairsOf("person", people, personWhy, personSide) });
   const RANKP = ["allow", "ask", "never"];
+  const shifts = new Map<string, { items: { made: As[]; old: [As, string, boolean][] }[]; undone: boolean }>();
   const bulkApply = (b: any) => {
     const over = new Set<string>(b.overwrite ?? []);
     const applied: Record<string, number> = { date: 0, place: 0, event: 0, description: 0, person: 0 };
@@ -966,6 +967,37 @@ export function mockApi(): Plugin {
           if (!Array.isArray(body.photo_ids) || !body.photo_ids.length) return send({ error: "invalid body" }, 400);
           if ((body.date_earliest || body.date_latest) && !(body.date_earliest && body.date_latest && body.date_earliest <= body.date_latest)) return send({ error: "a date range needs date_earliest and date_latest, in order" }, 400);
           return send(bulkApply(body));
+        }
+        // #1 item 4 batch date shift: moves unlocked shown dates by whole years as yours; undo once
+        if (path === "/api/photos/shift-dates" && m === "POST") {
+          const y = body.years;
+          if (!Array.isArray(body.photo_ids) || !body.photo_ids.length || !Number.isInteger(y) || !y || Math.abs(y) > 100) return send({ error: "invalid body" }, 400);
+          const skipped = { locked: 0, undated: 0 }, items: { made: As[]; old: [As, string, boolean][] }[] = [];
+          const move = (d: string) => { const s = String(+d.slice(0, 4) + y).padStart(4, "0") + d.slice(4); return s.endsWith("-02-29") && new Date(`${s}T00:00:00Z`).getUTCDate() !== 29 ? s.slice(0, 8) + "28" : s; };
+          for (const p of fronts().filter((q) => body.photo_ids.includes(q.id))) {
+            const ends = (["date_earliest", "date_latest"] as const).map((f) => [f, best(p, f)] as const).filter(([, a]) => a);
+            if (ends.some(([, a]) => a!.locked)) { skipped.locked++; continue; }
+            if (!ends.length) { skipped.undated++; continue; }
+            const it = { made: [] as As[], old: [] as [As, string, boolean][] };
+            for (const [f, a] of ends) {
+              for (const x of asr.filter((x) => x.photo_id === p.id && x.field === f && ((x.source === "user" && x.status !== "superseded") || x.pending))) { it.old.push([x, x.status, x.pending]); x.status = "superseded"; x.pending = false; }
+              it.made.push(put(p.id, f, move(a!.value), "user", { locked: true }));
+            }
+            items.push(it);
+          }
+          if (!items.length) return send({ shifted: 0, skipped, shift_id: null });
+          const id = `sh${shifts.size + 1}`;
+          shifts.set(id, { items, undone: false });
+          return send({ shifted: items.length, skipped, shift_id: id });
+        }
+        if ((r = path.match(/^\/api\/photos\/shift-dates\/(\w+)\/undo$/)) && m === "POST") {
+          const sh = shifts.get(r[1]);
+          if (!sh) return send({ error: "not found" }, 404);
+          if (sh.undone) return send({ error: "already undone" }, 409);
+          sh.undone = true;
+          const go = sh.items.filter((it) => it.made.every((a) => best(fronts().find((p) => p.id === a.photo_id)!, a.field) === a));
+          for (const it of go) { for (const a of it.made) a.status = "superseded"; for (const [a, st, pend] of it.old) { a.status = st; a.pending = pend; } }
+          return send({ undone: go.length, skipped: sh.items.length - go.length });
         }
         // ---- family extras: pets, family tree, comments, voice review ----
         if (path === "/api/pets" && m === "GET") return send({ pets: pets.map(petOut) });
