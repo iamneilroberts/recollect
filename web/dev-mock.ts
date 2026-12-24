@@ -443,14 +443,18 @@ export function mockApi(): Plugin {
     return { decade: dm ? (dm[1] ? Number(dm[1] + dm[2] + "0") : 1900 + Number(dm[2]) * 10) : null,
              words: all.filter((w) => !/^(?:(19|20))?\d0s$/.test(w) && !STOP.includes(w)) };
   };
+  // search by main colour (issue #1): what the homelab would name from each mock picture's hue (svg above); p3 is black
+  // and white, p9 sepia
+  const HUES: [number, string][] = [[15, "red"], [40, "orange"], [70, "yellow"], [165, "green"], [255, "blue"], [290, "purple"], [345, "pink"], [360, "red"]];
+  const coloursOf = (p: P) => (p.id === "p3" ? ["bw"] : p.id === "p9" ? ["sepia"] : [HUES.find(([h]) => (Number(p.id.slice(1)) * 47) % 360 < h)![1]]);
   const mockSearch = (sp: URLSearchParams) => {
     const u = mockUnderstood(sp), words = u.words;
     const person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : u.decade;
-    const place = sp.get("place"), event = sp.get("event"), tag = sp.get("tag");
-    if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null && !place && !event && !tag) return null;
+    const place = sp.get("place"), event = sp.get("event"), tag = sp.get("tag"), colour = sp.get("colour");
+    if (!words.length && sp.get("starred") !== "1" && sp.get("unnamed") !== "1" && !person && decade === null && !place && !event && !tag && !colour) return null;
     return fronts()
       .filter((p) => (!place || best(p, "place")?.ref === place) && (!event || best(p, "event")?.ref === event)
-        && (!tag || (best(p, "tags")?.value ?? []).some((t: string) => t.toLowerCase() === tag))
+        && (!tag || (best(p, "tags")?.value ?? []).some((t: string) => t.toLowerCase() === tag)) && (!colour || coloursOf(p).includes(colour))
         && (sp.get("starred") !== "1" || stars.has(p.id)) && (decade === null || (p.year !== null && p.year >= decade && p.year <= decade + 9))
         && (!person || faces.some((f) => f.photo_id === p.id && f.person_id === person && (f.status === "confirmed" || f.status === "auto"))))
       .map(pub).filter((v) => (sp.get("unnamed") !== "1" || v.unidentified_count > 0)).filter((v) => {
