@@ -554,6 +554,8 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 /* the preview stays in view while the sliders below it scroll past */
 .adjview { position:sticky; top:env(safe-area-inset-top, 0px); z-index:2; border-radius:6px; overflow:hidden; background:#000; line-height:0; }
 .adjview canvas { display:block; width:100%; height:auto; max-height:30vh; object-fit:contain; touch-action:pan-y; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.adjview .hist { position:absolute; right:.4rem; bottom:.4rem; z-index:1; width:120px; height:40px; background:rgba(0,0,0,.5); border-radius:4px; pointer-events:none; }
+@media (min-width:900px) { .adjview .hist { width:160px; height:53px; } }
 .slider { margin:.15rem 0; }
 .slider .slabel { display:flex; align-items:center; gap:.5rem; }
 .slider .slabel > span:first-child { flex:1; }
