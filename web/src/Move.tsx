@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, imgUrl, recheck, type ImgInfo } from "./api";
+import { api, imgUrl, plural, recheck, type ImgInfo } from "./api";
 import { AlbumBar } from "./Albums";
 import { BulkSheet } from "./Bulk";
 import { useKeys } from "./keys";
@@ -50,9 +50,72 @@ export function MoveBar({ ids, exclude, onDone }: { ids: string[]; exclude?: str
   );
 }
 
+/** A page's note after a tray action; one from a date shift carries an Undo that returns the note to show next. */
+export type Note = string | { text: string; undo: () => Promise<string> };
+
+/** The page note under the tools, with its Undo button when it has one. `set` gets the note to show after an undo. */
+export function NoteLine({ note, set }: { note: Note; set: (n: Note) => void }) {
+  const [busy, setBusy] = useState(false);
+  if (!note) return null;
+  if (typeof note === "string") return <p className="note">{note}</p>;
+  const undo = async () => {
+    setBusy(true);
+    try { set(await note.undo()); } catch (e) { set(`Could not undo (${(e as Error).message})`); } finally { setBusy(false); }
+  };
+  return <p className="note">{note.text} <button className="big" disabled={busy} onClick={undo}>Undo</button></p>;
+}
+
+type Shift = { shifted: number; skipped: { locked: number; undated: number }; shift_id: string | null };
+/** "All of these are N years later / earlier": applies at once, and the note it leaves can undo it. */
+function ShiftSheet({ ids, onDone }: { ids: string[]; onDone: (note: Note) => void }) {
+  const [years, setYears] = useState("1");
+  const [later, setLater] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const n = Number(years), ok = Number.isInteger(n) && n >= 1 && n <= 100;
+
+  async function apply() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<Shift>("POST", "/api/photos/shift-dates", { photo_ids: ids, years: later ? n : -n });
+      const { locked, undated } = r.skipped;
+      const text = [r.shifted ? `Moved ${plural(r.shifted, "photo")} ${plural(n, "year")} ${later ? "later" : "earlier"}.` : "No dates moved.",
+        locked ? `${locked} kept ${locked === 1 ? "its" : "their"} confirmed date.` : "", undated ? `${undated} had no date.` : ""].filter(Boolean).join(" ");
+      const id = r.shift_id;
+      onDone(!id ? text : {
+        text,
+        undo: async () => {
+          const u = await api<{ undone: number; skipped: number }>("POST", `/api/photos/shift-dates/${id}/undo`);
+          return u.skipped ? `Undone for ${plural(u.undone, "photo")}. ${u.skipped} changed since, so kept as ${u.skipped === 1 ? "it is" : "they are"}.` : "Undone.";
+        },
+      });
+    } catch (e) {
+      setError(`Could not shift dates (${(e as Error).message})`);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <p className="sub">Moves each date by whole years. Dates a person confirmed stay as they are.</p>
+      <div className="row">
+        <label>Years<input type="number" min={1} max={100} step={1} inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value)} /></label>
+        <div className="chips" role="group" aria-label="Direction">
+          <button className={"chip" + (later ? " on" : "")} aria-pressed={later} onClick={() => setLater(true)}>Later</button>
+          <button className={"chip" + (later ? "" : " on")} aria-pressed={!later} onClick={() => setLater(false)}>Earlier</button>
+        </div>
+      </div>
+      <button className="big primary" disabled={!ok || !ids.length || busy} onClick={apply}>{busy ? "Moving…" : "Apply"}</button>
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
 const TITLES = {
   details: ["Add details", "Add details to all of them"], album: ["Add to album", "Add to an album"], move: ["Move to batch", "Move to another batch"],
   person: ["Tag people", "Someone in all of them"], date: ["Set date", "Set the date for all of them"], more: ["More", "More for these photos"],
+  shift: ["Shift dates", "Shift the dates of all of them"],
 };
 const PHONE = "(max-width: 699px)"; // the phone layout (style.css), as in PhotoView
 
@@ -111,7 +174,7 @@ export function useSelection() {
  * More (Add details, Move to batch, Re-check, Select all), each opening a small sheet. CSS lays it out per width. */
 export function SelectTools({
   sel, photos, exclude, onMoved, children,
-}: { sel: ReturnType<typeof useSelection>; photos: ImgInfo[]; exclude?: string; onMoved: (note: string) => void; children?: React.ReactNode }) {
+}: { sel: ReturnType<typeof useSelection>; photos: ImgInfo[]; exclude?: string; onMoved: (note: Note) => void; children?: React.ReactNode }) {
   const [sheet, setSheet] = useState<keyof typeof TITLES | null>(null);
   const allIds = photos.map((p) => p.id);
   const byId = new Map(photos.map((p) => [p.id, p]));
@@ -126,7 +189,7 @@ export function SelectTools({
       </div>
     );
   const ids = [...sel.picked];
-  const done = (note: string) => {
+  const done = (note: Note) => {
     setSheet(null);
     sel.stop();
     onMoved(note);
@@ -181,10 +244,12 @@ export function SelectTools({
             {sheet === "details" || sheet === "person" || sheet === "date" ? <BulkSheet ids={ids} onDone={done} only={sheet === "details" ? undefined : sheet} />
               : sheet === "album" ? <AlbumBar ids={ids} onDone={done} />
               : sheet === "move" ? <MoveBar ids={ids} exclude={exclude} onDone={done} />
+              : sheet === "shift" ? <ShiftSheet ids={ids} onDone={done} />
               : (
                 <div className="stack">
                   <button className="big" disabled={!n} onClick={() => setSheet("details")}>Add details</button>
                   <button className="big" disabled={!n} onClick={() => setSheet("move")}>Move to batch</button>
+                  <button className="big" disabled={!n} onClick={() => setSheet("shift")}>Shift dates</button>
                   <button className="big" disabled={!n} onClick={async () => { setSheet(null); sel.stop(); onMoved(await recheck({ photo_ids: ids })); }}>Re-check</button>
                   <button className="big" onClick={() => { sel.setPicked(new Set(allIds)); setSheet(null); }}>Select all</button>
                 </div>
