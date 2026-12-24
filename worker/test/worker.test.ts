@@ -90,7 +90,10 @@ describe("user auth", () => {
     expect((await call("/api/photos", { headers: { "Cf-Access-Jwt-Assertion": t } })).status).toBe(401);
   });
   it("valid JWT, email not in users -> 403", async () => {
-    expect((await call("/api/photos", { headers: await asUser("stranger@example.com") })).status).toBe(403);
+    const r = await call("/api/photos", { headers: await asUser("stranger@example.com") });
+    expect(r.status).toBe(403);
+    expect(await r.json()).toEqual({ error: "not_a_member", email: "stranger@example.com" });
+    expect((await call("/img/thumb/x", { headers: await asUser("stranger@example.com") })).status).toBe(403);
   });
   it("allow-listed email (case-insensitive) -> 200 and /api/me", async () => {
     expect((await call("/api/photos", { headers: await asUser() })).status).toBe(200);
