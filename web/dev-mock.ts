@@ -1676,6 +1676,17 @@ export function mockApi(): Plugin {
           const ok = ps.filter((p) => egress(p.id) !== "blocked");
           return send({ title: al ? albumHead(al).title : pname(pe), photos: byDate(ok), left_out: ps.length - ok.length });
         }
+        // #23 zips: the plan is real (200 a part); the zip itself is a stand-in text file
+        if (path === "/api/zip" && m === "POST") {
+          const n = body.album_id ? albumPhotos(String(body.album_id))?.length : Array.isArray(body.photo_ids) ? body.photo_ids.length : null;
+          if (n == null) return send({ error: "not found" }, 404);
+          return send({ photos: n, parts: Array.from({ length: Math.ceil(n / 200) }, (_, i) => ({ part: i + 1, photos: Math.min(200, n - i * 200) })) });
+        }
+        if (path === "/img/zip") {
+          res.setHeader("content-type", "text/plain");
+          res.setHeader("content-disposition", 'attachment; filename="recollect-mock.txt"');
+          return res.end("Mock: the real Worker sends a zip of the photos here.\n");
+        }
         if (path === "/api/exports" && m === "POST") {
           const ps = albumPhotos(String(body.album_id));
           if (!ps) return send({ error: "not found" }, 404);
