@@ -623,6 +623,46 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .fanswers { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; margin-top:auto; padding-top:.35rem; }
 .fanswers .big { margin:0; min-height:3.5rem; font-size:1.1rem; font-weight:700; border-radius:14px; }
 .fanswers .big.primary:not(:disabled) { background:var(--ok); border-color:var(--ok); color:var(--on-ok); }
+/* desktop help feed (issue #1, mockup help-feed): a centred card, the photo left and the question right, prev/next
+   arrows beside it, key caps on the buttons and a key legend at the bottom. On a phone .fwrap is display:contents. */
+.fwrap { display:contents; }
+.feed kbd, .fprog, .farr, .flegend { display:none; }
+@media (min-width:700px) {
+  .feedbar { gap:1rem 1.5rem; padding:1rem 2rem; }
+  .fclose { display:flex; align-items:center; gap:.5rem; font-size:1.6rem; padding:0 .75rem; border:1px solid var(--line); border-radius:10px; }
+  .ftitle strong { font-family:var(--font-head); font-size:1.75rem; font-weight:600; line-height:1.2; }
+  .ftitle .sub { font-size:1rem; }
+  .fpos, .feed > .ftrack, .feed .keyhint { display:none; }
+  .fprog { display:flex; flex-direction:column; align-items:flex-end; gap:6px; font-size:1.25rem; }
+  .fprog .ftrack { width:240px; height:8px; border-radius:999px; overflow:hidden; }
+  .ftoday { padding:.35rem .9rem; font-size:1rem; }
+  .fcard { padding:2rem 1.5rem; overflow-y:auto; }
+  .fwrap { display:grid; grid-template-columns:240px minmax(0, 1fr); grid-template-rows:auto 1fr; gap:0 1.5rem; width:100%; max-width:860px; margin:auto; padding:2rem; border-radius:16px; background:var(--card); }
+  .fwrap > .fstage { grid-row:1 / 3; align-self:start; flex:none; min-height:0; aspect-ratio:1; border-radius:10px; }
+  .fwrap > .fstage.fface { padding:0; }
+  .fwrap .fface .facecrop.fill { width:100cqw; border-radius:10px; }
+  .fwrap > .fpanel, .fwrap > .ffoot { grid-column:2; }
+  .fwrap > .fpanel { max-height:none; overflow:visible; padding:0; gap:.75rem; }
+  .fwrap > .ffoot { align-self:start; justify-content:flex-start; gap:1.5rem; padding:.5rem 0 0; }
+  .fwrap > .fdone { grid-area:1 / 1 / 3 / 3; }
+  .fwrap > .fdone ~ .ffoot { grid-column:1 / 3; justify-content:center; }
+  .fq.big { font-size:3rem; line-height:1.1; }
+}
+@media (min-width:1000px) {
+  .fcard { padding:2rem 120px; }
+  .fwrap { grid-template-columns:300px minmax(0, 1fr); column-gap:2rem; }
+  .farr { display:flex; position:absolute; top:50%; z-index:1; width:72px; min-height:88px; margin-top:-44px; flex-direction:column; align-items:center; justify-content:center; gap:6px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--fg); cursor:pointer; }
+  .farr.prev { left:max(24px, 50% - 526px); }
+  .farr.next { right:max(24px, 50% - 526px); }
+}
+@media (min-width:700px) and (pointer:fine) {
+  .feed kbd { display:inline-block; }
+  .feed kbd, .feed button[data-key]::after { min-width:1.6em; margin-left:.5em; padding:0 .3em; border:1px solid currentColor; border-bottom-width:2px; border-radius:5px; font:700 .8rem/1.5 var(--font-body); text-align:center; vertical-align:middle; }
+  .feed button[data-key]::after { content:attr(data-key); display:inline-block; text-transform:uppercase; }
+  .farr kbd, .flegend kbd { margin:0; }
+  .flegend { display:flex; flex:none; flex-wrap:wrap; justify-content:center; gap:.6rem 1.75rem; padding:1rem 2rem; background:#2a2420; color:#f1ebe2; }
+  .flegend span { display:flex; align-items:center; gap:.5rem; }
+}
 /* phone photo view (issue #1 step 2, mockup photo-view-mobile): a dark full-screen viewer with pinch-zoom, a
    mini-map while zoomed, a filmstrip, and the details in a sheet that starts half open. Wider screens read as before:
    the sheet is display:contents and the phone-only parts are hidden. */
