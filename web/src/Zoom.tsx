@@ -91,6 +91,8 @@ export function useZoom(onTap?: () => void) {
     } else if (tapCb.current && !(e.target as Element).closest("button")) single.current = setTimeout(() => tapCb.current?.(), 300);
   };
   const reset = () => set({ z: 1, x: 0, y: 0 });
+  /** Keys: zoom by k about the viewport centre. */
+  const zoomBy = (k: number) => zoomFrom(cur.current, cur.current.z * k, [0, 0]);
 
   /** Call while rendering with the viewport size and the unzoomed box size; returns the box style. */
   const bind = (vw: number, vh: number, cw: number, ch: number) => {
@@ -109,7 +111,7 @@ export function useZoom(onTap?: () => void) {
     set({ ...c, x: (0.5 - u) * c.z * cw, y: (0.5 - w) * c.z * ch });
   };
 
-  return { handlers, bind, reset, centreOn, zoomed: v.z > 1 };
+  return { handlers, bind, reset, centreOn, zoomBy, zoomed: v.z > 1 };
 }
 
 /** The zoom level while zoomed; a tap goes back to fit. */
