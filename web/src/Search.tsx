@@ -93,6 +93,10 @@ export function useSearch({ browse = false } = {}) {
   const rows: (Omit<Sug, "kind"> & { kind: keyof typeof KIND })[] = sugs ? [...sugs, { kind: "all", label: `Search every photo for “${typed}”`, count: 0 }] : [];
   const closeList = () => { setSugs(null); setHi(-1); };
   const [pop, setPop] = useState(false); // the colour circles: shown while the box has focus
+  const [nColour, setNColour] = useState<Record<string, number> | null>(null); // photos per main colour; null until known
+  useEffect(() => {
+    if (pop && !nColour) api<{ counts: Record<string, number> }>("GET", "/api/colours/counts").then((r) => setNColour(r.counts)).catch(() => {});
+  }, [pop, nColour]);
   const closePop = () => { closeList(); setPop(false); };
   const pickColour = (c: string) => { setColour(colour === c ? "" : c); closePop(); (document.activeElement as HTMLElement | null)?.blur(); };
   const pick = (r: (typeof rows)[number]) => {
@@ -164,7 +168,9 @@ export function useSearch({ browse = false } = {}) {
               <h2 id={`${listId}-c`}>Or search by main colour</h2>
               <div className="sw">
                 {COLOURS.map(([c, label, bg]) => (
-                  <button key={c} type="button" aria-pressed={colour === c} onClick={() => pickColour(c)}><i style={{ background: bg }} />{label}</button>
+                  <button key={c} type="button" aria-pressed={colour === c} disabled={nColour?.[c] === 0 && colour !== c} onClick={() => pickColour(c)}>
+                    <i style={{ background: bg }} />{label}{nColour && <small>{nColour[c] ?? 0}</small>}
+                  </button>
                 ))}
               </div>
             </section>
