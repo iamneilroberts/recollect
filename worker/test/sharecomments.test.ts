@@ -2,7 +2,7 @@
 // facts read from a comment (proposed, linked to it, never over a confirmed field); one-click removal and Undo;
 // who may do what. Names are made up.
 import { env } from "cloudflare:workers";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import { newId } from "../src/ulid";
@@ -124,6 +124,9 @@ describe("visitor comments on a share page", () => {
     expect((await form(`${s.path}/comment`, { photo_id: p, name: "Pat", text: "one more" }, "4.4.4.4")).status).toBe(429);
     await E.DB.exec("DELETE FROM share_comments;");
 
+    // the limit counts per calendar minute: hold the clock mid-minute so the posts cannot straddle a minute edge
+    vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 + 30_000);
+    onTestFinished(() => { vi.useRealTimers(); });
     const statuses = [];
     for (let i = 0; i < POST_RATE_LIMIT + 1; i++) statuses.push((await form(`${s.path}/comment`, { photo_id: p, name: "Pat", text: `n${i}` }, "9.9.9.9")).status);
     expect(statuses).toEqual([...Array(POST_RATE_LIMIT).fill(303), 429]);
