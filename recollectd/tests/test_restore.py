@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from recollectd.colour import profile
 from recollectd.jobs import JobRunner
 from recollectd.restore import Colorizer, fix_fade, remove_dust, restore, upscale, view_copy
 from recollectd.stage0 import crop_to_print, prepare
@@ -139,6 +140,7 @@ def test_restore_job_puts_new_copies_and_never_touches_the_original(cfg, fake):
     res = [json.loads(r[3]) for r in fake.requests if r[1] == "/agent/jobs/J9/result"][0]["result"]
     assert res["width"] == 800 and res["settings"]["upscale"]["factor"] == 2.0
     assert res["settings"]["adjust"] == {"v": 1, "warmth": 30}
+    assert res["colours"] == profile(Image.open(io.BytesIO(puts["/agent/restorations/R1/web"][3])))  # #31
     assert not (cfg.work / "restore" / "R1").exists()
 
 
@@ -212,4 +214,6 @@ def test_recopy_job_remakes_the_copies_as_the_new_kind_from_the_original(cfg, fa
     assert [r[1] for r in fake.requests if r[0] == "PUT"] == ["/agent/photos/P5/web", "/agent/photos/P5/thumb"]
     res = [json.loads(r[3]) for r in fake.requests if r[1] == "/agent/jobs/J5/result"][0]["result"]
     assert res["media"] == "negative_bw" and res["enhance"]["negative"] == "bw" and res["back_score"] is None
+    web = [r[3] for r in fake.requests if r[1] == "/agent/photos/P5/web"][0]
+    assert res["colours"] == profile(Image.open(io.BytesIO(web)))  # of the new copy (#31)
     assert not (cfg.work / "recopy" / "P5").exists()

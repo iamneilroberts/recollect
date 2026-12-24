@@ -5,6 +5,8 @@ Outbound only, through the agent API like the daemon: lists photos with no colou
 its colours. Nothing else is written. One pass in id order; safe to run again (it picks up what is still missing, and
 redoes the photos with no colour at all, such as a blank sheet). --all redoes every photo, coloured or not, after
 colour.py changes (each photo's colours are replaced). --dry-run prints the colours and posts nothing.
+It reads the copy the family sees (?shown=1: a kept restoration's, #31), and also names a photo whose restoration was
+kept before its job could name the restored copy's colours.
 """
 import io
 import sys
@@ -26,7 +28,7 @@ def main(dry: bool, every: bool) -> None:
         for p in photos:
             after = p["id"]
             try:
-                with Image.open(io.BytesIO(up.get_bytes(f"/agent/photos/{p['id']}/web"))) as im:
+                with Image.open(io.BytesIO(up.get_bytes(f"/agent/photos/{p['id']}/web?shown=1"))) as im:
                     colours = profile(im)
                 if dry:
                     print(p["id"], colours)
