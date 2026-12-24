@@ -797,3 +797,12 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .dupwhy { padding:.6rem .75rem; border:1.5px dashed var(--ai); border-radius:10px; background:var(--ai-soft); color:var(--ai); font-size:.95rem; }
 .dupacts { display:flex; flex-direction:column; gap:.6rem; margin:.25rem 0 .75rem; }
 .dupacts .big { width:100%; min-height:3.25rem; border-radius:10px; }
+
+/* in-app feedback: the header link (desktop only; phones use Home or Settings), the admin's review list */
+header .fbhead { font-size:.85rem; }
+@media (max-width:699px) { header .fbhead { display:none; } }
+.fbrow { border-top:1px solid var(--line); padding:.75rem 0; }
+.fbrow .sub { margin:0; }
+.fbtext { white-space:pre-wrap; margin:.4rem 0; }
+.fbwarn { color:var(--danger); font-weight:600; font-size:.9rem; margin:.4rem 0; }
+.fbdone { margin:.5rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:.9rem; }

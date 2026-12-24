@@ -3,6 +3,7 @@ import { api, imgUrl, placeName, plural, setPhotoList, type ImgInfo } from "./ap
 import { TodoRow } from "./Review";
 import { loadTodo, type Card } from "./todo";
 import { Blur } from "./Sensitive";
+import { FeedbackLink } from "./Feedback";
 
 type Named = { id: string; name: string; photos: number };
 type HomeData = {
@@ -104,6 +105,7 @@ export function Home() {
         </ul>
       )}
       {d && !d.recent.length && !lines.length && <p className="sub">Nothing new this week. Scan a few prints and they'll show up here.</p>}
+      <p className="who"><FeedbackLink /></p>
     </main>
   );
 }
