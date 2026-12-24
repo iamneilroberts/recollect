@@ -29,9 +29,13 @@ export const bulkApi = new Hono<HEnv>();
  * -> {applied: {date, place, event, description, person}, unchanged, conflicts: [{photo_id, field, current, photo}], missing}
  */
 bulkApi.post("/photos/bulk", async (c) => {
-  const db = c.env.DB;
-  const b: any = await c.req.json().catch(() => null);
-  const bad = (error = "invalid body") => c.json({ error }, 400);
+  const r = await bulkApply(c.env.DB, c.get("email"), c.get("role"), await c.req.json().catch(() => null));
+  return "error" in r ? c.json(r, 400) : c.json(r);
+});
+
+/** The bulk apply itself, for the route and for "same print scanned twice?" (duplicates.ts). {error} for a bad body. */
+export async function bulkApply(db: D1Database, email: string, role: string, b: any) {
+  const bad = (error = "invalid body") => ({ error });
   if (!isObj(b) || !Object.keys(b).every((k) => KEYS.includes(k))) return bad();
   const ids = idList(b.photo_ids, MAX_IDS), overwrite = new Set(b.overwrite === undefined ? [] : idList(b.overwrite, MAX_IDS) ?? ["bad"]);
   if (!ids?.length || overwrite.has("bad")) return bad();
@@ -56,12 +60,12 @@ bulkApi.post("/photos/bulk", async (c) => {
   const doPlace = !!placeRec || place !== undefined, doEvent = !!eventRec || event !== undefined;
   if (!dates && !doPlace && !doEvent && description === undefined && personId === undefined) return bad("nothing to apply");
 
-  const unseen = await unseenIds(db, ids, c.get("email"), c.get("role")); // hidden from this user: as if unknown
+  const unseen = await unseenIds(db, ids, email, role); // hidden from this user: as if unknown
   const { results: photos } = await db.prepare(
     `SELECT id, batch_id, copies_v, rotation, ${isSensitive("photos")} AS sensitive FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0`,
   ).bind(JSON.stringify(ids.filter((x) => !unseen.has(x)))).all<{ id: string; batch_id: string; copies_v: number; rotation: number; sensitive: number }>();
   const shown = await shownValues(db, photos.map((p) => p.id), ["date_earliest", "date_latest", "place", "event", "description"]);
-  const email = c.get("email"), now = Date.now();
+  const now = Date.now();
   const link = new Linker(db, email, true);
   const groups = new Map<string, { field: string; value: string; ref: string | null; ids: string[] }>();
   const write = (field: string, value: unknown, ref: string | null, id: string) => {
@@ -153,5 +157,5 @@ bulkApi.post("/photos/bulk", async (c) => {
     if (touched.length) stmts.push(recountPhotos(db, touched), markStale(db, "id IN (SELECT value FROM json_each(?))", JSON.stringify(touched)));
   }
   if (stmts.length) await db.batch(stmts);
-  return c.json({ applied, unchanged, conflicts, missing: ids.length - photos.length });
-});
+  return { applied, unchanged, conflicts, missing: ids.length - photos.length };
+}

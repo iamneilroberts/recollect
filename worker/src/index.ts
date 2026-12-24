@@ -13,6 +13,7 @@ import { faceAgent, faceApi, photoYears, queueFaces } from "./faces";
 import { groupAgent, groupApi } from "./facegroups";
 import { helpApi } from "./help";
 import { hygieneApi } from "./hygiene";
+import { badHash, duplicatesAgent, duplicatesApi } from "./duplicates";
 import { jobs } from "./jobs";
 import { memoriesAgent, memoriesApi } from "./memories";
 import { MAX_NOTE, noteStatements } from "./notes";
@@ -101,6 +102,8 @@ app.route("/api/shares", sharesApi);
 app.route("/api", egressApi);
 app.route("/api", recordsApi);
 app.route("/api", hygieneApi);
+app.route("/api", duplicatesApi);
+app.route("/agent", duplicatesAgent);
 app.route("/api", helpApi);
 app.route("/api", bulkApi);
 app.route("/api", notesApi);
@@ -237,7 +240,7 @@ app.post("/agent/photos", async (c) => {
     !(b.rotation === undefined || b.rotation === null || ROTATIONS.includes(b.rotation)) ||
     !(b.upload_id === undefined || (typeof b.upload_id === "string" && ID_RE.test(b.upload_id))) ||
     !(b.batch_id === undefined || (typeof b.batch_id === "string" && ID_RE.test(b.batch_id) && b.upload_id === undefined)) ||
-    badCameraFields(b) !== null
+    badCameraFields(b) !== null || badHash(b)
   ) {
     return c.json({ error: "invalid body" }, 400);
   }
@@ -267,11 +270,11 @@ app.post("/agent/photos", async (c) => {
     try {
       const insert = c.env.DB.prepare(
         `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, dpi, print_w_in, print_h_in, source_name, enhance, created_at,
-                             batch_id, seq, scanned_at, rotation, rotation_source, media, taken_at, camera, gps_lat, gps_lon, back_score)
-         VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             batch_id, seq, scanned_at, rotation, rotation_source, media, taken_at, camera, gps_lat, gps_lon, back_score, dhash, sharpness)
+         VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, b.enhance ? JSON.stringify(b.enhance) : null, Date.now(),
         batchId, batchId, scannedAt, rotation, b.rotation == null ? null : "auto",
-        b.media ?? null, b.taken_at ?? null, b.camera ?? null, b.gps_lat ?? null, b.gps_lon ?? null, b.back_score ?? null);
+        b.media ?? null, b.taken_at ?? null, b.camera ?? null, b.gps_lat ?? null, b.gps_lon ?? null, b.back_score ?? null, b.dhash ?? null, b.sharpness ?? null);
       // an upload records the photo it made in the same transaction, so a re-run is not taken for a duplicate
       await c.env.DB.batch(b.upload_id ? [insert, madeByUpload(c.env.DB, b.upload_id, id)] : [insert]);
       return c.json({ id, status: "uploading" });
