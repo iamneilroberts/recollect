@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type ImgInfo, type ListMeta, type Privacy } from "./api";
 import { PhotoGrid } from "./Details";
 import { StationKeys } from "./Station";
+import { FeedbackAdmin, FeedbackLink } from "./Feedback";
 
 type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean };
 const NOTIFY: [keyof Prefs, string][] = [
@@ -57,6 +58,7 @@ export function Settings() {
       <section className="card">
         <p><a href="#/hidden">Hidden photos</a></p>
         {admin && <p><a href="#/admin">Admin: people with access</a></p>}
+        <p><FeedbackLink /></p>
       </section>
     </main>
   );
@@ -177,6 +179,7 @@ export function Admin() {
       {error && <p className="error">{error}</p>}
       {ready && (
         <>
+          <FeedbackAdmin />
           <section className="card">
             <h3>People with access ({users.length})</h3>
             {users.map((u) => (
