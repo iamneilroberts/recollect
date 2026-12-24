@@ -55,7 +55,7 @@ export const addSuggestion = (db: D1Database, galleryId: string, photoId: string
 function savedFilters(b: unknown): Filters | null {
   if (!b || typeof b !== "object" || Array.isArray(b)) return null;
   const f = parseFilters(b as Record<string, unknown>);
-  if (!f || !(f.q || f.starred || f.unnamed || f.person || f.decade)) return null;
+  if (!f || !(f.q || f.starred || f.unnamed || f.person || f.decade || f.place || f.event || f.tag)) return null;
   return Object.fromEntries(Object.entries(f).filter(([, v]) => v)) as Filters;
 }
 const validTitle = (t: unknown) => typeof t === "string" && t.trim().length > 0 && t.trim().length <= 200;
