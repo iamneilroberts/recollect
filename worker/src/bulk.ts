@@ -4,6 +4,7 @@
 // conflict, unless the caller names it in `overwrite`.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { audit } from "./egress";
 import { FIELDS } from "./enrich";
 import { recountPhotos } from "./faces";
 import { validDate } from "./priors";
@@ -21,6 +22,32 @@ const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" &&
 const idList = (v: unknown, max: number): string[] | null =>
   Array.isArray(v) && v.length <= max && v.every((x) => typeof x === "string" && ID_RE.test(x)) ? [...new Set(v as string[])] : null;
 const inIds = "subject_type = 'photo' AND subject_id IN (SELECT value FROM json_each(?1)) AND field = ?2";
+
+/** Before a person's value is written to these photos' field: their earlier values and any change waiting for it go. */
+const supersede = (db: D1Database, field: string, list: string) => [
+  db.prepare(`UPDATE assertions SET status = 'superseded' WHERE ${inIds} AND source = 'user' AND status != 'superseded'`).bind(list, field),
+  db.prepare(`UPDATE assertions SET status = 'superseded', pending = 0 WHERE ${inIds} AND pending = 1`).bind(list, field),
+];
+const INSERT_USER = "INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at, ref_id)";
+
+/** A person's value (JSON) for one field of these photos (source user, locked). */
+const personWrites = (db: D1Database, field: string, ids: string[], value: string, ref: string | null, email: string, now: number) => {
+  const list = JSON.stringify(ids);
+  return [
+    ...supersede(db, field, list),
+    db.prepare(`${INSERT_USER} SELECT 'photo', value, ?2, ?3, 'user', NULL, '[]', 'accepted', 1, ?4, ?5, ?6 FROM json_each(?1)`)
+      .bind(list, field, value, email, now, ref),
+  ];
+};
+/** The same with each photo's own value: pairs [photo_id, value JSON]. Three statements whatever the count; the
+ * insert, the third, returns the new rows' id and subject_id. */
+const personWritesEach = (db: D1Database, field: string, pairs: [string, string][], email: string, now: number) => [
+  ...supersede(db, field, JSON.stringify(pairs.map(([id]) => id))),
+  db.prepare(
+    `${INSERT_USER} SELECT 'photo', json_extract(value, '$[0]'), ?2, json_extract(value, '$[1]'), 'user', NULL, '[]', 'accepted', 1, ?3, ?4, NULL
+     FROM json_each(?1) RETURNING id, subject_id`,
+  ).bind(JSON.stringify(pairs), field, email, now),
+];
 
 export const bulkApi = new Hono<HEnv>();
 
@@ -113,17 +140,7 @@ export async function bulkApply(db: D1Database, email: string, role: string, b: 
   }
 
   const stmts: D1PreparedStatement[] = [];
-  for (const g of groups.values()) {
-    const list = JSON.stringify(g.ids);
-    stmts.push(
-      db.prepare(`UPDATE assertions SET status = 'superseded' WHERE ${inIds} AND source = 'user' AND status != 'superseded'`).bind(list, g.field),
-      db.prepare(`UPDATE assertions SET status = 'superseded', pending = 0 WHERE ${inIds} AND pending = 1`).bind(list, g.field),
-      db.prepare(
-        `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at, ref_id)
-         SELECT 'photo', value, ?2, ?3, 'user', NULL, '[]', 'accepted', 1, ?4, ?5, ?6 FROM json_each(?1)`,
-      ).bind(list, g.field, g.value, email, now, g.ref),
-    );
-  }
+  for (const g of groups.values()) stmts.push(...personWrites(db, g.field, g.ids, g.value, g.ref, email, now));
   // records are made or confirmed only when a value of theirs is written
   if (applied.place || applied.event) stmts.push(...link.stmts);
   if (applied.place && placeRec) stmts.push(db.prepare("UPDATE places SET status = 'confirmed' WHERE id = ?").bind(placeRec.id));
@@ -159,3 +176,91 @@ export async function bulkApply(db: D1Database, email: string, role: string, b: 
   if (stmts.length) await db.batch(stmts);
   return { applied, unchanged, conflicts, missing: ids.length - photos.length };
 }
+
+// #1 item 4 batch date shift: "all of these are N years later / earlier". Each photo's shown dates move as a pair and
+// are written as a person's edit, as above, so the overnight AI leaves them. A photo with either date confirmed by a
+// person is left alone, as is one with no date. Applied at once; undone once, by its maker or an admin (date_shifts).
+const DATES = ["date_earliest", "date_latest"];
+/** The same day N years on; Feb 29 becomes Feb 28 in a year without one. Null outside years 1-9999. */
+function shiftDate(d: string, years: number): string | null {
+  const y = +d.slice(0, 4) + years;
+  if (y < 1 || y > 9999) return null;
+  const s = String(y).padStart(4, "0") + d.slice(4);
+  const feb28 = `${s.slice(0, 8)}28`;
+  return validDate(s) ? s : feb28;
+}
+type ShiftItem = { photo_id: string; new: number[]; old: [number, string, number][] };
+
+/** {photo_ids, years: +-1..100} -> {shifted, skipped: {locked, undated}, shift_id} (null when nothing moved) */
+bulkApi.post("/photos/shift-dates", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  const ids = isObj(b) && Object.keys(b).every((k) => k === "photo_ids" || k === "years") ? idList(b.photo_ids, MAX_IDS) : null;
+  const years = b?.years;
+  if (!ids?.length || !Number.isInteger(years) || years === 0 || Math.abs(years) > 100) return c.json({ error: "invalid body" }, 400);
+  const db = c.env.DB, email = c.get("email"), now = Date.now();
+  const unseen = await unseenIds(db, ids, email, c.get("role")); // hidden from this user: as if unknown
+  const { results: photos } = await db.prepare(
+    "SELECT id FROM photos WHERE id IN (SELECT value FROM json_each(?)) AND status = 'ready' AND discarded = 0",
+  ).bind(JSON.stringify(ids.filter((x) => !unseen.has(x)))).all<{ id: string }>();
+  const shown = await shownValues(db, photos.map((p) => p.id), DATES);
+  const skipped = { locked: 0, undated: 0 };
+  const pairs: Record<string, [string, string][]> = { date_earliest: [], date_latest: [] }, written = new Set<string>();
+  for (const { id } of photos) {
+    const s: Record<string, Shown> = shown.get(id) ?? {};
+    if (s.date_earliest?.locked || s.date_latest?.locked) { skipped.locked++; continue; }
+    const to = DATES.map((f) => s[f] && shiftDate(s[f].value as string, years)); // an open end stays open
+    if (!to.some((v) => v) || to.includes(null)) { skipped.undated++; continue; }
+    DATES.forEach((f, i) => {
+      if (!to[i]) return;
+      pairs[f].push([id, JSON.stringify(to[i])]);
+      written.add(`${id}|${f}`);
+    });
+  }
+  const moved = [...new Set([...written].map((k) => k.split("|")[0]))];
+  if (!moved.length) return c.json({ shifted: 0, skipped, shift_id: null });
+
+  // what the writes will replace (personWrites' two updates), to put back on undo
+  const { results: old } = await db.prepare(
+    `SELECT id, subject_id, field, status, pending FROM assertions WHERE subject_type = 'photo' AND subject_id IN (SELECT value FROM json_each(?))
+       AND field IN ('date_earliest','date_latest') AND ((source = 'user' AND status != 'superseded') OR pending = 1)`,
+  ).bind(JSON.stringify(moved)).all<{ id: number; subject_id: string; field: string; status: string; pending: number }>();
+  const done = await db.batch(DATES.filter((f) => pairs[f].length).flatMap((f) => personWritesEach(db, f, pairs[f], email, now)));
+  const items = new Map<string, ShiftItem>(moved.map((id) => [id, { photo_id: id, new: [], old: [] }]));
+  for (const r of done.filter((_, i) => i % 3 === 2).flatMap((d) => d.results as { id: number; subject_id: string }[])) items.get(r.subject_id)!.new.push(r.id);
+  for (const o of old) if (written.has(`${o.subject_id}|${o.field}`)) items.get(o.subject_id)!.old.push([o.id, o.status, o.pending]);
+  const shiftId = newId(now);
+  await db.batch([
+    db.prepare("INSERT INTO date_shifts (id, by_email, years, items, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(shiftId, email, years, JSON.stringify([...items.values()]), now),
+    audit(db, email, "date_shift", "date_shift", shiftId, { years, shifted: moved.length, skipped }),
+  ]);
+  return c.json({ shifted: moved.length, skipped, shift_id: shiftId });
+});
+
+/**
+ * Withdraws the shift's dates and puts back what they replaced, only on photos where the shift's dates are still the
+ * ones showing: a photo whose dates someone changed since keeps them (counted in skipped). Once only.
+ */
+bulkApi.post("/photos/shift-dates/:id/undo", async (c) => {
+  const db = c.env.DB, email = c.get("email"), now = Date.now();
+  const s = await db.prepare("SELECT id, by_email, items FROM date_shifts WHERE id = ?").bind(c.req.param("id")).first<{ id: string; by_email: string; items: string }>();
+  if (!s) return c.json({ error: "not found" }, 404);
+  if (s.by_email !== email && c.get("role") !== "admin") return c.json({ error: "only the person who shifted these dates, or an admin, can undo this" }, 403);
+  const claimed = await db.prepare("UPDATE date_shifts SET undone_at = ?, undone_by = ? WHERE id = ? AND undone_at IS NULL").bind(now, email, s.id).run();
+  if (!claimed.meta.changes) return c.json({ error: "already undone" }, 409);
+  const items: ShiftItem[] = JSON.parse(s.items);
+  const shown = await shownValues(db, items.map((i) => i.photo_id), DATES);
+  const ids = (i: ShiftItem) => Object.values(shown.get(i.photo_id) ?? {}).map((v) => v.assertion_id).sort().join();
+  const go = items.filter((i) => ids(i) === [...i.new].sort().join());
+  const skipped = items.length - go.length;
+  const back = JSON.stringify(go.flatMap((i) => i.old));
+  const prev = (n: number) => `(SELECT json_extract(j.value, '$[${n}]') FROM json_each(?1) j WHERE json_extract(j.value, '$[0]') = assertions.id)`;
+  await db.batch([
+    db.prepare("UPDATE assertions SET status = 'superseded' WHERE id IN (SELECT value FROM json_each(?)) AND status = 'accepted'")
+      .bind(JSON.stringify(go.flatMap((i) => i.new))),
+    db.prepare(`UPDATE assertions SET status = ${prev(1)}, pending = ${prev(2)} WHERE status = 'superseded' AND id IN (SELECT json_extract(value, '$[0]') FROM json_each(?1))`)
+      .bind(back),
+    audit(db, email, "date_shift_undo", "date_shift", s.id, { undone: go.length, skipped }),
+  ]);
+  return c.json({ undone: go.length, skipped });
+});

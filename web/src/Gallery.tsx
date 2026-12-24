@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { setPhotoList, usePoll, type Counts, type ListMeta } from "./api";
 import { TileBody } from "./Details";
-import { MoveBar, SelectTools, useSelection } from "./Move";
+import { MoveBar, NoteLine, SelectTools, useSelection, type Note } from "./Move";
 import { useSearch } from "./Search";
 
 type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number } & Counts & ListMeta;
@@ -13,7 +13,7 @@ export function Gallery() {
   const [error, setError] = useState("");
   const loaded = useRef(false);
   const sel = useSelection();
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState<Note>("");
 
   // Refresh the newest page every 5 s; merge so already-loaded older pages are kept.
   const refresh = useCallback(async () => {
@@ -59,11 +59,11 @@ export function Gallery() {
       {error && <p className="error">{error}</p>}
       <div className="gsearch">
         {s.bar(
-          <SelectTools sel={sel} photos={list} onMoved={setNote} />,
+          <SelectTools sel={sel} photos={list} onMoved={(n) => { setNote(n); refresh(); }} />,
           s.searching ? (s.total > list.length ? `${list.length} of ${s.total}` : `${s.total} found`) : undefined,
         )}
       </div>
-      {note && <p className="note">{note}</p>}
+      <NoteLine note={note} set={(n) => { setNote(n); refresh(); }} />
       <main className="grid">
         {list.map((p) => (
           <button

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, imgUrl, recheck, setPhotoList, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
 import { RedoCopies } from "./RedoCopies";
 import { dateText, TileBody } from "./Details";
-import { SelectTools, useSelection } from "./Move";
+import { NoteLine, SelectTools, useSelection, type Note } from "./Move";
 import { NoteBox } from "./Note";
 import { RememberBox } from "./Remember";
 import { UploadBox } from "./Upload";
@@ -29,7 +29,7 @@ export function Batch({ id }: { id: string }) {
   const [undo, setUndo] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const sel = useSelection();
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState<Note>("");
   const [editAbout, setEditAbout] = useState(false);
   const scanner = useScanner();
 
@@ -272,7 +272,7 @@ export function Batch({ id }: { id: string }) {
               </button>
             )}
           </SelectTools>
-          {note && <p className="note">{note}</p>}
+          <NoteLine note={note} set={(n) => { setNote(n); loadPhotos(); }} />
           <SuggestedBacks photos={photos} onChanged={loadPhotos} />
           <div className="grid strip">
             {shown.map((p) =>
