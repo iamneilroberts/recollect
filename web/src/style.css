@@ -827,6 +827,8 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .sw { display:grid; grid-template-columns:repeat(auto-fill, minmax(3.75rem, 1fr)); gap:12px 4px; }
 .sw button { display:flex; flex-direction:column; align-items:center; gap:4px; padding:0; border:0; background:none; font:inherit; font-size:.8rem; line-height:1.25; color:var(--fg); cursor:pointer; }
 .sw i { display:block; width:44px; height:44px; border-radius:50%; border:1px solid rgba(42,36,32,.25); }
+.sw small { color:var(--muted); font-size:.8rem; }
+.sw button:disabled { opacity:.4; cursor:default; }
 .sw button[aria-pressed="true"] i { outline:3px solid var(--primary); outline-offset:2px; }
 @media (max-width:640px) { .sbar { position:relative; } .sfield { position:static; } .spop { left:0; right:0; } } /* a phone: the list spans the whole row */
 @media (prefers-color-scheme: dark) { .spop { background:var(--card); box-shadow:0 6px 24px #0008; } .sugs .ic, .sugs li.hl { background:#3a332c; } }
