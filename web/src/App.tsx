@@ -18,6 +18,7 @@ import { Tidy } from "./Tidy";
 import { Home } from "./Home";
 import { Admin, Hidden, Settings } from "./Settings";
 import { Feed } from "./Feed";
+import { FeedbackLink } from "./Feedback";
 import { GalleryPage } from "./Galleries";
 import { Layouts } from "./Layouts";
 import { PlaceMap, Timeline } from "./Timeline";
@@ -99,6 +100,7 @@ export function App() {
             </a>
           ))}
         </nav>
+        <FeedbackLink className="fbhead" />
       </header>
       {feed ? (
         <Feed key={feed[1]} kind={feed[1]} />

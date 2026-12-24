@@ -33,7 +33,10 @@
     // Client ID of the homelab's Access service token
     "AGENT_CLIENT_ID": "e9b04b3bf0f4738467d5b0b9a7df9d8c.access",
     // overnight re-checks (#39): UTC hours "start-end"; 7-12 is 1-6 am Central (2-7 am in summer). Empty = off.
-    "BACKFILL_HOURS_UTC": "7-12"
+    "BACKFILL_HOURS_UTC": "7-12",
+    // where admin-approved feedback is filed as GitHub issues
+    "GITHUB_REPO": "iamneilroberts/recollect"
   }
-  // Secret (not here): AGENT_KEY  ->  npx wrangler secret put AGENT_KEY
+  // Secrets (not here): AGENT_KEY  ->  npx wrangler secret put AGENT_KEY
+  //                     GITHUB_TOKEN (issues: write on GITHUB_REPO)  ->  npx wrangler secret put GITHUB_TOKEN
 }
