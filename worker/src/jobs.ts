@@ -209,7 +209,8 @@ jobs.post("/:id/result", async (c) => {
       await markJobFailed(db, job.payload);
       return c.json({ error }, 422);
     }
-    const [done] = await db.batch([finish("done", { width: b.result?.width ?? null, height: b.result?.height ?? null }, null), ...restoreStatements(db, job.kind, pl, b.result)]);
+    const made = { width: b.result?.width ?? null, height: b.result?.height ?? null, ...(job.kind === "restore" ? { colours: b.result?.colours ?? null } : {}) };
+    const [done] = await db.batch([finish("done", made, null), ...restoreStatements(db, job.kind, pl, b.result)]);
     if (!done.meta.changes) return conflict(c);
     return c.json({ ok: true, applied: await restoreApplied(c.env, job.kind, pl) });
   }

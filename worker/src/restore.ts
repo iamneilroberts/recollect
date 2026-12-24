@@ -4,6 +4,7 @@
 // Also the viewable copy of a TIFF original (job kind 'view_copy') for the in-app Original view (index.ts).
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { badColours, colourStatements } from "./colours";
 import { audit, checkEgress } from "./egress";
 import { canSee, frontFlags } from "./privacy";
 import { newId } from "./ulid";
@@ -30,6 +31,14 @@ const view = (r: Row) => ({
   width: r.width, height: r.height, created_by: r.created_by, created_at: r.created_at,
   error: r.status === "failed" ? (r.error ?? "it did not work") : null,
 });
+
+/** Main colours (#31) kept in the result of restoration rid's job: `colours` of its web copy, named by the homelab;
+ *  `plain_colours` of the plain copy, saved at Keep for an Undo. null when the result has none. */
+async function jobColours(db: D1Database, rid: string, key: "colours" | "plain_colours") {
+  const v = await db.prepare(`SELECT json_extract(j.result, '$.${key}') AS c FROM restorations r JOIN jobs j ON j.id = r.job_id WHERE r.id = ?`)
+    .bind(rid).first<string | null>("c");
+  return v ? (JSON.parse(v) as { name: string; share: number }[]) : null;
+}
 
 const dropCopies = (bucket: R2Bucket, rids: string[]) =>
   rids.length ? bucket.delete(rids.flatMap((rid) => Object.keys(PARTS).map((p) => partKey(rid, p)))) : Promise.resolve();
@@ -134,9 +143,20 @@ restoreApi.post("/photos/:id/restore/:rid/keep", async (c) => {
       return unclaim("this photo's copies are missing");
   if (!(await copy(bucket, partKey(rid, "web"), `web/${p.id}.webp`)) || !(await copy(bucket, partKey(rid, "thumb"), `thumb/${p.id}.webp`)))
     return unclaim("the restored copies are missing; try again");
+  const colours = await jobColours(db, rid, "colours");
   const [kept] = await db.batch([
+    // the plain copy's main colours, for an Undo (#31): the ones shown now, or those saved with the restoration kept
+    // before (null when it was kept before #31: not known)
+    db.prepare(
+      `UPDATE jobs SET result = json_set(COALESCE(result, '{}'), '$.plain_colours', json(CASE WHEN ?2 IS NULL
+         THEN (SELECT json_group_array(json_object('name', name, 'share', share)) FROM photo_colours WHERE photo_id = ?3)
+         ELSE (SELECT json_extract(j.result, '$.plain_colours') FROM restorations r JOIN jobs j ON j.id = r.job_id WHERE r.id = ?2) END))
+       WHERE id = (SELECT job_id FROM restorations WHERE id = ?1)`,
+    ).bind(rid, p.restoration_id, p.id),
     db.prepare("UPDATE restorations SET status = 'kept', updated_at = ? WHERE id = ? AND status = 'keeping'").bind(Date.now(), rid),
     db.prepare("UPDATE photos SET restoration_id = ?1, copies_v = copies_v + 1 WHERE id = ?2 AND EXISTS (SELECT 1 FROM restorations WHERE id = ?1 AND status = 'kept')").bind(rid, p.id),
+    // the restored copy's colours (none named: the colour backfill names them)
+    ...colourStatements(db, p.id, colours ?? [], ["restoration_id = ?", rid]),
     db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ? WHERE id = ? AND id <> ?").bind(Date.now(), p.restoration_id, rid),
     audit(db, c.get("email"), "restore_keep", "photo", p.id, { restoration_id: rid }),
   ]);
@@ -153,8 +173,10 @@ restoreApi.post("/photos/:id/restore/undo", async (c) => {
   if (!(await copy(bucket, plainKey("web", p.id), `web/${p.id}.webp`)) || !(await copy(bucket, plainKey("thumb", p.id), `thumb/${p.id}.webp`)))
     return c.json({ error: "the plain copies are missing" }, 409);
   const now = Date.now();
+  const plain = await jobColours(db, p.restoration_id, "plain_colours"); // none known: the colour backfill names them
   const [undone] = await db.batch([
     db.prepare("UPDATE photos SET restoration_id = NULL, copies_v = copies_v + 1 WHERE id = ? AND restoration_id = ?").bind(p.id, p.restoration_id),
+    ...colourStatements(db, p.id, plain ?? [], ["restoration_id IS NULL"]),
     db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ?1 WHERE id = ?2 AND status = 'kept' AND NOT EXISTS (SELECT 1 FROM photos WHERE restoration_id = ?2)")
       .bind(now, p.restoration_id),
     audit(db, c.get("email"), "restore_undo", "photo", p.id, { restoration_id: p.restoration_id }),
@@ -250,8 +272,8 @@ export async function checkRestoreResult(env: HEnv["Bindings"], kind: string, pl
   if (kind === "view_copy") return (await env.BUCKET.head(`view/${pl.view_of}.jpg`)) ? null : "the viewable copy was not uploaded";
   const int = (v: unknown) => Number.isInteger(v) && (v as number) > 0;
   if (!result || typeof result.settings !== "object" || result.settings === null || Array.isArray(result.settings)
-    || JSON.stringify(result.settings).length > MAX_SETTINGS || !int(result.width) || !int(result.height))
-    return "expected settings (an object), width and height";
+    || JSON.stringify(result.settings).length > MAX_SETTINGS || !int(result.width) || !int(result.height) || badColours(result))
+    return "expected settings (an object), width, height and optional colours";
   const r = await env.DB.prepare("SELECT status FROM restorations WHERE id = ?").bind(pl.restoration_id).first<{ status: string }>();
   if (r?.status !== "working") return null; // dropped meanwhile: finished, nothing applied (restoreApplied cleans up)
   const heads = await Promise.all(Object.keys(PARTS).map((p) => env.BUCKET.head(partKey(pl.restoration_id, p))));
