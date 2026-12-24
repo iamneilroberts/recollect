@@ -236,19 +236,12 @@ a.btnlink { display:inline-flex; align-items:center; min-height:3rem; text-decor
 .searchbox .error { flex-basis:100%; }
 .gsearch { padding:0 1rem; }
 
-/* select mode: a fixed bar at the bottom, like Add photos */
+/* select mode (the tray at the bottom is at the end of this file) */
 .tools { min-height:3rem; }
 .tools .hint { margin:0; }
-.selbar { position:fixed; left:0; right:0; bottom:0; z-index:10; display:flex; flex-direction:column; gap:.4rem; padding:.5rem .75rem calc(.5rem + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
-.selbar .row { margin:0; flex-wrap:nowrap; align-items:center; max-width:40rem; width:100%; align-self:center; }
-.selbar .big { min-height:2.75rem; padding:.4rem .7rem; font-size:.95rem; white-space:nowrap; }
-.selbar .count { flex:1; font-weight:600; }
-.selbar .acts .big { flex:1; min-width:0; padding:.4rem .3rem; overflow:hidden; text-overflow:ellipsis; }
-.selbar .acts { flex-wrap:wrap; } .selbar .acts .big { flex:1 1 40%; }
 .list.conflicts li { gap:.6rem; align-items:center; flex-wrap:nowrap; background:var(--card); border-radius:10px; padding:.5rem; margin-bottom:.4rem; }
 .list.conflicts .cthumb { width:3.5rem; height:3.5rem; object-fit:cover; border-radius:6px; flex:none; }
 .list.conflicts .grow { flex:1; min-width:0; }
-body:has(.selbar) { padding-bottom:calc(7.5rem + env(safe-area-inset-bottom)); }
 .sheet .movebar select { flex:1; max-width:none; }
 .change .row .big { min-width:0; padding:.6rem .8rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .change .row .keep { flex:2; }
@@ -419,10 +412,6 @@ details.more { margin:.5rem 0; }
 @media (max-width:480px) { .actions .latest { width:min(11rem, 100%); margin:.25rem 0 .5rem; } }
 .card > :first-child { margin-top:0; }
 .card > :last-child { margin-bottom:0; }
-/* select bar: tighter, and room under the grid for its three rows (count, then 2×2 actions) */
-.selbar { gap:.3rem; padding:.4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); }
-.selbar .row { gap:.3rem; }
-body:has(.selbar) { padding-bottom:calc(10.5rem + env(safe-area-inset-bottom)); }
 /* photo view: the stage takes the photo's own shape at full width (aspect-ratio set inline from the known size and
    rotation), capped so tall photos still leave room below; no letterbox above and below landscape photos */
 .page.photo .stage { height:auto; max-height:70dvh; min-height:9rem; }
@@ -688,10 +677,10 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .fsbar button { width:2.75rem; height:2.75rem; display:flex; align-items:center; justify-content:center; border:0; border-radius:999px; background:rgba(27,24,21,.86); color:#f1ebe2; cursor:pointer; }
 /* phone library (issue #1 step 3, mockup library-tray-mobile): hold a tile to start selecting, a check circle on every
    tile while selecting, Done in place of Select, and a dark tray above the tab bar in place of the select bar.
-   Wider screens keep the select bar; the tray and Done are hidden there. */
-.tray, .tools .done { display:none; }
+   Wider screens get the desktop tray below (mockup library-tray). */
+.tray, .trayhint, .traythumbs .unpick { display:none; }
 @media (max-width:699px) {
-  .tools .hint, .selbar { display:none; }
+  .tools .hint { display:none; }
   .tools .done { display:inline-block; }
   .sbar .tools:has(.done) { flex-basis:auto; order:0; }
   .grid .cell { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
@@ -712,6 +701,38 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
   .trayacts button:disabled { opacity:.4; cursor:default; }
   .trayacts svg { width:22px; height:22px; flex:none; }
   body:has(.tray) { padding-bottom:calc(11.5rem + env(safe-area-inset-bottom)); }
+}
+/* desktop library tray (mockup library-tray): one dark row of count, picked thumbnails (x unpicks), actions and Clear;
+   an empty circle on every tile while selecting, a filled check on picked ones */
+@media (min-width:700px) {
+  .tray { display:grid; grid-template-columns:auto minmax(0, 1fr) auto auto; grid-template-areas:"n th acts clr" "h th acts clr"; align-items:center; column-gap:24px; position:fixed; left:0; right:0; bottom:0; z-index:10; padding:8px 32px calc(8px + env(safe-area-inset-bottom)); background:#2a2420; color:#f1ebe2; box-shadow:0 -6px 20px rgba(42,36,32,.18); }
+  .tray .grab { display:none; }
+  .trayhead { display:contents; }
+  .trayhead strong { grid-area:n; align-self:end; font:600 1.5rem/1.2 var(--font-head); }
+  .trayhint { display:block; grid-area:h; align-self:start; max-width:15rem; color:#cfc5b9; font-size:.9375rem; }
+  .trayhead button { grid-area:clr; min-height:48px; padding:0 .5rem; border:0; background:none; color:inherit; font:inherit; text-decoration:underline; cursor:pointer; }
+  .traythumbs { grid-area:th; display:flex; gap:12px; min-height:64px; overflow-x:auto; margin:0; padding:12px 12px 4px 0; list-style:none; scrollbar-width:thin; }
+  .traythumbs li { position:relative; flex:none; width:64px; height:64px; border-radius:4px; background:#3a332d; }
+  .traythumbs img { display:block; width:100%; height:100%; object-fit:cover; border-radius:4px; }
+  .traythumbs .sens-label { display:none; }
+  .traythumbs .unpick { display:flex; align-items:center; justify-content:center; position:absolute; right:-10px; top:-10px; width:28px; height:28px; padding:0; border:2px solid #2a2420; border-radius:50%; background:#f1ebe2; color:#2a2420; font-size:.8rem; line-height:1; cursor:pointer; }
+  .trayacts { grid-area:acts; display:flex; gap:10px; }
+  .trayacts button { min-height:48px; padding:0 16px; border:1px solid #8c8177; border-radius:10px; background:none; color:inherit; font:inherit; white-space:nowrap; cursor:pointer; }
+  .trayacts button.on { background:#e8a06a; border-color:#e8a06a; color:#1b1815; font-weight:700; }
+  .trayacts button:disabled { opacity:.4; cursor:default; }
+  .trayacts svg { display:none; }
+  body:has(.tray) { padding-bottom:calc(7.5rem + env(safe-area-inset-bottom)); }
+  .tools:has(.done) .hint { display:none; }
+  .sbar .tools:has(.done) { flex-basis:auto; order:0; }
+  body:has(.tray) .grid .cell { -webkit-user-select:none; user-select:none; }
+  body:has(.tray) .cell[aria-pressed]::after { content:""; position:absolute; top:8px; left:8px; right:auto; box-sizing:border-box; width:28px; height:28px; border:2px solid #faf7f2; border-radius:50%; background:rgba(42,36,32,.3); display:flex; align-items:center; justify-content:center; font-size:.9rem; font-weight:700; }
+  body:has(.tray) .cell[aria-pressed="true"]::after { content:"✓"; background:var(--primary); border-color:var(--primary); color:var(--on-primary); }
+  body:has(.tray) .cell.cap.picked { outline:0; }
+  body:has(.tray) .cell.cap.picked .th { outline:3px solid var(--primary); outline-offset:2px; }
+}
+@media (min-width:700px) and (max-width:1099px) { /* too narrow for one row: the actions go under the thumbnails */
+  .tray { grid-template-columns:auto minmax(0, 1fr) auto; grid-template-areas:"n th th" "h th th" "acts acts clr"; row-gap:8px; }
+  body:has(.tray) { padding-bottom:calc(11rem + env(safe-area-inset-bottom)); }
 }
 @media (max-width:640px) {
   .tray { bottom:calc(var(--tabbar) + env(safe-area-inset-bottom)); padding-bottom:10px; }
