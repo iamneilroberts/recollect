@@ -166,6 +166,20 @@ describe("same print scanned twice: answers", () => {
     expect(await pairsOf()).toEqual([]);
   });
 
+  it("keep: the kept scan takes the stricter privacy (sensitive, per-person deny), never an allow", async () => {
+    const kept = await mkPhoto(hash4(H)), other = await mkPhoto(hash4(flip(H, [3])));
+    const sal = await mkPerson("Sal"), rita = await mkPerson("Rita");
+    await E.DB.prepare("UPDATE photos SET sensitive_by = ?, sensitive_at = 5 WHERE id = ?").bind(ADMIN, other).run();
+    const ov = (photo: string, person: string, d: string) => E.DB.prepare(
+      "INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at) VALUES (?, ?, ?, ?, 1)").bind(photo, person, d, ADMIN).run();
+    await ov(other, sal, "deny"); await ov(other, rita, "allow"); await ov(kept, sal, "allow");
+
+    expect((await req(MOM, "/api/duplicates/resolve", { a: kept, b: other, action: "keep", keep: kept })).status).toBe(200);
+    expect(await E.DB.prepare("SELECT sensitive_by, sensitive_at FROM photos WHERE id = ?").bind(kept).first()).toEqual({ sensitive_by: ADMIN, sensitive_at: 5 });
+    const { results } = await E.DB.prepare("SELECT person_id, decision FROM egress_overrides WHERE photo_id = ? ORDER BY person_id").bind(kept).all();
+    expect(results).toEqual([{ person_id: sal, decision: "deny" }]); // Sal's allow on the kept scan became deny; Rita's allow did not come over
+  });
+
   it("both and different are remembered, and asked once", async () => {
     const a = await mkPhoto(hash4(H)), b = await mkPhoto(hash4(H)), c = await mkPhoto(hash4(H));
     expect((await req(KID, "/api/duplicates/resolve", { a: b, b: a, action: "both" })).status).toBe(200);

@@ -188,7 +188,20 @@ duplicatesApi.post("/duplicates/resolve", async (c) => {
     for (const k of Object.keys(copied) as (keyof typeof copied)[]) copied[k] += out.applied[k];
     conflicts += out.conflicts.length;
   }
+  // the kept scan shows the same picture, so it takes the stricter privacy of the two: sensitive if the other was, and
+  // the other's per-person "deny" sharing decisions (never its "allow" ones)
+  const toSensitive = await db.prepare("SELECT 1 AS x FROM photos k, photos o WHERE k.id = ? AND o.id = ? AND k.sensitive_at IS NULL AND o.sensitive_at IS NOT NULL").bind(kept, other).first();
   await db.batch([
+    ...(toSensitive ? [
+      db.prepare("UPDATE photos SET sensitive_by = (SELECT sensitive_by FROM photos WHERE id = ?2), sensitive_at = (SELECT sensitive_at FROM photos WHERE id = ?2) WHERE id = ?1 AND sensitive_at IS NULL").bind(kept, other),
+      audit(db, email, "flag_sensitive", "photo", kept, { from_duplicate: other }),
+      ...enrichFollows(db, kept),
+    ] : []),
+    db.prepare(
+      `INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at)
+       SELECT ?, person_id, 'deny', decided_by, decided_at FROM egress_overrides WHERE photo_id = ? AND decision = 'deny'
+       ON CONFLICT (photo_id, person_id) DO UPDATE SET decision = 'deny', decided_by = excluded.decided_by, decided_at = excluded.decided_at`,
+    ).bind(kept, other),
     db.prepare("UPDATE photos SET hidden_by = ?, hidden_at = ?, duplicate_of = ? WHERE id = ? AND hidden_at IS NULL").bind(email, Date.now(), kept, other),
     audit(db, email, "hide", "photo", other, { duplicate_of: kept }),
     ...enrichFollows(db, other),
