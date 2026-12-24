@@ -171,7 +171,7 @@ In one sitting, scan a 50-print batch with one paragraph of context. The next da
 
 `LOCKED: no` (ended 2026-12-22 by Neil: "End mvp lock. We are moving on to the features backlog". Locked from 2026-12-18.)
 
-Work now comes from the GitHub issue backlog in the order Neil sets. Unbuilt MVP work (slice MR, the acceptance checks and the section 8 test) joins that backlog. The rules below applied while locked.
+**MVP closed 2026-12-23 (Neil).** Every slice in section 4 is built and live, slice MR included (`worker/src/uploads.ts`, migration 0013). Two hands-on checks remain as `field-test` issues: the MR field test (#26) and the section 8 success test (#27). Work now comes from the GitHub issue backlog (`post-mvp`, `bug`) in the order Neil sets. The rules below applied while locked.
 
 Rules while locked:
 
@@ -200,3 +200,4 @@ Rules while locked:
 | 2026-12-22 | Override: answering an AI question on a photo's Details card added to M3 (the answer is saved to the photo note and read into facts; the family question queue stays parked as item 10). | Neil |
 | 2026-12-22 | M5 built and deployed (migration 0010). Status: M0–M5, MC, ME live; MR not built; acceptance checks and §8 success test open. | Claude, after M5 |
 | 2026-12-22 | MVP lock ended. Work moves to the features backlog (GitHub issues). MR, the acceptance checks and the §8 test are not done and join the backlog. | Neil |
+| 2026-12-23 | MVP closed. MR built (wave 1, migration 0013); issue #1 finished (PRs #2–#20). The MR field test and the §8 success test are filed as `field-test` issues #26 and #27. | Neil |
