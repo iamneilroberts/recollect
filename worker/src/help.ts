@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { myRequests } from "./egress";
 import { duplicateCount } from "./hygiene";
+import { samePrintCount } from "./duplicates";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { originsOf } from "./sharecomments";
 import { shownValues } from "./shown";
@@ -66,7 +67,7 @@ export const forgetCounts = (email?: string) => { if (email === undefined) memo.
 
 helpApi.get("/attention", async (c) => {
   const db = c.env.DB, email = c.get("email");
-  const [[n, dups], [asked, requests]] = await Promise.all([
+  const [[n, dups, prints], [asked, requests]] = await Promise.all([
     cached("all", () => Promise.all([db.prepare(
       `SELECT (SELECT COALESCE(SUM(p.unidentified_count), 0) FROM photos p WHERE ${VISIBLE}) AS faces,
               (SELECT COUNT(DISTINCT a.subject_id || ':' || CASE WHEN a.field IN ('date_earliest','date_latest') THEN 'date' ELSE a.field END)
@@ -74,7 +75,7 @@ helpApi.get("/attention", async (c) => {
                  WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND ${VISIBLE}) AS changes,
               (SELECT COUNT(*) FROM (${AI_QUESTIONS})) AS questions,
               (SELECT COUNT(*) FROM photos p WHERE ${VISIBLE} AND (${NO_DATE} OR ${NO_PLACE})) AS basics`,
-    ).first<{ faces: number; changes: number; questions: number; basics: number }>(), duplicateCount(db)])),
+    ).first<{ faces: number; changes: number; questions: number; basics: number }>(), duplicateCount(db), samePrintCount(db)])),
     cached(`me:${email}`, () => Promise.all([questionsFor(db, email), myRequests(db, email, c.get("role"))])),
   ]);
   // titles and the line under them follow Home's and Review's to-do rows (web/src/todo.ts)
@@ -86,6 +87,7 @@ helpApi.get("/attention", async (c) => {
     { kind: "basics", title: "Add dates and places", count: n?.basics ?? 0, href: "#/feed/basics", sub: "Photos with no date or place yet" },
     { kind: "questions", title: "Answer photo questions", count: n?.questions ?? 0, href: "#/feed/questions", sub: "Things Recollect wondered about" },
     { kind: "duplicates", title: "Possible duplicates", count: dups.total, href: "#/tidy", sub: "Places or people that may be the same" },
+    { kind: "same_print", title: "Same print scanned twice?", count: prints, href: "#/review/duplicates", sub: "Two scans that look alike" },
   ];
   return c.json({ cards: cards.filter((x) => x.count > 0) });
 });

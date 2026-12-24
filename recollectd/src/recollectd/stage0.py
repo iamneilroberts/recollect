@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from recollectd.backs import back_score
+from recollectd.dhash import fingerprint
 from recollectd.enhance import enhance
 from recollectd.exif import camera_facts
 from recollectd.media import crop_slide, heic_to_jpeg, invert_negative
@@ -44,6 +45,8 @@ class Prepared:
     media: str = "print"
     facts: dict | None = None  # camera details of a digital photo (exif.camera_facts)
     back_score: float | None = None  # how much a print scan looks like a print's back (backs.py)
+    dhash: str | None = None  # the web copy's difference hash at 4 turns, for "same print scanned twice?" (dhash.py)
+    sharpness: float | None = None
 
 
 def _dpi(im: Image.Image) -> int | None:
@@ -171,6 +174,12 @@ def prepare(src: Path, work_root: Path, media: str = "print", scanner: bool = Tr
             params = {**(params or {}), "quad": quad}
         make_derivatives(copy_src, d / "web.webp", d / "thumb.webp")
         score = back_score(cropped) if media == "print" else None
+    try:
+        with Image.open(d / "web.webp") as web:  # the copy the backfill reads too, so both hash the same picture
+            dh, sharp = fingerprint(web)
+    except Exception as e:  # never blocks an upload
+        log.warning("%s: no hash (%s)", src.name, e)
+        dh, sharp = None, None
     if decoded != src:
         decoded.unlink(missing_ok=True)
     return Prepared(
@@ -178,5 +187,5 @@ def prepare(src: Path, work_root: Path, media: str = "print", scanner: bool = Tr
         ext=ext, sha256=sha, bytes=size, width=w, height=h, dpi=dpi,
         print_w_in=round(cw / dpi, 3) if dpi else None,
         print_h_in=round(ch / dpi, 3) if dpi else None,
-        enhance=params, rotation=rotation, media=media, facts=facts, back_score=score,
+        enhance=params, rotation=rotation, media=media, facts=facts, back_score=score, dhash=dh, sharpness=sharp,
     )

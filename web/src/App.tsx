@@ -22,6 +22,7 @@ import { GalleryPage } from "./Galleries";
 import { Layouts } from "./Layouts";
 import { PlaceMap, Timeline } from "./Timeline";
 import { Overnight, Scenes } from "./Overnight";
+import { SamePrint } from "./SamePrint";
 import { PetPage, PetsList } from "./Pets";
 import { GedcomImport } from "./Family";
 import { VoiceReview } from "./VoiceReview";
@@ -163,6 +164,8 @@ export function App() {
         <Overnight />
       ) : path.startsWith("#/review/scenes") ? (
         <Scenes />
+      ) : path.startsWith("#/review/duplicates") ? (
+        <SamePrint />
       ) : sec === "review" ? (
         <Review />
       ) : sec === "gallery" ? (
