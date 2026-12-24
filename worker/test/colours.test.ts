@@ -83,9 +83,13 @@ describe("search by main colour", () => {
     expect(await rows(plain.id)).toEqual([]);
 
     const old = await mkPhoto([]);
-    await mkPhoto([], undefined, old); // a back is never looked at
-    await mkPhoto([{ name: "red", share: 1 }]);
+    const back = await mkPhoto([], undefined, old); // a back is never looked at
+    const red = await mkPhoto([{ name: "red", share: 1 }]);
     expect(((await (await agent("/agent/colours/missing")).json()) as any).photos).toEqual([{ id: old }]);
+    const all = ((await (await agent("/agent/colours/missing?all=1")).json()) as any).photos.map((p: any) => p.id);
+    expect(all).toEqual(expect.arrayContaining([old, red]));
+    expect(all).not.toContain(back);
+    expect(((await (await agent(`/agent/colours/missing?all=1&after=${[old, red].sort()[1]}`)).json()) as any).photos.map((p: any) => p.id)).not.toContain(old);
     expect(((await (await agent(`/agent/colours/missing?after=${old}`)).json()) as any).photos).toEqual([]);
     expect((await agent(`/agent/photos/${old}/colours`, { colours: [{ name: "zz", share: 1 }] })).status).toBe(400);
     expect((await agent(`/agent/photos/${old}/colours`, {})).status).toBe(400);
