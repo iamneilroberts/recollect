@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, imgUrl, recheck, type ImgInfo } from "./api";
 import { AlbumBar } from "./Albums";
 import { BulkSheet } from "./Bulk";
+import { useKeys } from "./keys";
 import { Blur } from "./Sensitive";
 
 /** Pick a batch and move the given photos into it. A back always moves with its front (the server does that). */
@@ -74,14 +75,24 @@ export function useSelection() {
       else n.add(id);
       return n;
     });
+  const anchor = useRef<string | null>(null);
   const stop = () => {
     setOn(false);
     setPicked(new Set());
+    anchor.current = null;
+  };
+  /** A tile clicked while selecting: toggles it and remembers it; with Shift (desktop), also picks every tile from the
+   * remembered one to this one, in the order shown. */
+  const click = (id: string, order: string[], shift: boolean) => {
+    const a = anchor.current ? order.indexOf(anchor.current) : -1, b = order.indexOf(id);
+    if (!shift || a < 0 || b < 0) { anchor.current = id; return toggle(id); }
+    setPicked((s) => new Set([...s, ...order.slice(Math.min(a, b), Math.max(a, b) + 1)]));
   };
   const press = useRef<{ x: number; y: number; t: number } | null>(null);
   const end = () => { if (press.current) clearTimeout(press.current.t); press.current = null; };
-  /** Props for a tile: on phones, holding it ~500 ms starts selecting with it picked; moving over 10 px (a scroll) cancels. */
-  const hold = (id: string) => on ? {} : {
+  /** Props for a tile: on phones, holding it ~500 ms starts selecting with it picked; moving over 10 px (a scroll) cancels.
+   * While selecting, a Shift-click doesn't select the page's text. */
+  const hold = (id: string) => on ? { onMouseDown: (e: React.MouseEvent) => { if (e.shiftKey) e.preventDefault(); } } : {
     onPointerDown: (e: React.PointerEvent) => {
       if (!matchMedia(PHONE).matches) return;
       end();
@@ -92,18 +103,19 @@ export function useSelection() {
     onPointerUp: end, onPointerLeave: end, onPointerCancel: end,
     onContextMenu: (e: React.MouseEvent) => { if (matchMedia(PHONE).matches) e.preventDefault(); },
   };
-  return { on, setOn, picked, setPicked, toggle, stop, hold };
+  return { on, setOn, picked, setPicked, toggle, click, stop, hold };
 }
 
-/** The Select button, and while selecting: a bar fixed at the bottom with the count, Select all, Cancel, and
- * Add details / Add to album / Move to batch (each opens a small sheet) / Re-check. On phones (CSS) the button reads
- * Done and a dark tray takes the bar's place: count, Clear, thumbnails of the picked photos, and icon actions. */
+/** The Select button, and while selecting: Done (or Escape) and a dark tray fixed at the bottom: count, Clear,
+ * thumbnails of the picked photos (each with an x to unpick it on desktop), and Add to album / Tag people / Set date /
+ * More (Add details, Move to batch, Re-check, Select all), each opening a small sheet. CSS lays it out per width. */
 export function SelectTools({
   sel, photos, exclude, onMoved, children,
 }: { sel: ReturnType<typeof useSelection>; photos: ImgInfo[]; exclude?: string; onMoved: (note: string) => void; children?: React.ReactNode }) {
   const [sheet, setSheet] = useState<keyof typeof TITLES | null>(null);
   const allIds = photos.map((p) => p.id);
   const byId = new Map(photos.map((p) => [p.id, p]));
+  useKeys(sel.on ? { Escape: () => (sheet ? setSheet(null) : sel.stop()) } : {});
   if (!sel.on)
     return (
       <div className="tools">
@@ -126,28 +138,19 @@ export function SelectTools({
         <p className="hint">Tap photos to select them.</p>
         <button className="big primary done" aria-pressed="true" onClick={() => { setSheet(null); sel.stop(); }}>Done</button>
       </div>
-      <div className="selbar">
-        <div className="row">
-          <span className="count">{n} selected</span>
-          <button className="big" onClick={() => sel.setPicked(new Set(allIds))}>Select all</button>
-          <button className="big" onClick={() => { setSheet(null); sel.stop(); }}>Cancel</button>
-        </div>
-        <div className="row acts">
-          <button className="big" disabled={!n} onClick={() => setSheet("details")}>Add details</button>
-          <button className="big" disabled={!n} onClick={() => setSheet("album")}>Add to album</button>
-          <button className="big" disabled={!n} onClick={() => setSheet("move")}>Move to batch</button>
-          <button className="big" disabled={!n} onClick={async () => { sel.stop(); onMoved(await recheck({ photo_ids: ids })); }}>Re-check</button>
-        </div>
-      </div>
       <section className="tray" aria-label="Selected photos">
         <span className="grab" aria-hidden="true" />
         <div className="trayhead">
           <strong>{n} selected</strong>
+          <span className="trayhint">Shift-click picks a run of photos.</span>
           <button onClick={() => sel.setPicked(new Set())}>Clear</button>
         </div>
         <ul className="traythumbs">
           {ids.map((id) => byId.get(id)).filter((p) => !!p).map((p) => (
-            <li key={p.id}><Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" /></Blur></li>
+            <li key={p.id}>
+              <Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" /></Blur>
+              <button className="unpick" aria-label="Remove from selection" onClick={() => sel.toggle(p.id)}>✕</button>
+            </li>
           ))}
         </ul>
         <div className="trayacts">

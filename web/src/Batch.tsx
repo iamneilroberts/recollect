@@ -280,9 +280,10 @@ export function Batch({ id }: { id: string }) {
                 <button
                   key={p.id}
                   className={"cell cap" + (sel.picked.has(p.id) ? " picked" : "")}
-                  onClick={() => sel.toggle(p.id)}
+                  onClick={(e) => sel.click(p.id, shown.map((x) => x.id), e.shiftKey)}
                   aria-label="Select photo"
                   aria-pressed={sel.picked.has(p.id)}
+                  {...sel.hold(p.id)}
                 >
                   <TileBody p={p}>
                     {hasBack.has(p.id) && <span className="badge">+ back</span>}
