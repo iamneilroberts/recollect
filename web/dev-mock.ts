@@ -809,6 +809,13 @@ export function mockApi(): Plugin {
   const helpLog: { email: string; kind: string; n: number; at: number }[] = [
     { email: ME, kind: "face", n: 3, at: Date.now() - 86_400_000 }, { email: "kat@example.com", kind: "date", n: 9, at: Date.now() - 2 * 3600_000 },
   ];
+  // in-app feedback: reports waiting for an admin, and issues "filed" to a fake GitHub
+  type Fb = { id: string; kind: "bug" | "idea"; body: string; page: string | null; author_email: string; created_at: number; status: "new" | "filed" | "dismissed"; issue_url: string | null; handled_by: string | null; handled_at: number | null };
+  const feedback: Fb[] = [
+    { id: "fb1", kind: "bug", body: "The date box on Grandma's wedding photo won't save.\nI typed 1962 and it went back to blank.", page: "#/photo/p3", author_email: "kat@example.com", created_at: Date.now() - 5 * 3600_000, status: "new", issue_url: null, handled_by: null, handled_at: null },
+    { id: "fb2", kind: "idea", body: "Could we print an album as a little book?", page: "#/albums", author_email: "milo@example.com", created_at: Date.now() - 26 * 3600_000, status: "new", issue_url: null, handled_by: null, handled_at: null },
+  ];
+  let issueN = 41;
   // a shoebox of loose prints with no date or place yet (#28)
   batches.push({ id: "b2", title: "Shoebox from the attic", context: "", physical_source: "shoebox", priors: null, priors_status: "none", created_at: 2 });
   for (let i = 0; i < 5; i++) addPhoto("b2", i % 2 ? 1100 : 800, i % 2 ? 800 : 1100);
@@ -1289,6 +1296,22 @@ export function mockApi(): Plugin {
           return send({ sending: false, prefs: notify });
         }
         if (path === "/api/notify/preview") return send({ subject: "Someone wants to share a photo of you", text: "Hi,\n\nSal would like to share a photo you are in.\nOpen Recollect to say yes or no:\nhttps://recollect.example/#/review/requests\n" });
+        if (path === "/api/feedback" && m === "POST") {
+          const text = typeof body.body === "string" ? body.body.trim() : "";
+          if (!["bug", "idea"].includes(body.kind) || !text || text.length > 4000) return send({ error: "invalid body" }, 400);
+          const f: Fb = { id: `fb${feedback.length + 1}`, kind: body.kind, body: text, page: /^#\/\S{0,200}$/.test(body.page ?? "") ? body.page : null, author_email: ME, created_at: Date.now(), status: "new", issue_url: null, handled_by: null, handled_at: null };
+          feedback.push(f);
+          return send({ id: f.id });
+        }
+        if (path === "/api/admin/feedback" && m === "GET")
+          return send({ feedback: [...feedback.filter((f) => f.status === "new").sort((a, b) => b.created_at - a.created_at), ...feedback.filter((f) => f.status !== "new").sort((a, b) => b.handled_at! - a.handled_at!)], github: true });
+        if ((r = path.match(/^\/api\/admin\/feedback\/(\w+)\/(file|dismiss)$/)) && m === "POST") {
+          const f = feedback.find((x) => x.id === r![1] && x.status === "new");
+          if (!f) return send({ error: "not found" }, 404);
+          if (r[2] === "file" && (!String(body.title ?? "").trim() || !String(body.body ?? "").trim())) return send({ error: "invalid body" }, 400);
+          Object.assign(f, { status: r[2] === "file" ? "filed" : "dismissed", issue_url: r[2] === "file" ? `https://github.com/iamneilroberts/recollect/issues/${++issueN}` : null, handled_by: ME, handled_at: Date.now() });
+          return send(r[2] === "file" ? { issue_url: f.issue_url } : { ok: true });
+        }
         if (path.startsWith("/api/admin/")) {
           const peopleList = () => people.map((x) => ({ id: x.id, display_name: x.display_name, steward_email: x.steward_email ?? null, linked_email: users.find((u) => u.person_id === x.id)?.email ?? null }));
           const uview = (u: typeof users[number]) => ({ ...u, person_name: people.find((x) => x.id === u.person_id)?.display_name ?? null });
