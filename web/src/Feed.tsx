@@ -22,6 +22,8 @@ type Stats = { today: Record<LogKind | "total", number>; streak: number; family_
  *  nothing to log (someone else answered it first). */
 type Done = (kind: LogKind | null, n: number, msg: string) => void;
 
+/** With a mouse there is no swipe: J (or the › button) moves on. */
+const NEXT = matchMedia("(pointer:fine)").matches ? "Press J for the next one" : "Swipe up for the next one";
 const TITLE: Record<string, string> = { all: "Help out", faces: "Faces to name", changes: "AI changes to check", questions: "Questions", basics: "Missing dates and places" };
 const VERB: Record<LogKind, (n: number) => string> = {
   face: (n) => `named or checked ${plural(n, "face")}`,
@@ -113,7 +115,7 @@ export function Feed({ kind }: { kind: string }) {
           <strong>{TITLE[kind] ?? "Help out"}</strong>
           <span className="sub">
             {pos > 0 && <span className="fpos">{pos} / {cards!.length} · </span>}
-            {session ? `${plural(session, "answer")} this visit` : "Swipe up for the next one"}
+            {session ? `${plural(session, "answer")} this visit` : NEXT}
             {stats && stats.streak > 1 ? ` · ${stats.streak} days in a row` : ""}
           </span>
           <span className="sub keyhint">Keys: Y yes · N no · S skip · J/K next/back · / type a name, Enter saves it · Esc close</span>
@@ -130,7 +132,7 @@ export function Feed({ kind }: { kind: string }) {
             <section className="fcard" key={c.key} aria-label={`Card ${i + 1}`}>
               <div className="fwrap">
                 {done[c.key] ? (
-                  <div className="fdone"><p>{done[c.key]}</p><p className="sub">Swipe up for the next one</p></div>
+                  <div className="fdone"><p>{done[c.key]}</p><p className="sub">{NEXT}</p></div>
                 ) : near ? (
                   <CardBody c={c} people={people} onDone={finish(i, c)} />
                 ) : (
