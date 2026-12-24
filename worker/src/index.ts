@@ -67,7 +67,8 @@ async function userAuth(c: any, next: () => Promise<void>) {
   const email = typeof payload?.email === "string" ? payload.email.toLowerCase() : null;
   if (!email) return c.json({ error: "unauthorized" }, 401);
   const user = await c.env.DB.prepare("SELECT role FROM users WHERE email = ?").bind(email).first();
-  if (!user) return c.json({ error: "forbidden" }, 403);
+  // signed in through Access but not on the family list: the app shows who they are signed in as (issue: add users in one place)
+  if (!user) return c.json({ error: "not_a_member", email }, 403);
   c.set("email", email);
   c.set("role", user.role as string);
   await next();
