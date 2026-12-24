@@ -1,4 +1,4 @@
-// Lane J: timeline/map (#14), slideshow (#35), exports (#36), smart galleries (#30), metadata in downloads (#8).
+// Lane J: timeline/map (#14), slideshow (#35), exports (#36), smart galleries (#30), metadata in downloads (#8). Album and selection zips (#23).
 // Every egress-sensitive path: never/deny left out, pending not included, share scope respected.
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import app from "../src/index";
 import { newId } from "../src/ulid";
 import { POST_RATE_LIMIT } from "../src/sharepage";
 import { MAX_OPEN_SUGGESTIONS } from "../src/galleries";
+import { MAX_ZIP_BYTES, MAX_ZIP_PHOTOS } from "../src/viewing";
 
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
@@ -317,5 +318,125 @@ describe("hidden and sensitive photos (lane G flags)", () => {
     expect([ex.photos.map((p: any) => p.id), ex.blocked]).toEqual([[ok], 1]);
     for (const id of [sens, hid]) expect((await get(`/img/export/${id}`)).status).not.toBe(200);
     expect((await getJ("/api/timeline")).photos.map((p: any) => p.id)).toEqual([ok, sens]);
+  });
+});
+
+describe("#23 album and selection zips", () => {
+  /** The entries of a stored zip, read through its central directory; every entry's CRC-32 is checked. */
+  function unzip(buf: Uint8Array) {
+    const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const eocd = buf.length - 22;
+    expect(v.getUint32(eocd, true)).toBe(0x06054b50);
+    const n = v.getUint16(eocd + 10, true);
+    let at = v.getUint32(eocd + 16, true);
+    expect(at + v.getUint32(eocd + 12, true)).toBe(eocd);
+    const crc = (b: Uint8Array) => { // bitwise, independent of the table in zip.ts
+      let c = 0xffffffff;
+      for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; }
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const out: { name: string; data: Uint8Array }[] = [];
+    for (let i = 0; i < n; i++) {
+      expect(v.getUint32(at, true)).toBe(0x02014b50);
+      expect(v.getUint16(at + 10, true)).toBe(0); // stored
+      const sum = v.getUint32(at + 16, true), size = v.getUint32(at + 20, true), len = v.getUint16(at + 28, true), off = v.getUint32(at + 42, true);
+      const name = new TextDecoder().decode(buf.subarray(at + 46, at + 46 + len));
+      expect(v.getUint32(off, true)).toBe(0x04034b50);
+      const start = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true);
+      const data = buf.subarray(start, start + size);
+      expect(crc(data)).toBe(sum);
+      expect([v.getUint32(start + size, true), v.getUint32(start + size + 4, true), v.getUint32(start + size + 8, true)]).toEqual([0x08074b50, sum, size]);
+      out.push({ name, data });
+      at += 46 + len;
+    }
+    return out;
+  }
+  const zipOf = async (res: Response) => {
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/zip");
+    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="recollect-[a-z0-9-]+\.zip"$/);
+    const files = unzip(new Uint8Array(await res.arrayBuffer()));
+    const text = (name: string) => new TextDecoder().decode(files.find((f) => f.name === name)!.data);
+    return { files, names: files.map((f) => f.name), readme: text("README.txt"), text };
+  };
+
+  it("an album: only photos that may leave, each the single-download copy with its details; never, deny, pending and sensitive left out", async () => {
+    const m = await mixed();
+    const jpg = await photo({ ext: "jpg", bytes: JPEG, caption: "Grandma's 80th", year: ["1985-06", "1985-06"] });
+    await tag(jpg, await person("Ann"));
+    const sens = await photo({ caption: "beach sens" });
+    await E.DB.prepare("UPDATE photos SET sensitive_at = 1, sensitive_by = 'x' WHERE id = ?").bind(sens).run();
+    await send("POST", `/api/albums/${m.album}/photos`, { photo_ids: [jpg, sens] });
+    const z = await zipOf(await get(`/img/zip?album=${m.album}`));
+    // album order: ok, never, denied, pending, jpg, sens; the file name is position_date_shortid
+    expect(z.names).toEqual([`001_1990_${m.ok.slice(-8)}.png`, `005_1985-06_${jpg.slice(-8)}.jpg`, "README.txt"]);
+    const single = new Uint8Array(await (await get(`/img/original/${jpg}`)).arrayBuffer());
+    const inZip = z.files[1].data;
+    const xmpless = (b: Uint8Array) => new TextDecoder().decode(b).replace(/<xmp:MetadataDate>[^<]*<\/xmp:MetadataDate>/, "");
+    expect(xmpless(inZip)).toBe(xmpless(single)); // same bytes as a single download, but for the export time
+    expect(xmpless(inZip)).toContain("Grandma&apos;s 80th");
+    expect(z.readme).toContain("This zip holds 2 photos.");
+    expect(z.readme).toContain("4 photos left out because of sharing settings. 1 of them waits for someone's OK");
+    for (const name of ["Nora", "Dan", "Ash", "Ann"]) expect(z.readme).not.toContain(name);
+    // the same check as a single download: the pending photo is asked for; the download is audited
+    expect((await E.DB.prepare("SELECT photo_id, purpose FROM egress_requests").all()).results).toEqual([{ photo_id: m.pending, purpose: "download" }]);
+    const a = (await E.DB.prepare("SELECT actor, action, target_type, target_id, detail FROM audit_log WHERE action = 'download' AND target_type = 'album'").all()).results;
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ actor: "neil@example.com", target_type: "album", target_id: m.album });
+    expect(JSON.parse(a[0].detail)).toMatchObject({ zip: true, part: 1, parts: 1, photo_ids: [m.ok, jpg], left_out: 4 });
+  });
+
+  it("a TIFF gets its details as an .xmp beside it; a selection (form post) keeps its order and drops unknown ids", async () => {
+    const t = await photo({ ext: "tif", bytes: new Uint8Array([0x49, 0x49, 42, 0, 9]), caption: "tiff cap" });
+    const p = await photo();
+    const nev = await photo();
+    await tag(nev, await person("Nora", "never"));
+    const res = await call("/img/zip", {
+      method: "POST", headers: await user(), body: new URLSearchParams({ photo_ids: [p, newId(), nev, t].join(",") }),
+    });
+    expect(res.headers.get("Content-Disposition")).toContain("recollect-selection-");
+    const z = await zipOf(res);
+    expect(z.names).toEqual([`001_undated_${p.slice(-8)}.png`, `003_undated_${t.slice(-8)}.tif`, `003_undated_${t.slice(-8)}.xmp`, "README.txt"]);
+    expect(z.text(z.names[2])).toContain("tiff cap");
+    expect(z.readme).toContain("1 photo left out because of sharing settings.");
+    expect(z.readme).toContain(".xmp file");
+    const a = (await E.DB.prepare("SELECT target_type, target_id FROM audit_log WHERE action = 'download'").first());
+    expect(a).toEqual({ target_type: "selection", target_id: "selection" });
+    expect((await call("/img/zip", { method: "POST", headers: await user(), body: new URLSearchParams({ photo_ids: "nope" }) })).status).toBe(400);
+    expect((await get(`/img/zip?photo_ids=${newId()}`)).status).toBe(404);
+  });
+
+  it("refuses non-members, signed-out callers, galleries and unknown albums", async () => {
+    const id = await photo();
+    const al = await album([id]);
+    const stranger = { "Cf-Access-Jwt-Assertion": await jwt({ email: "stranger@example.com" }) };
+    expect((await call(`/img/zip?album=${al}`, { headers: stranger })).status).toBe(403);
+    expect((await call(`/img/zip?album=${al}`)).status).toBe(401);
+    expect((await call("/api/zip", { method: "POST", headers: { ...stranger, "Content-Type": "application/json" }, body: JSON.stringify({ album_id: al }) })).status).toBe(403);
+    expect((await get("/img/zip?album=gallery:x")).status).toBe(400);
+    expect((await get(`/img/zip?album=${newId()}`)).status).toBe(404);
+    expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'download'").first("n")).toBe(0);
+  });
+
+  it(`over ${MAX_ZIP_PHOTOS} photos or about 2 GiB: the album comes in parts, numbered on across them`, async () => {
+    const ids = Array.from({ length: MAX_ZIP_PHOTOS + 1 }, () => newId());
+    await E.DB.batch(ids.map((id, i) => E.DB.prepare(
+      "INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, batch_id, seq) VALUES (?, ?, 'ready', 'png', 5, 600, 400, 0, ?, 'unsorted', ?)",
+    ).bind(id, id, 10_000 + i, 10_000 + i)));
+    const last = ids[ids.length - 1];
+    await E.BUCKET.put(`originals/${last}.png`, "last!");
+    const al = await album(ids);
+    expect(await (await send("POST", "/api/zip", { album_id: al })).json()).toEqual({ photos: MAX_ZIP_PHOTOS + 1, parts: [{ part: 1, photos: MAX_ZIP_PHOTOS }, { part: 2, photos: 1 }] });
+    const res = await get(`/img/zip?album=${al}&part=2`);
+    expect(res.headers.get("Content-Disposition")).toMatch(/-part2\.zip"$/);
+    const z = await zipOf(res);
+    expect(z.names).toEqual([`201_undated_${last.slice(-8)}.png`, "README.txt"]);
+    expect(z.readme).toContain("This is part 2 of 2");
+    expect((await get(`/img/zip?album=${al}&part=3`)).status).toBe(404);
+    expect((await get(`/img/zip?album=${al}&part=0`)).status).toBe(404);
+    // by size: a big original starts a new part
+    const big = await photo(), small = await photo();
+    await E.DB.prepare("UPDATE photos SET bytes = ? WHERE id = ?").bind(MAX_ZIP_BYTES, big).run();
+    expect((await (await send("POST", "/api/zip", { photo_ids: [small, big, small] })).json() as any).parts).toEqual([{ part: 1, photos: 1 }, { part: 2, photos: 1 }]);
   });
 });

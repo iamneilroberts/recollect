@@ -1,4 +1,5 @@
-// Viewing and exporting: timeline (#14), map (#14), slideshow (#35), album exports (#36), metadata in downloads (#8).
+// Viewing and exporting: timeline (#14), map (#14), slideshow (#35), album exports (#36), metadata in downloads (#8),
+// album and selection zips (#23).
 // Neil, 2026-12-22: "Honor the never setting for anything". Every path here that shows or sends out a full image
 // goes through egressStates/checkEgress (egress.ts), the one shared check: a photo blocked by a never, a per-photo
 // deny (or any flag that check learns) is left out of slideshows and exports and refused as an export image.
@@ -11,6 +12,7 @@ import { shownLinks } from "./records";
 import { shownValues, withListFields } from "./shown";
 import { buildXmp, withXmp, type XmpMeta } from "./xmp";
 import { isSensitive, notFlagged } from "./visibility";
+import { toStream, zipChunks, type ZipFile } from "./zip";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const EXT_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", tif: "image/tiff", heic: "image/heic" };
@@ -204,5 +206,114 @@ exportImg.get("/xmp/:id", async (c) => {
   if (r instanceof Response) return r;
   return new Response(await photoXmp(c.env.DB, r.id), {
     headers: { "Content-Type": "application/rdf+xml", "Content-Disposition": `attachment; filename="${r.id}.xmp"`, "Cache-Control": "private, no-store" },
+  });
+});
+
+// ---- zips of an album or a selection (#23) ----
+// Each file is what a single download gives (originalResponse: XMP embedded, no GPS), after the same checkEgress
+// "download" check as /img/original; photos that may not leave are left out and README.txt says how many.
+
+/** Per zip: at most this many photos and about this many bytes of originals (well inside the 4 GiB a zip without
+ * Zip64 holds, and the CRC work stays inside the Worker's CPU time). A bigger album or selection comes in parts. */
+export const MAX_ZIP_PHOTOS = 200;
+export const MAX_ZIP_BYTES = 2 ** 31;
+const TYPE_EXT: Record<string, string> = { ...Object.fromEntries(Object.entries(EXT_TYPES).map(([e, t]) => [t, e])), "image/webp": "webp" };
+
+type ZipRow = { id: string; ext: string; bytes: number };
+
+/** The photos an album (in album order) or a list of ids (in the given order) would put in zips, split into parts. */
+async function zipPlan(db: D1Database, album: unknown, ids: unknown): Promise<{ album: string | null; parts: ZipRow[][] } | "invalid" | null> {
+  let list: string[];
+  if (typeof album === "string" && album) {
+    if (album.startsWith("gallery:")) return "invalid";
+    const got = await targetPhotoIds(db, "album", album);
+    if (!got) return null;
+    list = got;
+  } else {
+    const raw = typeof ids === "string" ? ids.split(",") : ids;
+    if (!Array.isArray(raw) || !raw.length || raw.length > 5000 || !raw.every((i) => typeof i === "string" && ID_RE.test(i))) return "invalid";
+    list = [...new Set(raw as string[])];
+  }
+  // a selection may name anything: only ready, kept, unhidden fronts count (as for an album)
+  const { results } = list.length
+    ? await db.prepare(`SELECT p.id, p.ext, p.bytes FROM photos p WHERE p.id IN (SELECT value FROM json_each(?)) AND ${FRONT}`)
+      .bind(JSON.stringify(list)).all<ZipRow>()
+    : { results: [] as ZipRow[] };
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const parts: ZipRow[][] = [];
+  let size = 0;
+  for (const r of list.map((i) => byId.get(i)).filter((r) => !!r)) {
+    const cur = parts[parts.length - 1];
+    if (!cur || cur.length >= MAX_ZIP_PHOTOS || size + r.bytes > MAX_ZIP_BYTES) { parts.push([r]); size = r.bytes; }
+    else { cur.push(r); size += r.bytes; }
+  }
+  return { album: typeof album === "string" && album ? album : null, parts };
+}
+
+// how a download would split, so the app can offer each part
+viewingApi.post("/zip", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  const plan = b ? await zipPlan(c.env.DB, b.album_id, b.photo_ids) : "invalid";
+  if (plan === "invalid") return c.json({ error: "invalid body" }, 400);
+  if (!plan) return c.json({ error: "not found" }, 404);
+  return c.json({ photos: plan.parts.flat().length, parts: plan.parts.map((p, i) => ({ part: i + 1, photos: p.length })) });
+});
+
+// the zip itself: GET ?album=&part= from the album page, POST (a form: photo_ids=a,b,c&part=) from the selection tray,
+// so the browser saves it straight to disk
+exportImg.on(["GET", "POST"], "/zip", async (c) => {
+  const q: Record<string, unknown> = c.req.method === "POST" ? await c.req.parseBody() : c.req.query();
+  const db = c.env.DB;
+  const plan = await zipPlan(db, q.album, q.photo_ids);
+  if (plan === "invalid") return c.json({ error: "invalid request" }, 400);
+  if (!plan || !plan.parts.length) return c.json({ error: "not found" }, 404);
+  const part = q.part === undefined ? 1 : Number(q.part);
+  const rows = plan.parts[part - 1];
+  if (!Number.isInteger(part) || !rows) return c.json({ error: `there are ${plan.parts.length} parts` }, 404);
+  const before = plan.parts.slice(0, part - 1).reduce((n, p) => n + p.length, 0);
+  const total = plan.parts.flat().length, nParts = plan.parts.length;
+  const states = await checkEgress(db, rows.map((r) => r.id), "download", { requested_by: c.get("email") });
+  const ok = rows.filter((r) => states.get(r.id) === "allowed");
+  const pending = rows.filter((r) => states.get(r.id) === "pending").length;
+  await audit(db, c.get("email"), "download", plan.album ? "album" : "selection", plan.album ?? "selection", {
+    zip: true, part, parts: nParts, photo_ids: ok.map((r) => r.id), left_out: rows.length - ok.length,
+  }).run();
+  const dates = await shownValues(db, ok.map((r) => r.id), ["date_earliest"]);
+  const width = Math.max(3, String(total).length);
+  const now = new Date();
+  const env = c.env;
+
+  async function* files(): AsyncGenerator<ZipFile> {
+    let sent = 0, missing = 0, tiff = false;
+    for (const r of ok) {
+      const res = await originalResponse(env, r.id, r.ext, {});
+      if (!res?.body) { missing++; continue; }
+      const ext = TYPE_EXT[res.headers.get("Content-Type") ?? ""] ?? r.ext;
+      const date = String(dates.get(r.id)?.date_earliest?.value ?? "").replace(/[^0-9-]/g, "").slice(0, 10) || "undated";
+      const base = `${String(before + rows.indexOf(r) + 1).padStart(width, "0")}_${date}_${r.id.slice(-8)}`;
+      yield { name: `${base}.${ext}`, body: res.body };
+      sent++;
+      // a TIFF leaves untouched, so its details go beside it (as /img/xmp/:id gives them)
+      if (ext === "tif") { tiff = true; yield { name: `${base}.xmp`, body: new TextEncoder().encode(await photoXmp(db, r.id)) }; }
+    }
+    const s = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    const left = rows.length - ok.length;
+    const lines = [
+      `Photos from Recollect, downloaded ${now.toISOString().slice(0, 10)}.`,
+      nParts > 1 ? `This is part ${part} of ${nParts}; the other parts are on the page you downloaded this from.` : "",
+      `This zip holds ${s(sent, "photo")}. Each file carries its caption, date, place and the people in it who allow it`
+        + (tiff ? "; for a TIFF these are in the .xmp file with the same name." : "."),
+      left ? `${s(left, "photo")} left out because of sharing settings.`
+        + (pending ? ` ${pending} of them ${pending === 1 ? "waits" : "wait"} for someone's OK; download again once it is given.` : "")
+        : "No photos were left out.",
+      missing ? `${s(missing, "photo")} could not be read from the vault.` : "",
+    ];
+    yield { name: "README.txt", body: new TextEncoder().encode(lines.filter(Boolean).join("\r\n") + "\r\n") };
+  }
+
+  const tag = plan.album ? `album-${plan.album.replace(/[^A-Za-z0-9]/g, "").slice(-8).toLowerCase()}` : "selection";
+  const name = `recollect-${tag}-${now.toISOString().slice(0, 10)}${nParts > 1 ? `-part${part}` : ""}.zip`;
+  return new Response(toStream(zipChunks(files(), now)), {
+    headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "private, no-store" },
   });
 });

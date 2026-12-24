@@ -4,6 +4,7 @@ import { AlbumBar } from "./Albums";
 import { BulkSheet } from "./Bulk";
 import { useKeys } from "./keys";
 import { Blur } from "./Sensitive";
+import { ZipButton } from "./Zip";
 
 /** Pick a batch and move the given photos into it. A back always moves with its front (the server does that). */
 export function MoveBar({ ids, exclude, onDone }: { ids: string[]; exclude?: string; onDone: (note: string) => void }) {
@@ -171,7 +172,7 @@ export function useSelection() {
 
 /** The Select button, and while selecting: Done (or Escape) and a dark tray fixed at the bottom: count, Clear,
  * thumbnails of the picked photos (each with an x to unpick it on desktop), and Add to album / Tag people / Set date /
- * More (Add details, Move to batch, Re-check, Select all), each opening a small sheet. CSS lays it out per width. */
+ * More (Add details, Move to batch, Download, Re-check, Select all), each opening a small sheet. CSS lays it out per width. */
 export function SelectTools({
   sel, photos, exclude, onMoved, children,
 }: { sel: ReturnType<typeof useSelection>; photos: ImgInfo[]; exclude?: string; onMoved: (note: Note) => void; children?: React.ReactNode }) {
@@ -250,6 +251,7 @@ export function SelectTools({
                   <button className="big" disabled={!n} onClick={() => setSheet("details")}>Add details</button>
                   <button className="big" disabled={!n} onClick={() => setSheet("move")}>Move to batch</button>
                   <button className="big" disabled={!n} onClick={() => setSheet("shift")}>Shift dates</button>
+                  {n > 0 && <ZipButton source={{ ids }} label="Download" />}
                   <button className="big" disabled={!n} onClick={async () => { setSheet(null); sel.stop(); onMoved(await recheck({ photo_ids: ids })); }}>Re-check</button>
                   <button className="big" onClick={() => { sel.setPicked(new Set(allIds)); setSheet(null); }}>Select all</button>
                 </div>
