@@ -167,6 +167,7 @@ function AdjustPreview({ src, rotation, values, sensitive }: { src: string; rota
   const [before, setBefore] = useState(false);
   const [failed, setFailed] = useState(false);
   const out = useRef<ImageData | null>(null);
+  const hist = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const img = new Image();
@@ -197,9 +198,10 @@ function AdjustPreview({ src, rotation, values, sensitive }: { src: string; rota
     const frame = requestAnimationFrame(() => {
       const ctx = ref.current?.getContext("2d");
       if (!ctx || !out.current) return;
-      if (before || !Object.keys(moved(values)).length) return ctx.putImageData(base, 0, 0);
+      if (before || !Object.keys(moved(values)).length) { ctx.putImageData(base, 0, 0); return drawHist(hist.current, base); }
       adjustPixels(base.data, out.current.data, values);
       ctx.putImageData(out.current, 0, 0);
+      drawHist(hist.current, out.current);
     });
     return () => cancelAnimationFrame(frame);
   }, [base, values, before]);
@@ -207,14 +209,44 @@ function AdjustPreview({ src, rotation, values, sensitive }: { src: string; rota
   if (failed) return <p className="sub">The preview could not be loaded; the sliders still work when you save.</p>;
   const hold = (on: boolean) => (e: React.PointerEvent) => { e.preventDefault(); setBefore(on); };
   return (
-    <div className="adjview">
-      <Blur on={sensitive}>
-        <canvas ref={ref} onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerLeave={hold(false)} onPointerCancel={hold(false)}
-          onContextMenu={(e) => e.preventDefault()} aria-label="Preview of your adjustments" />
-        {before && <span className="cmplabel">Before</span>}
-      </Blur>
-    </div>
+    <>
+      <div className="adjview">
+        <canvas ref={hist} className="hist" width={240} height={80} role="img" aria-label="Histogram of the picture's brightness" />
+        <Blur on={sensitive}>
+          <canvas ref={ref} onPointerDown={hold(true)} onPointerUp={hold(false)} onPointerLeave={hold(false)} onPointerCancel={hold(false)}
+            onContextMenu={(e) => e.preventDefault()} aria-label="Preview of your adjustments" />
+          {before && <span className="cmplabel">Before</span>}
+        </Blur>
+      </div>
+    </>
   );
+}
+
+/** Brightness histogram of the shown pixels, sampled to about 256 across; an amber mark at an edge when over 1% are clipped there. */
+function drawHist(cv: HTMLCanvasElement | null, img: ImageData) {
+  const ctx = cv?.getContext("2d");
+  if (!cv || !ctx) return;
+  const bins = new Array<number>(256).fill(0);
+  const step = Math.max(1, Math.round(img.width / 256));
+  let n = 0;
+  for (let y = 0; y < img.height; y += step) {
+    for (let x = 0; x < img.width; x += step) {
+      const i = (y * img.width + x) * 4, d = img.data;
+      bins[Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2])]++;
+      n++;
+    }
+  }
+  const { width: W, height: H } = cv;
+  ctx.clearRect(0, 0, W, H);
+  const peak = Math.max(1, ...bins.slice(1, 255), bins[0] / 4, bins[255] / 4); // the edge bins can dwarf the rest
+  ctx.fillStyle = "rgba(255,255,255,.85)";
+  for (let b = 0; b < 256; b++) {
+    const h = Math.min(1, bins[b] / peak) * (H - 4);
+    ctx.fillRect((b * W) / 256, H - h, W / 256 + 0.5, h);
+  }
+  ctx.fillStyle = "#f0b13a";
+  if (bins[0] > n * 0.01) ctx.fillRect(0, 0, 4, H);
+  if (bins[255] > n * 0.01) ctx.fillRect(W - 4, 0, 4, H);
 }
 
 /** Before on the left, after on the right of the slider; turned like the photo. */
