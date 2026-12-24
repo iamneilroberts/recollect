@@ -340,6 +340,22 @@ export function mockApi(): Plugin {
     { photo_id: "p5", from_id: "p2", field: "event", value: "Christmas", label: "Christmas", current: "Holiday", score: 0.84 },
   ];
   const fronts = () => photos.filter((p) => !p.discarded && !p.back_of && !hid.has(p.id));
+  // issue #1 step 5: same print scanned twice? Fixed pairs of existing photos (the Worker works them out from hashes);
+  // "keep" hides the other scan, "both" and "different" just drop the pair. Names and dates are not copied in the mock.
+  type Dp = { a: string; b: string; titles: [string, string]; scanned: [string, string]; sharper: "a" | "b" | null; reasons: string[] };
+  const dupPairs: Dp[] = [
+    { a: "p12", b: "p13", titles: ["Lake Morton, box 2", "Monroe drawer"], scanned: ["2026-03-03", "2026-11-19"], sharper: "b", reasons: ["the pictures match closely", "same faces (Milo, Sal)", "both dated 1971"] },
+    { a: "p3", b: "p5", titles: ["Lake Morton, box 2", "Lake Morton, box 2"], scanned: ["2026-03-03", "2026-03-03"], sharper: null, reasons: ["the pictures match exactly"] },
+    { a: "p4", b: "p11", titles: ["Monroe drawer", "Lake Morton, box 2"], scanned: ["2026-11-19", "2026-03-04"], sharper: "a", reasons: ["the pictures match closely", "same faces (Sal)"] },
+    { a: "p1", b: "p2", titles: ["Monroe drawer", "Monroe drawer"], scanned: ["2026-11-19", "2026-11-20"], sharper: "b", reasons: ["the pictures match closely"] },
+    { a: "p14", b: "p15", titles: ["Lake Morton, box 2", "Monroe drawer"], scanned: ["2026-03-05", "2026-11-21"], sharper: "a", reasons: ["the pictures match closely", "both dated 1971"] },
+  ];
+  const livePairs = () => dupPairs.filter((d) => !hid.has(d.a) && !hid.has(d.b));
+  const dupOut = (d: Dp) => {
+    const side = (id: string, i: 0 | 1) => { const p = photos.find((x) => x.id === id)!; return { ...img(p), batch_id: p.batch_id, batch_title: d.titles[i], scanned_at: new Date(`${d.scanned[i]}T12:00`).getTime(), ready_at: p.ready_at, media: "print", date_label: d.reasons.includes("both dated 1971") ? "1971" : dateLabel(p), caption: null, sensitive: sens.has(id) }; };
+    const sharper = d.sharper ? d[d.sharper] : null;
+    return { a: side(d.a, 0), b: side(d.b, 1), distance: d.reasons[0].includes("exactly") ? 0 : 3, sharper, keep: sharper ?? d.a, reasons: d.reasons };
+  };
   const albumPhotos = (id: string): P[] | null => {
     if (id.startsWith("batch:")) return batches.some((b) => b.id === id.slice(6)) ? fronts().filter((p) => p.batch_id === id.slice(6)).sort((a, b) => a.seq - b.seq) : null;
     if (id.startsWith("gallery:")) { const g = galleries.find((x) => x.id === id.slice(8)); return g ? galleryIds(g).map((pid) => photos.find((p) => p.id === pid)!) : null; }
@@ -1142,6 +1158,15 @@ export function mockApi(): Plugin {
         }
         if (path === "/api/scenes" && m === "GET") return send({ total: scenes.length, suggestions: scenes.map((s) => ({ photo: img(photos.find((p) => p.id === s.photo_id)!), from: img(photos.find((p) => p.id === s.from_id)!), field: s.field, value: s.value, label: s.label, current: s.current, score: s.score })) });
         if (path === "/api/scenes/count" && m === "GET") return send({ count: scenes.length });
+        if (path === "/api/duplicates" && m === "GET") { const l = livePairs(); return send({ total: l.length, pairs: l.map(dupOut) }); }
+        if (path === "/api/duplicates/count" && m === "GET") return send({ count: livePairs().length });
+        if (path === "/api/duplicates/resolve" && m === "POST") {
+          const i = dupPairs.findIndex((d) => [d.a, d.b].sort().join() === [body.a, body.b].sort().join());
+          if (i < 0 || !["keep", "both", "different"].includes(body.action) || (body.action === "keep" && body.keep !== body.a && body.keep !== body.b)) return send({ error: "invalid body" }, 400);
+          dupPairs.splice(i, 1);
+          if (body.action === "keep") { const other = body.keep === body.a ? body.b : body.a; hid.set(other, { by: ME, at: Date.now() }); return send({ ok: true, hidden: other, copied: { date: 0, place: 0, event: 0, description: 0, person: 0 }, conflicts: 0 }); }
+          return send({ ok: true });
+        }
         if ((path === "/api/scenes/accept" || path === "/api/scenes/dismiss") && m === "POST") {
           const i = scenes.findIndex((s) => s.photo_id === body.photo_id && s.from_id === body.from_id && s.field === body.field);
           if (i >= 0) scenes.splice(i, 1);
@@ -1417,6 +1442,7 @@ export function mockApi(): Plugin {
               { kind: "basics", title: "Add dates and places", count: n.basics, href: "#/feed/basics", sub: "Photos with no date or place yet" },
               { kind: "questions", title: "Answer photo questions", count: n.questions, href: "#/feed/questions", sub: "Things Recollect wondered about" },
               { kind: "duplicates", title: "Possible duplicates", count: n.duplicates, href: "#/tidy", sub: "Places or people that may be the same" },
+              { kind: "same_print", title: "Same print scanned twice?", count: livePairs().length, href: "#/review/duplicates", sub: "Two scans that look alike" },
             ];
             return send({ cards: cards.filter((c) => c.count > 0) });
           }

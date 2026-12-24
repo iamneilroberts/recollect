@@ -56,6 +56,7 @@ class Uploader:
             "rotation": p.rotation,
             "media": p.media,
             "back_score": p.back_score,
+            "dhash": p.dhash, "sharpness": p.sharpness,
             **(p.facts or {}),
         }
         if source_mtime is not None:
