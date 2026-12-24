@@ -93,6 +93,8 @@ export function Feed({ kind }: { kind: string }) {
   const go = (i: number) => (box.current?.children[i] as HTMLElement | undefined)?.scrollIntoView({ behavior: "smooth" });
   const here = () => box.current?.children[cur];
   const c = cards?.[cur];
+  const pos = cards?.length ? Math.min(cur + 1, cards.length) : 0;
+  const arrow = (d: string) => <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
   useKeys({
     j: () => go(cur + 1), ArrowDown: () => go(cur + 1),
     k: () => go(cur - 1), ArrowUp: () => go(cur - 1),
@@ -106,42 +108,45 @@ export function Feed({ kind }: { kind: string }) {
   return (
     <div className="feed">
       <div className="feedbar">
-        <button className="fclose" onClick={close} aria-label="Close">×</button>
+        <button className="fclose" onClick={close} aria-label="Close">×<kbd>Esc</kbd></button>
         <div className="ftitle">
           <strong>{TITLE[kind] ?? "Help out"}</strong>
           <span className="sub">
-            {cards && cards.length > 0 ? `${Math.min(cur + 1, cards.length)} / ${cards.length} · ` : ""}
+            {pos > 0 && <span className="fpos">{pos} / {cards!.length} · </span>}
             {session ? `${plural(session, "answer")} this visit` : "Swipe up for the next one"}
             {stats && stats.streak > 1 ? ` · ${stats.streak} days in a row` : ""}
           </span>
           <span className="sub keyhint">Keys: Y yes · N no · S skip · J/K next/back · / type a name, Enter saves it · Esc close</span>
         </div>
+        {pos > 0 && <span className="fprog"><b>{pos} / {cards!.length}</b><span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span></span>}
         {stats && stats.today.total > 0 && <span className="ftoday"><b>{stats.today.total}</b> today</span>}
       </div>
-      {cards && cards.length > 0 && <span className="ftrack" aria-hidden="true"><span style={{ width: `${(Math.min(cur + 1, cards.length) / cards.length) * 100}%` }} /></span>}
+      {pos > 0 && <span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span>}
       {error && <p className="error">{error}</p>}
       <div className="feedscroll" ref={box} onScroll={(e) => setCur(Math.round(e.currentTarget.scrollTop / Math.max(1, e.currentTarget.clientHeight)))}>
         {cards?.map((c, i) => {
           const near = Math.abs(i - cur) <= 1;
           return (
             <section className="fcard" key={c.key} aria-label={`Card ${i + 1}`}>
-              {done[c.key] ? (
-                <div className="fdone"><p>{done[c.key]}</p><p className="sub">Swipe up for the next one</p></div>
-              ) : near ? (
-                <CardBody c={c} people={people} onDone={finish(i, c)} />
-              ) : (
-                <div className="fstage" />
-              )}
-              <div className="ffoot">
-                {!done[c.key] && <button className="fskip" onClick={() => skip(i, c)}>Skip for now</button>}
-                <a href={`#/photo/${c.photo.id}`}>Open photo</a>
+              <div className="fwrap">
+                {done[c.key] ? (
+                  <div className="fdone"><p>{done[c.key]}</p><p className="sub">Swipe up for the next one</p></div>
+                ) : near ? (
+                  <CardBody c={c} people={people} onDone={finish(i, c)} />
+                ) : (
+                  <div className="fstage" />
+                )}
+                <div className="ffoot">
+                  {!done[c.key] && <button className="fskip" data-key="s" onClick={() => skip(i, c)}>Skip for now</button>}
+                  <a href={`#/photo/${c.photo.id}`}>Open photo</a>
+                </div>
               </div>
             </section>
           );
         })}
         {cards && (
           <section className="fcard fend">
-            <div className="fdone">
+            <div className="fwrap"><div className="fdone">
               <p><strong>{cards.length ? "That's all for now." : "Nothing here needs help right now."}</strong></p>
               {stats && stats.today.total > 0 && <p>Today you helped with {plural(stats.today.total, "photo or face", "photos and faces")}. Thank you.</p>}
               {stats && stats.family_week > 0 && <p className="sub">The family helped with {plural(stats.family_week, "photo or face", "photos and faces")} this week.</p>}
@@ -149,9 +154,15 @@ export function Feed({ kind }: { kind: string }) {
                 {cards.length > 0 && <button className="big primary" onClick={load}>Load more</button>}
                 <button className="big" onClick={close}>Done</button>
               </div>
-            </div>
+            </div></div>
           </section>
         )}
+      </div>
+      <button className="farr prev" onClick={() => go(cur - 1)} aria-label="Back to the last card">{arrow("M15 6l-6 6 6 6")}<kbd>K</kbd></button>
+      <button className="farr next" onClick={() => go(cur + 1)} aria-label="Next card">{arrow("M9 6l6 6-6 6")}<kbd>J</kbd></button>
+      <div className="flegend" aria-hidden="true">
+        <span><kbd>Y</kbd> yes</span><span><kbd>N</kbd> no</span><span><kbd>S</kbd> skip</span>
+        <span><kbd>J</kbd><kbd>K</kbd> next / back</span><span><kbd>/</kbd> type a name</span><span><kbd>Esc</kbd> close</span>
       </div>
       {toast && <div className="ftoast" role="status">{toast}</div>}
     </div>
@@ -254,6 +265,7 @@ function NamePicker({ draft, people, count, busy, focus, onSave }: { draft: stri
       {typed && (
         <button className="big primary" disabled={busy || !count} onClick={() => onSave(pick ? { person_id: pick.id } : { person: { display_name: typed } }, name)}>
           {!count ? "Every face is marked as not this person" : pick ? (count === 1 ? `This is ${name}` : `These ${count} are ${name}`) : `Add ${name} as a new person`}
+          {pick && count > 0 && <kbd>Enter</kbd>}
         </button>
       )}
     </>
