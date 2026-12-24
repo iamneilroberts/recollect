@@ -74,6 +74,15 @@ A warning sign on the icon means something needs you. The menu says what:
 | Close the Plustek ePhoto app | For live scans, ePhoto must be closed. |
 | Sent the most photos allowed today | Recollect takes up to 500 photos a day from one key. Leave it running and the rest go tomorrow. |
 
+## Photos in iCloud, OneDrive or Dropbox
+
+The scan folder can be a folder that iCloud Drive, OneDrive or Dropbox keeps in sync, so photos added from a phone arrive in Recollect. The same guide is in the app (Settings, **Scan station (Windows)**, "Photos in iCloud, OneDrive or Dropbox?").
+
+- Use a new folder inside the synced folder (for example `Recollect`), not the whole library. Sent photos are moved into `Uploaded` inside the scan folder, and a synced folder syncs that move. Don't use the **iCloud Photos** folder itself.
+- The photos must be on this computer: iCloud Drive and OneDrive, right-click the folder, **Always keep on this device**; Dropbox, **Make available offline**.
+- Sub-folders are included. When you pick the folder, the app asks whether to upload the photos already there. Photos are handled like scans of prints (SPEC slice MR).
+- Windows only. The older PowerShell uploader (`web/public/recollect-uploader.ps1`) also works, but sends what is already in the folder without asking, ignores sub-folders and doesn't take HEIC.
+
 ## Good to know
 
 - Photos are sent as they are. JPEG, PNG, TIFF and iPhone HEIC photos are sent unchanged; BMP files are sent as PNG (no loss).
