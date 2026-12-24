@@ -48,7 +48,6 @@ async function fetchPhoto(id: string): Promise<Loaded> {
   return v;
 }
 const inflight = new Set<string>();
-const PHONE = "(max-width: 699px)"; // the phone layout: filmstrip and details sheet (style.css)
 function prefetch(id: string, image = true, done?: () => void) {
   if (loaded.has(id) || inflight.has(id)) return;
   inflight.add(id);
@@ -124,8 +123,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   useEffect(() => {
     if (!photo || at < 0) return;
     for (const n of [list[at + 1], list[at - 1]]) if (n) prefetch(n, true, () => relist((k) => k + 1));
-    // the phone filmstrip needs each neighbour's version, rotation and sensitivity before it shows a thumbnail
-    if (matchMedia(PHONE).matches) for (const n of list.slice(Math.max(0, at - 3), at + 4)) prefetch(n, false, () => relist((k) => k + 1));
+    // the filmstrip needs each neighbour's version, rotation and sensitivity before it shows a thumbnail
+    for (const n of list.slice(Math.max(0, at - 3), at + 4)) prefetch(n, false, () => relist((k) => k + 1));
   }, [photo, at, list]);
   // opened directly (a reload, a link, or a screen that keeps no list): swipe through the review queue, or this photo's batch
   const batchId = photo ? ((photo as { batch_id?: string | null }).batch_id ?? "unsorted") : null;
@@ -147,7 +146,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     if (to) goTo(to);
   };
   const touch = useRef<{ x: number; y: number } | null>(null);
-  useKeys({ ArrowRight: () => go(1), ArrowLeft: () => go(-1), ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
+  useKeys({ ArrowRight: () => go(1), ArrowLeft: () => go(-1), "+": () => zoom.zoomBy(1.5), "=": () => zoom.zoomBy(1.5), "-": () => zoom.zoomBy(1 / 1.5), "0": zoom.reset, ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
 
   useEffect(() => {
     const el = stage.current;
@@ -259,7 +258,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     <main className={"page photo" + (fs ? " fs" : "")}>
       <p className="topline">
         <a href="#" onClick={(e) => { e.preventDefault(); back(); }}>← Back</a>
-        {at >= 0 && list.length > 1 && <span className="sub"> · {at + 1} of {list.length} · swipe for more</span>}
+        {at >= 0 && list.length > 1 && <span className="sub"> · {at + 1} of {list.length}</span>}
       </p>
       <div className="pbar">
         <a href="#" onClick={(e) => { e.preventDefault(); back(); }}>
@@ -337,9 +336,10 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
               <img src={imgUrl("thumb", photo)} alt="" />
             </div>
           </MiniMap>
-        ) : !photo.privacy?.sensitive && (
+        ) : !photo.privacy?.sensitive && (<>
           <span className="zhint">{list.length > 1 && at >= 0 ? "Swipe for next · pinch to zoom" : "Pinch to zoom"}</span>
-        )}
+          <span className="khint" aria-hidden="true">{list.length > 1 && at >= 0 && <><kbd>←</kbd><kbd>→</kbd> previous / next · </>}<kbd>+</kbd><kbd>−</kbd> zoom · <kbd>0</kbd> fit</span>
+        </>)}
         <div className="stagetools">
           <button className="tool fsgo" onClick={enterFs} aria-label="Full screen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg></button>
           <button className={"tool star" + (photo.starred ? " on" : "")} onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
@@ -359,9 +359,11 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           )}
         </div>
         </Blur>
+        {at > 0 && <button className="parr prev" onClick={() => go(-1)} aria-label="Previous photo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg></button>}
+        {at >= 0 && at < list.length - 1 && <button className="parr next" onClick={() => go(1)} aria-label="Next photo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></button>}
       </div>
-      {fs && chrome && (
-        <div className="fsbar">
+      {fs && (
+        <div className={"fsbar" + (chrome ? " on" : "")}>
           {at >= 0 && list.length > 1 && <span>{at + 1} / {list.length}</span>}
           <button onClick={exitFs} aria-label="Exit full screen">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5" /></svg>
