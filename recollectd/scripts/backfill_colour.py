@@ -1,9 +1,10 @@
 """One-off (issue #1, search by main colour): the main colours of photos made before stage 0 had them.
 
-Usage: cd recollectd && set -a; . ~/.config/recollect/recollectd.env; set +a; uv run python scripts/backfill_colour.py [--dry-run]
+Usage: cd recollectd && set -a; . ~/.config/recollect/recollectd.env; set +a; uv run python scripts/backfill_colour.py [--all] [--dry-run]
 Outbound only, through the agent API like the daemon: lists photos with no colours, reads each one's web copy, posts
 its colours. Nothing else is written. One pass in id order; safe to run again (it picks up what is still missing, and
-redoes the few photos with no colour at all, such as a blank sheet).
+redoes the photos with no colour at all, such as a blank sheet). --all redoes every photo, coloured or not, after
+colour.py changes (each photo's colours are replaced). --dry-run prints the colours and posts nothing.
 """
 import io
 import sys
@@ -15,11 +16,11 @@ from recollectd.config import Config
 from recollectd.uploader import Uploader
 
 
-def main(dry: bool) -> None:
+def main(dry: bool, every: bool) -> None:
     up = Uploader(Config.from_env())
     after, done, failed = "", 0, 0
     while True:
-        photos = up.get_json(f"/agent/colours/missing?after={after}")["photos"]
+        photos = up.get_json(f"/agent/colours/missing?after={after}{'&all=1' if every else ''}")["photos"]
         if not photos:
             break
         for p in photos:
@@ -39,4 +40,4 @@ def main(dry: bool) -> None:
 
 
 if __name__ == "__main__":
-    main("--dry-run" in sys.argv)
+    main("--dry-run" in sys.argv, "--all" in sys.argv)

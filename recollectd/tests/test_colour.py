@@ -52,3 +52,22 @@ def test_border_and_bed_do_not_count():
 def test_few_colours_and_blank():
     assert len(profile(photo(3))) <= 3 and all(c["share"] >= 0.12 for c in profile(photo(3)))
     assert profile(solid((5, 5, 5))) == [] and profile(solid((250, 250, 248))) == []
+
+
+def _cast(im, gain, lift) -> Image.Image:
+    return Image.fromarray((np.asarray(im, np.float32) * gain + lift).clip(0, 255).astype(np.uint8))
+
+
+def test_red_cast_of_a_faded_print_is_taken_out():
+    r = np.random.default_rng(1)
+    a = np.zeros((800, 600, 3), np.float32)
+    a[:] = np.linspace(90, 210, 600)[None, :, None] + r.normal(0, 6, (800, 600, 1))  # a grey wall, lit from one side
+    a[150:500, 100:300] = (40, 90, 200)  # a blue shirt
+    a[540:720] = (60, 150, 60) + r.normal(0, 15, (180, 600, 1))  # grass
+    faded = _cast(a, (1.12, 0.96, 0.9), (14, 0, 0))  # the print gone red as its cyan dye faded
+    assert names(faded) == names(Image.fromarray(a.clip(0, 255).astype(np.uint8))) == ["green", "blue"]
+
+
+def test_faded_monochrome_print_with_a_cast_is_black_and_white():
+    magenta = _cast(photo(1).convert("L").convert("RGB"), (1.06, 0.93, 1.03), (8, 0, 6))
+    assert profile(magenta) == [{"name": "bw", "share": 1}]

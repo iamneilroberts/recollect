@@ -23,13 +23,15 @@ export const colourStatements = (db: D1Database, id: string, colours: { name: st
 
 export const coloursAgent = new Hono<HEnv>();
 
-/** Photos with no colours yet, for scripts/backfill_colour.py: 200 at a time in id order, after `after`. */
+/** Photos with no colours yet, for scripts/backfill_colour.py: 200 at a time in id order, after `after`. all=1 lists
+ *  every photo, coloured or not, so a changed colour.py can redo them all (backfill_colour.py --all). */
 coloursAgent.get("/colours/missing", async (c) => {
   const after = c.req.query("after") ?? "";
   if (after && !ID_RE.test(after)) return c.json({ error: "bad cursor" }, 400);
+  const missing = c.req.query("all") === "1" ? "" : "AND NOT EXISTS (SELECT 1 FROM photo_colours WHERE photo_id = p.id)";
   const { results } = await c.env.DB.prepare(
     `SELECT id FROM photos p WHERE status = 'ready' AND discarded = 0 AND back_of IS NULL AND id > ?
-        AND NOT EXISTS (SELECT 1 FROM photo_colours WHERE photo_id = p.id) ORDER BY id LIMIT 200`,
+        ${missing} ORDER BY id LIMIT 200`,
   ).bind(after).all();
   return c.json({ photos: results });
 });
