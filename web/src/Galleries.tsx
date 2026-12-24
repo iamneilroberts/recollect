@@ -6,7 +6,7 @@ import { ShareSheet } from "./Albums";
 import { TileBody } from "./Details";
 import { Blur } from "./Sensitive";
 
-type Filters = { q?: string; starred?: boolean; unnamed?: boolean; person?: string; decade?: string };
+type Filters = { q?: string; starred?: boolean; unnamed?: boolean; person?: string; decade?: string; place?: string; event?: string; tag?: string };
 type Thumb = ImgInfo & { sensitive?: boolean | number };
 type GalleryRow = { id: string; title: string; filters: Filters; photo_count: number; cover: Thumb | null; open_suggestions: number; pending_takedowns: number };
 type Detail = {
@@ -18,7 +18,7 @@ type Detail = {
 
 /** "beach · ★ Starred · 1980s": what a gallery searches for. */
 export const filterText = (f: Filters) =>
-  [f.q && `"${f.q}"`, f.starred && "★ Starred", f.unnamed && "Faces to name", f.person && "a person", f.decade && `${f.decade}s`].filter(Boolean).join(" · ");
+  [f.q && `"${f.q}"`, f.starred && "★ Starred", f.unnamed && "Faces to name", f.person && "a person", f.decade && `${f.decade}s`, f.place && "a place", f.event && "an event", f.tag && `tag “${f.tag}”`].filter(Boolean).join(" · ");
 
 /** Saves the current search as a gallery and opens it. */
 export async function saveGallery(filters: Filters, onError: (m: string) => void) {
