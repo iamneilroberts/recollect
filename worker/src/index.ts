@@ -15,6 +15,7 @@ import { groupAgent, groupApi } from "./facegroups";
 import { helpApi } from "./help";
 import { hygieneApi } from "./hygiene";
 import { badHash, duplicatesAgent, duplicatesApi } from "./duplicates";
+import { badColours, colourStatements, coloursAgent } from "./colours";
 import { jobs } from "./jobs";
 import { memoriesAgent, memoriesApi } from "./memories";
 import { MAX_NOTE, noteStatements } from "./notes";
@@ -105,6 +106,7 @@ app.route("/api", recordsApi);
 app.route("/api", hygieneApi);
 app.route("/api", duplicatesApi);
 app.route("/agent", duplicatesAgent);
+app.route("/agent", coloursAgent);
 app.route("/api", helpApi);
 app.route("/api", bulkApi);
 app.route("/api", notesApi);
@@ -243,7 +245,7 @@ app.post("/agent/photos", async (c) => {
     !(b.rotation === undefined || b.rotation === null || ROTATIONS.includes(b.rotation)) ||
     !(b.upload_id === undefined || (typeof b.upload_id === "string" && ID_RE.test(b.upload_id))) ||
     !(b.batch_id === undefined || (typeof b.batch_id === "string" && ID_RE.test(b.batch_id) && b.upload_id === undefined)) ||
-    badCameraFields(b) !== null || badHash(b)
+    badCameraFields(b) !== null || badHash(b) || badColours(b)
   ) {
     return c.json({ error: "invalid body" }, 400);
   }
@@ -278,8 +280,9 @@ app.post("/agent/photos", async (c) => {
       ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, b.enhance ? JSON.stringify(b.enhance) : null, Date.now(),
         batchId, batchId, scannedAt, rotation, b.rotation == null ? null : "auto",
         b.media ?? null, b.taken_at ?? null, b.camera ?? null, b.gps_lat ?? null, b.gps_lon ?? null, b.back_score ?? null, b.dhash ?? null, b.sharpness ?? null);
-      // an upload records the photo it made in the same transaction, so a re-run is not taken for a duplicate
-      await c.env.DB.batch(b.upload_id ? [insert, madeByUpload(c.env.DB, b.upload_id, id)] : [insert]);
+      // an upload records the photo it made in the same transaction, so a re-run is not taken for a duplicate; the
+      // photo's main colours (search by colour) go in with it
+      await c.env.DB.batch([insert, ...(b.upload_id ? [madeByUpload(c.env.DB, b.upload_id, id)] : []), ...colourStatements(c.env.DB, id, b.colours ?? [])]);
       return c.json({ id, status: "uploading" });
     } catch {
       const winner = await c.env.DB.prepare("SELECT id, status FROM photos WHERE sha256 = ?")

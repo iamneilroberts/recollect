@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from recollectd.backs import back_score
+from recollectd.colour import profile
 from recollectd.dhash import fingerprint
 from recollectd.enhance import enhance
 from recollectd.exif import camera_facts
@@ -47,6 +48,7 @@ class Prepared:
     back_score: float | None = None  # how much a print scan looks like a print's back (backs.py)
     dhash: str | None = None  # the web copy's difference hash at 4 turns, for "same print scanned twice?" (dhash.py)
     sharpness: float | None = None
+    colours: list | None = None  # the web copy's main colours, for searching by colour (colour.py)
 
 
 def _dpi(im: Image.Image) -> int | None:
@@ -180,6 +182,12 @@ def prepare(src: Path, work_root: Path, media: str = "print", scanner: bool = Tr
     except Exception as e:  # never blocks an upload
         log.warning("%s: no hash (%s)", src.name, e)
         dh, sharp = None, None
+    try:
+        with Image.open(d / "web.webp") as web:
+            colours = profile(web)
+    except Exception as e:
+        log.warning("%s: no colours (%s)", src.name, e)
+        colours = None
     if decoded != src:
         decoded.unlink(missing_ok=True)
     return Prepared(
@@ -187,5 +195,5 @@ def prepare(src: Path, work_root: Path, media: str = "print", scanner: bool = Tr
         ext=ext, sha256=sha, bytes=size, width=w, height=h, dpi=dpi,
         print_w_in=round(cw / dpi, 3) if dpi else None,
         print_h_in=round(ch / dpi, 3) if dpi else None,
-        enhance=params, rotation=rotation, media=media, facts=facts, back_score=score, dhash=dh, sharpness=sharp,
+        enhance=params, rotation=rotation, media=media, facts=facts, back_score=score, dhash=dh, sharpness=sharp, colours=colours,
     )

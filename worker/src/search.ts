@@ -4,7 +4,8 @@
 // A four-digit year ("1985") or a decade ("1980s") matches photos whose date range overlaps it.
 // Filter chips (#37) narrow the same search and work with or without words: starred=1 (this user's stars),
 // unnamed=1 (a face still to name), person=<id> (a confirmed or auto-tagged face), decade=1980 (date range overlaps),
-// place=<id> / event=<id> (the shown place or event is that record), tag=<word> (a shown tag, any case).
+// place=<id> / event=<id> (the shown place or event is that record), tag=<word> (a shown tag, any case),
+// colour=<name> (one of the photo's main colours, colours.ts; bw and sepia match only those photos).
 // GET /api/search/suggest (issue #1 step 4) offers places, events, people and tags as you type, each with the count of
 // photos its filter shows.
 // Plain-language queries (#15, parsed here with simple rules, no AI): "kids at the lake in the 70s" drops filler words,
@@ -15,6 +16,7 @@ import type { HEnv } from "./batches";
 import { liveAssertions, resolve, withListFields } from "./shown";
 import { notHidden } from "./visibility";
 import { shownLinks } from "./records";
+import { COLOURS } from "./colours";
 
 const TEXT_FIELDS = ["caption", "description", "place", "event", "occasion", "scene", "setting", "tags", "visible_text", "back_text", "category"];
 const MAX_Q = 200;
@@ -66,7 +68,7 @@ export function parseQuery(q: string) {
 export const search = new Hono<HEnv>();
 
 /** Search filters as the query string gives them (also a smart gallery's saved filters, #30). */
-export type Filters = { q?: string; starred?: boolean; unnamed?: boolean; person?: string | null; decade?: string | null; place?: string | null; event?: string | null; tag?: string | null };
+export type Filters = { q?: string; starred?: boolean; unnamed?: boolean; person?: string | null; decade?: string | null; place?: string | null; event?: string | null; tag?: string | null; colour?: string | null };
 const tagsOf = (v: unknown) => (Array.isArray(v) ? v.filter((t): t is string => typeof t === "string").map((t) => t.trim().toLowerCase()) : []);
 
 /** The filters from a query string or a saved object; null when a filter is bad. */
@@ -77,9 +79,10 @@ export function parseFilters(f: Record<string, unknown>): Filters | null {
   const id = (v: unknown) => (typeof v === "string" && v ? v : null);
   const place = id(f.place), event = id(f.event);
   const tag = typeof f.tag === "string" && f.tag.trim() ? f.tag.trim().toLowerCase() : null;
-  if ([person, place, event].some((x) => x && !ID_RE.test(x)) || (decade && !/^\d{3}0$/.test(decade)) || (tag && tag.length > 100)) return null;
+  const colour = id(f.colour);
+  if ([person, place, event].some((x) => x && !ID_RE.test(x)) || (decade && !/^\d{3}0$/.test(decade)) || (tag && tag.length > 100) || (colour && !COLOURS.includes(colour))) return null;
   const on = (v: unknown) => v === true || v === "1";
-  return { q, starred: on(f.starred), unnamed: on(f.unnamed), person, decade, place, event, tag };
+  return { q, starred: on(f.starred), unnamed: on(f.unnamed), person, decade, place, event, tag, colour };
 }
 
 /**
@@ -91,13 +94,14 @@ export async function findPhotos(db: D1Database, f: Filters, email: string, only
   const { starred, unnamed } = f;
   const person = f.person || null;
   const decade = f.decade ? Number(f.decade) : null;
-  const { place, event, tag } = f;
-  if (!parsed.words.length && parsed.decade === null && !starred && !unnamed && !person && decade === null && !place && !event && !tag) return null;
+  const { place, event, tag, colour } = f;
+  if (!parsed.words.length && parsed.decade === null && !starred && !unnamed && !person && decade === null && !place && !event && !tag && !colour) return null;
   let where = "";
   const args: string[] = [];
   if (starred) { where += " AND p.id IN (SELECT photo_id FROM stars WHERE email = ?)"; args.push(email); }
   if (unnamed) where += " AND p.unidentified_count > 0";
   if (person) { where += " AND p.id IN (SELECT photo_id FROM faces WHERE person_id = ? AND status IN ('confirmed','auto'))"; args.push(person); }
+  if (colour) { where += " AND p.id IN (SELECT photo_id FROM photo_colours WHERE name = ?)"; args.push(colour); }
   if (only) { where += " AND p.id IN (SELECT value FROM json_each(?))"; args.push(JSON.stringify(only)); }
   const { results: photos } = await db.prepare(
     `SELECT p.id, p.ready_at, p.rotation, p.copies_v, p.batch_id, p.faces_total, p.identified_count, p.unidentified_count, p.ignored_count,
