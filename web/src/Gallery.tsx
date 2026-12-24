@@ -69,7 +69,7 @@ export function Gallery() {
           <button
             key={p.id}
             className={"cell cap" + (sel.picked.has(p.id) ? " picked" : "")}
-            onClick={() => { if (sel.on) return sel.toggle(p.id); setPhotoList(list.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
+            onClick={(e) => { if (sel.on) return sel.click(p.id, list.map((x) => x.id), e.shiftKey); setPhotoList(list.map((x) => x.id)); location.hash = `#/photo/${p.id}`; }}
             aria-label={sel.on ? "Select photo" : "Open photo"}
             aria-pressed={sel.on ? sel.picked.has(p.id) : undefined}
             {...sel.hold(p.id)}
