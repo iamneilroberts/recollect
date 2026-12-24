@@ -6,13 +6,14 @@ export type Card = { kind: string; title: string; count: number; href: string; s
 
 /** The Review to-do list, built from the existing count endpoints. Also Home's fallback until /api/attention answers. */
 export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[] }> {
-  const [rv, ch, fg, hy, sc, bf] = await Promise.all([
+  const [rv, ch, fg, hy, sc, bf, sp] = await Promise.all([
     api<{ photos: ReviewPhoto[]; totals: { auto?: number; requests?: number } }>("GET", "/api/review"),
     api<{ changes: Change[]; stale: number }>("GET", "/api/changes").catch(() => ({ changes: [], stale: 0 })),
     api<{ groups: number; to_name: number }>("GET", "/api/face-groups/count").catch(() => ({ groups: 0, to_name: 0 })),
     api<{ total: number }>("GET", "/api/hygiene/count").catch(() => ({ total: 0 })),
     api<{ count: number }>("GET", "/api/scenes/count").catch(() => ({ count: 0 })),
     api<{ last: { fixes: number; reverted: number } | null }>("GET", "/api/backfill").catch(() => ({ last: null })),
+    api<{ count: number }>("GET", "/api/duplicates/count").catch(() => ({ count: 0 })),
   ]);
   const toName = rv.photos.reduce((n, p) => n + (p.unidentified_count ?? 0), 0);
   const first = rv.photos[0];
@@ -28,6 +29,8 @@ export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[]
     { kind: "overnight", title: "Fixed overnight", count: bf.last ? bf.last.fixes - bf.last.reverted : 0, href: "#/review/overnight", sub: "Check what Recollect changed last night" },
     { kind: "scenes", title: "Look-alike photos", count: sc.count, href: "#/review/scenes", sub: "Same spot? Copy the place or event" },
     { kind: "duplicates", title: "Possible duplicates", count: hy.total, href: "#/tidy", sub: "Places or people that may be the same" },
+    // only while there are some: most families never scan a print twice
+    ...(sp.count ? [{ kind: "same_print", title: "Same print scanned twice?", count: sp.count, href: "#/review/duplicates", sub: "Two scans that look alike" }] : []),
   ];
   return { cards, photos: rv.photos };
 }

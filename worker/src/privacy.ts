@@ -66,7 +66,7 @@ type Change = (db: D1Database, f: Flags, email: string, role: string) =>
  * The AI does not read a hidden or sensitive photo: one waiting to be read stops waiting, and one never read goes back
  * in line once neither flag is set.
  */
-const enrichFollows = (db: D1Database, id: string) => [
+export const enrichFollows = (db: D1Database, id: string) => [
   db.prepare(`UPDATE photos SET enrich_status = NULL WHERE id = ? AND enrich_status = 'queued' AND NOT ${notFlagged("photos")}`).bind(id),
   db.prepare(
     `UPDATE photos SET enrich_status = 'queued' WHERE id = ? AND enrich_status IS NULL AND enriched_at IS NULL
