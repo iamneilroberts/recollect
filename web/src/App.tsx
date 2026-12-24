@@ -37,6 +37,17 @@ const ICONS: Record<string, string> = {
 };
 const TABS: [string, string, string][] = [["home", "#/", "Home"], ["gallery", "#/photos", "Photos"], ["albums", "#/albums", "Albums"], ["batches", "#/batches", "Batches"], ["people", "#/people", "People"], ["review", "#/review", "Review"]];
 
+function NotMember({ email }: { email: string }) {
+  return (
+    <main className="page notmember">
+      <h1 className="wordmark">Recollect</h1>
+      <h2>You're not on the family list yet</h2>
+      <p>{email && <>You're signed in as <strong>{email}</strong>. </>}Ask whoever looks after Recollect in your family to add this email on the admin page, then reload this page.</p>
+      <p><a href="/cdn-cgi/access/logout">Sign in with a different email</a></p>
+    </main>
+  );
+}
+
 export function App() {
   const hash = useHash();
 
@@ -61,6 +72,16 @@ export function App() {
   useEffect(() => {
     api<{ to_name: number }>("GET", "/api/face-groups/count").then((r) => setToName(r.to_name)).catch(() => {});
   }, [sec]);
+
+  // signed in through Access but not on the family list yet: say so, instead of an app that can't load anything
+  const [outsider, setOutsider] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/me").then(async (r) => {
+      const j = r.status === 403 ? await r.json().catch(() => null) : null;
+      if (j?.error === "not_a_member") setOutsider(typeof j.email === "string" ? j.email : "");
+    }).catch(() => {});
+  }, []);
+  if (outsider !== null) return <NotMember email={outsider} />;
 
   return (
     <>
