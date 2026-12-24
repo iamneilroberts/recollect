@@ -21,7 +21,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await E.DB.exec("DELETE FROM faces; DELETE FROM egress_overrides; DELETE FROM egress_requests; DELETE FROM audit_log; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM jobs; DELETE FROM restorations;");
+  await E.DB.exec("DELETE FROM faces; DELETE FROM egress_overrides; DELETE FROM egress_requests; DELETE FROM audit_log; DELETE FROM photo_colours; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM jobs; DELETE FROM restorations;");
   await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('neil@example.com', 'admin', 0)").run();
 });
 
@@ -59,12 +59,12 @@ async function neverIn(photoId: string) {
     .bind(newId(), photoId, p.id).run();
 }
 /** The homelab side: claim the restore job, put the three copies, post the result. */
-async function homelab(tag = "restored") {
+async function homelab(tag = "restored", extra: Record<string, unknown> = {}) {
   const job = ((await (await agentPost("/agent/jobs/next", { kinds: ["restore"] })).json()) as any).job;
   const rid = job.payload.restoration_id;
   for (const [part, type] of [["full", "image/jpeg"], ["web", "image/webp"], ["thumb", "image/webp"]])
     expect((await agentPut(`/agent/restorations/${rid}/${part}`, `${tag}-${part}`, type)).status).toBe(200);
-  const r = await agentPost(`/agent/jobs/${job.id}/result`, { claim_token: job.claim_token, result: { settings: { v: 1, fade: { clahe: 1.5 } }, width: 1200, height: 800 } });
+  const r = await agentPost(`/agent/jobs/${job.id}/result`, { claim_token: job.claim_token, result: { settings: { v: 1, fade: { clahe: 1.5 } }, width: 1200, height: 800, ...extra } });
   return { job, rid, res: (await r.json()) as any };
 }
 
@@ -118,6 +118,55 @@ describe("restoration (#7)", () => {
       .toEqual(["plain-web", "plain-thumb", null, null]);
     expect(await E.DB.prepare("SELECT restoration_id, copies_v FROM photos WHERE id = ?").bind(id).first()).toEqual({ restoration_id: null, copies_v: v0 + 2 });
     expect((await send("POST", `/api/photos/${id}/restore/undo`)).status).toBe(409);
+  });
+
+  it("main colours follow the copy shown: keep brings the restored copy's, undo the plain copy's; the fingerprint stays (#31)", async () => {
+    const id = await photo(), other = await photo();
+    const set = (pid: string, cs: [string, number][]) => Promise.all(cs.map(([name, share]) =>
+      E.DB.prepare("INSERT INTO photo_colours (photo_id, name, share) VALUES (?, ?, ?)").bind(pid, name, share).run()));
+    const colours = async (pid: string) => (await E.DB.prepare("SELECT name, share FROM photo_colours WHERE photo_id = ? ORDER BY share DESC").bind(pid).all()).results;
+    await set(id, [["brown", 0.6], ["yellow", 0.4]]);
+    await set(other, [["blue", 1]]);
+    await E.DB.prepare("UPDATE photos SET dhash = 'print-hash'").run();
+    const plain = [{ name: "brown", share: 0.6 }, { name: "yellow", share: 0.4 }];
+    const restore = async (extra: Record<string, unknown>) => {
+      await send("POST", `/api/photos/${id}/restore`, { fixes: ["fade"] });
+      return homelab("restored", extra);
+    };
+
+    const bad = await restore({ colours: [{ name: "teal", share: 1 }] });
+    expect(bad.res).toMatchObject({ error: expect.stringContaining("colours") });
+    const a = await restore({ colours: [{ name: "green", share: 0.7 }, { name: "blue", share: 0.3 }] });
+    expect(await colours(id)).toEqual(plain); // a candidate changes nothing until kept
+    expect((await send("POST", `/api/photos/${id}/restore/${a.rid}/keep`)).status).toBe(200);
+    expect(await colours(id)).toEqual([{ name: "green", share: 0.7 }, { name: "blue", share: 0.3 }]);
+    // a second kept restoration replaces it; undo still puts the plain copy's back
+    const b = await restore({ colours: [{ name: "red", share: 1 }] });
+    expect((await send("POST", `/api/photos/${id}/restore/${b.rid}/keep`)).status).toBe(200);
+    expect(await colours(id)).toEqual([{ name: "red", share: 1 }]);
+    // the colour backfill reads the copy shown; face finding and the AI the plain one
+    expect(await (await call(`/agent/photos/${id}/web?shown=1`, { headers: await agent() })).text()).toBe("restored-web");
+    expect(await (await call(`/agent/photos/${id}/web`, { headers: await agent() })).text()).toBe("plain-web");
+    expect((await send("POST", `/api/photos/${id}/restore/undo`)).status).toBe(200);
+    expect(await colours(id)).toEqual(plain);
+
+    // an older homelab names none: kept, the photo has none until the backfill names them; undo puts the plain ones back
+    const c = await restore({});
+    expect((await send("POST", `/api/photos/${id}/restore/${c.rid}/keep`)).status).toBe(200);
+    expect(await colours(id)).toEqual([]);
+    expect(((await (await call("/agent/colours/missing", { headers: await agent() })).json()) as any).photos).toEqual([{ id }]);
+    expect((await send("POST", `/api/photos/${id}/restore/undo`)).status).toBe(200);
+    expect(await colours(id)).toEqual(plain);
+
+    // kept before #31 (no plain colours saved with it): undo leaves none until the backfill names them
+    const d = await restore({ colours: [{ name: "pink", share: 1 }] });
+    expect((await send("POST", `/api/photos/${id}/restore/${d.rid}/keep`)).status).toBe(200);
+    await E.DB.prepare("UPDATE jobs SET result = json_remove(result, '$.plain_colours') WHERE id = ?").bind(d.job.id).run();
+    expect((await send("POST", `/api/photos/${id}/restore/undo`)).status).toBe(200);
+    expect(await colours(id)).toEqual([]);
+
+    expect(await colours(other)).toEqual([{ name: "blue", share: 1 }]);
+    expect((await E.DB.prepare("SELECT DISTINCT dhash FROM photos").all()).results).toEqual([{ dhash: "print-hash" }]);
   });
 
   it("two Keeps at once: one wins, the plain copy is never overwritten with the restored one", async () => {

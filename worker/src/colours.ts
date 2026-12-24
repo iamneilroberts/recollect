@@ -1,6 +1,8 @@
 // Search by main colour (issue #1). The homelab names each photo's main colours from its web copy (recollectd/colour.py)
 // and sends them with the stage-0 report, or later through the backfill (scripts/backfill_colour.py); one
 // photo_colours row per colour. /api/search's colour filter (search.ts) matches a photo when the colour is among them.
+// They follow the copy the family sees (#31): a redone copy (recopy.ts) and a kept restoration bring their own, Undo
+// puts the plain copy's back (restore.ts). The same-print fingerprint (dhash) stays the scan's.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 
@@ -15,11 +17,15 @@ export const badColours = (b: any) => {
     !c.every((x: any) => x && COLOURS.includes(x.name) && typeof x.share === "number" && x.share >= 0 && x.share <= 1);
 };
 
-/** Statements that store a photo's colours in place of any it had. */
-export const colourStatements = (db: D1Database, id: string, colours: { name: string; share: number }[]) => [
-  db.prepare("DELETE FROM photo_colours WHERE photo_id = ?").bind(id),
-  ...colours.map((c) => db.prepare("INSERT INTO photo_colours (photo_id, name, share) VALUES (?, ?, ?)").bind(id, c.name, c.share)),
-];
+/** Statements that store a photo's colours in place of any it had. With `when` (a condition on its photos row, then
+ *  that condition's arguments), only if it holds when they run. */
+export const colourStatements = (db: D1Database, id: string, colours: { name: string; share: number }[], when: [string, ...unknown[]] = ["1 = 1"]) => {
+  const [cond, ...args] = when, holds = `EXISTS (SELECT 1 FROM photos WHERE id = ? AND ${cond})`;
+  return [
+    db.prepare(`DELETE FROM photo_colours WHERE photo_id = ? AND ${holds}`).bind(id, id, ...args),
+    ...colours.map((c) => db.prepare(`INSERT INTO photo_colours (photo_id, name, share) SELECT ?, ?, ? WHERE ${holds}`).bind(id, c.name, c.share, id, ...args)),
+  ];
+};
 
 export const coloursAgent = new Hono<HEnv>();
 
