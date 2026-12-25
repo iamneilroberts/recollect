@@ -1,17 +1,20 @@
 // Family goals on a batch, and credits on a photo: cooperative nudges, no leaderboard. Goal progress is counted from
 // live data (faces confirmed; photos with a date or a place, as the help feed counts them) each time it is shown.
-// Hidden and sensitive photos count toward progress, but no photo is shown here. People are named by the person their
+// Hidden photos are left out, as in the batch's own counts; sensitive ones count, but no photo is shown here. People are named by the person their
 // account is linked to, or by the part of their email before the @; a full email never leaves this module.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { FRONT, LIVE, NO_DATE, NO_PLACE } from "./help";
 import { shownValues } from "./shown";
 import { newId } from "./ulid";
+import { notHidden } from "./visibility";
 
 const KINDS = ["faces", "dates", "places"] as const;
 type Kind = (typeof KINDS)[number];
 const ID_RE = /^[0-9A-Z]{26}$/;
 const RECENT = 7 * 86_400_000; // a done goal stays on Home this long
+/** The photos a goal counts: the batch's fronts, minus hidden ones. */
+const COUNTED = `${FRONT} AND ${notHidden("p")}`;
 
 /** SQL: the display name of user `u` (joined to people `pe` on u.person_id). */
 const NAME = "COALESCE(pe.display_name, substr(u.email, 1, instr(u.email, '@') - 1))";
@@ -21,24 +24,26 @@ const FIELDS: Record<Exclude<Kind, "faces">, string> = { dates: "'date_earliest'
 const title = (kind: Kind, batch: string) =>
   kind === "faces" ? `Name everyone in ${batch}` : kind === "dates" ? `Date every photo in ${batch}` : `Add a place to every photo in ${batch}`;
 
-/** How far a batch is toward a goal of this kind: {done, total}. */
+/** How far a batch is toward a goal of this kind: {done, total, auto}. auto: faces auto-tagged and not yet checked
+ *  (they are reviewed under Review, not in the help feed). */
 export async function progress(db: D1Database, batchId: string, kind: Kind) {
   const sql = kind === "faces"
-    ? `SELECT COUNT(*) AS total, COALESCE(SUM(f.status = 'confirmed'), 0) AS done
-       FROM faces f JOIN photos p ON p.id = f.photo_id WHERE p.batch_id = ? AND ${FRONT} AND f.status != 'ignored'`
-    : `SELECT COUNT(*) AS total, COALESCE(SUM(NOT (${kind === "dates" ? NO_DATE : NO_PLACE})), 0) AS done
-       FROM photos p WHERE p.batch_id = ? AND ${FRONT}`;
-  const r = await db.prepare(sql).bind(batchId).first<{ total: number; done: number }>();
-  return { done: r?.done ?? 0, total: r?.total ?? 0 };
+    ? `SELECT COUNT(*) AS total, COALESCE(SUM(f.status = 'confirmed'), 0) AS done, COALESCE(SUM(f.status = 'auto'), 0) AS auto
+       FROM faces f JOIN photos p ON p.id = f.photo_id WHERE p.batch_id = ? AND ${COUNTED} AND f.status != 'ignored'`
+    : `SELECT COUNT(*) AS total, COALESCE(SUM(NOT (${kind === "dates" ? NO_DATE : NO_PLACE})), 0) AS done, 0 AS auto
+       FROM photos p WHERE p.batch_id = ? AND ${COUNTED}`;
+  const r = await db.prepare(sql).bind(batchId).first<{ total: number; done: number; auto: number }>();
+  return { done: r?.done ?? 0, total: r?.total ?? 0, auto: r?.auto ?? 0 };
 }
+const complete = (p: { done: number; total: number }) => p.total > 0 && p.done >= p.total;
 
 /** The members who did this kind of work in the batch: confirmed its faces, or set a date or place on its photos. */
 export async function helpers(db: D1Database, batchId: string, kind: Kind): Promise<string[]> {
   const sql = kind === "faces"
     ? `SELECT DISTINCT ${NAME} AS name FROM faces f JOIN photos p ON p.id = f.photo_id ${MEMBER("f.confirmed_by")}
-       WHERE p.batch_id = ? AND ${FRONT} AND f.status = 'confirmed'`
+       WHERE p.batch_id = ? AND ${COUNTED} AND f.status = 'confirmed'`
     : `SELECT DISTINCT ${NAME} AS name FROM assertions a JOIN photos p ON p.id = a.subject_id ${MEMBER("a.created_by")}
-       WHERE a.subject_type = 'photo' AND p.batch_id = ? AND ${FRONT} AND a.field IN (${FIELDS[kind]}) AND a.source = 'user' AND ${LIVE}`;
+       WHERE a.subject_type = 'photo' AND p.batch_id = ? AND ${COUNTED} AND a.field IN (${FIELDS[kind]}) AND a.source = 'user' AND ${LIVE}`;
   const { results } = await db.prepare(`${sql} ORDER BY name COLLATE NOCASE LIMIT 30`).bind(batchId).all<{ name: string }>();
   return results.map((r) => r.name);
 }
@@ -48,13 +53,13 @@ type GoalRow = { id: string; batch_id: string; batch_title: string; kind: Kind; 
 async function out(db: D1Database, g: GoalRow, email: string, role: string) {
   const p = await progress(db, g.batch_id, g.kind);
   let doneAt = g.done_at;
-  if (doneAt === null && p.total > 0 && p.done >= p.total) {
+  if (doneAt === null && complete(p)) {
     doneAt = Date.now();
     await db.prepare("UPDATE goals SET done_at = ? WHERE id = ? AND done_at IS NULL").bind(doneAt, g.id).run();
   }
   return {
     id: g.id, batch_id: g.batch_id, batch_title: g.batch_title, kind: g.kind, title: title(g.kind, g.batch_title),
-    done: p.done, total: p.total, done_at: doneAt, created_at: g.created_at, created_by: g.creator,
+    done: p.done, total: p.total, auto: p.auto, done_at: doneAt, created_at: g.created_at, created_by: g.creator,
     can_remove: g.created_by === email || role === "admin",
     thanks: doneAt === null ? null : await helpers(db, g.batch_id, g.kind),
   };
@@ -81,6 +86,7 @@ goalsApi.post("/goals", async (c) => {
   const db = c.env.DB, b: any = await c.req.json().catch(() => null);
   if (typeof b?.batch_id !== "string" || !KINDS.includes(b.kind) || Object.keys(b).length !== 2) return c.json({ error: "invalid body" }, 400);
   if (!(await db.prepare("SELECT 1 AS x FROM batches WHERE id = ?").bind(b.batch_id).first())) return c.json({ error: "not found" }, 404);
+  if (complete(await progress(db, b.batch_id, b.kind))) return c.json({ error: "Already done" }, 409);
   const id = newId();
   const r = await db.prepare("INSERT OR IGNORE INTO goals (id, batch_id, kind, created_by, created_at) VALUES (?, ?, ?, ?, ?)")
     .bind(id, b.batch_id, b.kind, c.get("email"), Date.now()).run();

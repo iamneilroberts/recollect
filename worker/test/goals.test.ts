@@ -60,13 +60,16 @@ const date = async (photo: string, by: string | null = null) => { await fact(pho
 const setGoal = async (kind: string, batch = "b1", email = NEIL) => (await send("POST", "/api/goals", { batch_id: batch, kind }, email)).json() as Promise<any>;
 
 describe("goals", () => {
-  it("a faces goal counts confirmed faces against every face not ignored, hidden photos included, in that batch only", async () => {
+  it("a faces goal counts confirmed faces against every face not ignored, in that batch only, leaving hidden photos out", async () => {
     const a = await mkPhoto(), hidden = await mkPhoto("b1", { hidden: true }), gone = await mkPhoto("b1", { discarded: 1 }), other = await mkPhoto("b2");
     await mkFace(a, "confirmed", KAT); await mkFace(a, "suggested"); await mkFace(a, "auto"); await mkFace(a, "ignored");
     await mkFace(hidden, "confirmed", EMMA); await mkFace(hidden, "unknown");
     await mkFace(gone, "unknown"); await mkFace(other, "unknown");
     const g = await setGoal("faces");
-    expect(g).toMatchObject({ kind: "faces", title: "Name everyone in Rollins side", done: 2, total: 5, done_at: null, thanks: null, created_by: "neil" });
+    // the hidden photo's two faces (one confirmed by Ella) count for no one, and Ella is not thanked for it
+    expect(g).toMatchObject({ kind: "faces", title: "Name everyone in Rollins side", done: 1, total: 3, auto: 1, done_at: null, thanks: null, created_by: "neil" });
+    await E.DB.prepare("UPDATE faces SET status = 'confirmed', confirmed_by = ? WHERE status IN ('suggested','auto')").bind(KAT).run();
+    expect((await get("/api/goals?batch_id=b1")).goals[0]).toMatchObject({ done: 3, total: 3, thanks: ["Kat"] });
   });
 
   it("a dates goal is marked done when every photo has a date, and thanks the members who dated them by name", async () => {
@@ -89,6 +92,14 @@ describe("goals", () => {
     expect((await send("POST", "/api/goals", { batch_id: "b1", kind: "captions" })).status).toBe(400);
   });
 
+  it("will not set a goal the batch has already reached", async () => {
+    await date(await mkPhoto(), KAT);
+    const r = await send("POST", "/api/goals", { batch_id: "b1", kind: "dates" });
+    expect(r.status).toBe(409);
+    expect(await r.json()).toEqual({ error: "Already done" });
+    expect((await get("/api/goals")).goals).toEqual([]);
+  });
+
   it("only the person who set a goal, or an admin, can remove it", async () => {
     const g = await setGoal("dates", "b1", KAT);
     expect((await send("DELETE", `/api/goals/${g.id}`, null, EMMA)).status).toBe(403);
@@ -102,8 +113,8 @@ describe("goals", () => {
     const p = await mkPhoto();
     const open = await setGoal("faces");
     await mkFace(p, "unknown");
-    await date(p, KAT);
     const fresh = await setGoal("dates");
+    await date(p, KAT); // reached now: done on the next read
     const old = await setGoal("dates", "b2");
     await E.DB.prepare("UPDATE goals SET done_at = ? WHERE id = ?").bind(Date.now() - 30 * 86_400_000, old.id).run();
     const ids = (await get("/api/goals", KAT)).goals.map((g: any) => g.id);

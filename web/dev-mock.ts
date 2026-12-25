@@ -360,7 +360,7 @@ export function mockApi(): Plugin {
     if (g.done_at === null && total > 0 && done >= total) g.done_at = Date.now();
     const thanks = g.done_at === null ? null : [...new Set(g.kind === "faces" ? fs.filter((f) => f.status === "confirmed").map((f) => memberName(f.by ?? ME)) : [memberName(ME)])];
     const title = g.kind === "faces" ? `Name everyone in ${b.title}` : g.kind === "dates" ? `Date every photo in ${b.title}` : `Add a place to every photo in ${b.title}`;
-    return { id: g.id, batch_id: g.batch_id, batch_title: b.title, kind: g.kind, title, done, total, done_at: g.done_at, created_at: g.created_at, created_by: memberName(g.created_by), can_remove: true, thanks };
+    return { id: g.id, batch_id: g.batch_id, batch_title: b.title, kind: g.kind, title, done, total, auto: g.kind === "faces" ? fs.filter((f) => f.status === "auto").length : 0, done_at: g.done_at, created_at: g.created_at, created_by: memberName(g.created_by), can_remove: true, thanks };
   };
   // issue #1 step 5: same print scanned twice? Fixed pairs of existing photos (the Worker works them out from hashes);
   // "keep" hides the other scan, "both" and "different" just drop the pair. Names and dates are not copied in the mock.
@@ -1576,6 +1576,7 @@ export function mockApi(): Plugin {
             if (!batches.some((b) => b.id === body.batch_id)) return send({ error: "not found" }, 404);
             if (!["faces", "dates", "places"].includes(body.kind)) return send({ error: "invalid body" }, 400);
             if (goals.some((g) => g.batch_id === body.batch_id && g.kind === body.kind && g.done_at === null)) return send({ error: "This batch already has that goal." }, 409);
+            { const t = goalOut({ id: "", batch_id: body.batch_id, kind: body.kind, created_by: ME, created_at: 0, done_at: null }); if (t.total > 0 && t.done >= t.total) return send({ error: "Already done" }, 409); }
             const g: Goal = { id: `g${goals.length + 1}x${Date.now() % 1000}`, batch_id: body.batch_id, kind: body.kind, created_by: ME, created_at: Date.now(), done_at: null };
             goals.push(g);
             return send(goalOut(g));

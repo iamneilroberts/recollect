@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "./api";
+import { api, plural } from "./api";
 
 // Family goals on a batch ("Name everyone in Grandma's album": 142 of 300 faces named), and who helped on a photo.
 // Cooperative only: the family works toward a goal together and everyone who helped is thanked.
 
 export type Kind = "faces" | "dates" | "places";
 export type Goal = {
-  id: string; batch_id: string; batch_title: string; kind: Kind; title: string; done: number; total: number;
+  id: string; batch_id: string; batch_title: string; kind: Kind; title: string; done: number; total: number; auto?: number;
   done_at: number | null; created_at: number; created_by: string; can_remove: boolean; thanks: string[] | null;
 };
 const UNIT: Record<Kind, (n: number, total: number) => string> = {
@@ -34,7 +34,8 @@ export function GoalRow({ g, onRemove }: { g: Goal; onRemove?: () => void }) {
           <span className="gbar" role="progressbar" aria-valuemin={0} aria-valuemax={g.total} aria-valuenow={g.done} aria-label={g.title}><span style={{ width: `${pct}%` }} /></span>
           <span className="sub">{g.total ? UNIT[g.kind](g.done, g.total) : NONE[g.kind]}</span>
           <span className="gacts">
-            {g.total > g.done && <a className="btnlink" href={helpHref(g)}>Help with this</a>}
+            {g.total > g.done + (g.auto ?? 0) && <a className="btnlink" href={helpHref(g)}>Help with this</a>}
+            {!!g.auto && <a className="btnlink" href="#/review/auto">Check {plural(g.auto, "auto-tag")}</a>}
             {onRemove && g.can_remove && <button className="linkish" onClick={onRemove}>Remove goal</button>}
           </span>
         </>
@@ -64,7 +65,10 @@ export function BatchGoals({ batchId }: { batchId: string }) {
     api<{ goals: Goal[] }>("GET", `/api/goals?batch_id=${encodeURIComponent(batchId)}`).then((r) => setGoals(r.goals)).catch(() => setGoals([]));
   }, [batchId]);
   useEffect(load, [load]);
-  const act = (p: Promise<unknown>) => p.then(() => { setError(""); load(); }).catch((e) => setError(`That didn't work (${(e as Error).message})`));
+  const act = (p: Promise<unknown>) => p.then(() => { setError(""); load(); }).catch((e) => {
+    const m = (e as Error).message;
+    setError(m === "Already done" ? "Already done: nothing in this batch is left for that goal." : `That didn't work (${m})`);
+  });
   if (!goals) return null;
   const open = new Set(goals.filter((g) => !g.done_at).map((g) => g.kind));
   const free = SET.filter(([k]) => !open.has(k));
