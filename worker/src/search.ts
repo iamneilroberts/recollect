@@ -169,6 +169,16 @@ function matchOf(q: string, label: string, other: (string | null | undefined)[])
   return null;
 }
 
+/** How many photos each main colour names (the circles under the search box): what colour=<name> shows in /api/search. */
+search.get("/colours/counts", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT pc.name, COUNT(DISTINCT p.id) AS n FROM photo_colours pc JOIN photos p ON p.id = pc.photo_id
+      WHERE p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND ${notHidden("p")} GROUP BY pc.name`,
+  ).all<{ name: string; n: number }>();
+  const n = new Map(results.map((r) => [r.name, r.n]));
+  return c.json({ counts: Object.fromEntries(COLOURS.map((k) => [k, n.get(k) ?? 0])) });
+});
+
 /**
  * Up to 6 places, events, people and tags matching `q` (2+ characters), word starts before the inside of words, then
  * by photos. Each count is what its filter (place, event, person or tag) shows in /api/search, so hidden photos,

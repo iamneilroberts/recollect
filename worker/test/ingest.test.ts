@@ -20,7 +20,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await E.DB.exec("DELETE FROM uploads; DELETE FROM faces; DELETE FROM assertions; DELETE FROM photos; DELETE FROM users; DELETE FROM jobs; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted';");
+  await E.DB.exec("DELETE FROM uploads; DELETE FROM faces; DELETE FROM assertions; DELETE FROM photo_colours; DELETE FROM photos; DELETE FROM users; DELETE FROM jobs; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted';");
   await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES ('kat@example.com', 'member', 0)").run();
 });
 
@@ -127,13 +127,31 @@ describe("redoing the copies after a batch's kind changes", () => {
     // a kept restoration's copies cannot be replaced from the homelab
     const h = await asAgent();
     expect((await call(`/agent/photos/${kept}/web`, { method: "PUT", body: "x", headers: { ...h, "Content-Type": "image/webp", "Content-Length": "1" } })).status).toBe(409);
+    // main colours follow the new copy (#31); none named (an older homelab) leaves none until the backfill; dhash stays
+    const colour = (id: string, name: string) => E.DB.prepare("INSERT INTO photo_colours (photo_id, name, share) VALUES (?, ?, 1)").bind(id, name).run();
+    const colours = async (id: string) => (await E.DB.prepare("SELECT name FROM photo_colours WHERE photo_id = ? ORDER BY name").bind(id).all()).results.map((r: any) => r.name);
+    for (const id of [p1, p2, kept]) await colour(id, "brown");
+    await E.DB.prepare("UPDATE photos SET dhash = 'abc'").run();
+    const base = { media: "negative", enhance: { negative: "color" }, rotation: 90, print_w_in: 1.4, print_h_in: 0.9, back_score: null };
+    const bad = ((await (await call("/agent/jobs/next", json(h, { kinds: ["recopy"] }))).json()) as any).job;
+    expect((await call(`/agent/jobs/${bad.id}/result`, json(h, { claim_token: bad.claim_token, result: { ...base, colours: [{ name: "teal", share: 1 }] } }))).status).toBe(422);
+    await E.DB.prepare("UPDATE jobs SET status = 'queued', claim_token = NULL, result = NULL, error = NULL WHERE id = ?").bind(bad.id).run();
     for (let i = 0; i < 2; i++) {
       const job = ((await (await call("/agent/jobs/next", json(h, { kinds: ["recopy"] }))).json()) as any).job;
-      const r = await call(`/agent/jobs/${job.id}/result`, json(h, { claim_token: job.claim_token, result: { media: "negative", enhance: { negative: "color" }, rotation: 90, print_w_in: 1.4, print_h_in: 0.9, back_score: null } }));
+      const result = job.payload.recopy_of === p1 ? { ...base, colours: [{ name: "blue", share: 0.7 }, { name: "red", share: 0.3 }] } : base;
+      const r = await call(`/agent/jobs/${job.id}/result`, json(h, { claim_token: job.claim_token, result }));
       expect(r.status).toBe(200);
     }
     expect(await get(`/api/batches/${b}/recopy`)).toEqual({ to_redo: 0, kept: 1, working: 0 });
     expect(await E.DB.prepare("SELECT media, rotation, print_w_in FROM photos WHERE id = ?").bind(p1).first()).toEqual({ media: "negative", rotation: 90, print_w_in: 1.4 });
+    expect([await colours(p1), await colours(p2), await colours(kept)]).toEqual([["blue", "red"], [], ["brown"]]);
+    // a result that lands after someone kept a restoration leaves the kept copy's colours alone
+    await E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES ('01JOBKEPT0000000000000000A', 'recopy', 'queued', ?, 0, 0)")
+      .bind(JSON.stringify({ recopy_of: kept, batch_id: b, ext: "jpg", media: "negative" })).run();
+    const late = ((await (await call("/agent/jobs/next", json(h, { kinds: ["recopy"] }))).json()) as any).job;
+    expect((await call(`/agent/jobs/${late.id}/result`, json(h, { claim_token: late.claim_token, result: { ...base, colours: [{ name: "green", share: 1 }] } }))).status).toBe(200);
+    expect(await colours(kept)).toEqual(["brown"]);
+    expect((await E.DB.prepare("SELECT DISTINCT dhash FROM photos").all()).results).toEqual([{ dhash: "abc" }]);
   });
 });
 

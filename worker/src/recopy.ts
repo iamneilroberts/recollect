@@ -3,6 +3,7 @@
 // only read. A photo whose restored copy someone kept is left alone: redoing would replace the copy they chose.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { badColours, colourStatements } from "./colours";
 import { queueFaces } from "./faces";
 import { isMedia } from "./ingest";
 import { markStale } from "./shown";
@@ -63,18 +64,20 @@ recopyApi.post("/batches/:id/recopy", async (c) => {
 });
 
 const inch = (v: unknown) => v === null || (typeof v === "number" && v > 0 && v < 100);
-type Result = { media: string; enhance: object | null; rotation: number; print_w_in: number | null; print_h_in: number | null; back_score: number | null };
+type Colours = { name: string; share: number }[];
+type Result = { media: string; enhance: object | null; rotation: number; print_w_in: number | null; print_h_in: number | null; back_score: number | null; colours: Colours | null };
 
 /** A 'recopy' job's result, checked, or null. */
 export function recopyResult(r: any, media: string): Result | null {
   if (!r || typeof r !== "object" || r.media !== media || !isMedia(r.media)) return null;
   if (!(r.enhance === null || (typeof r.enhance === "object" && !Array.isArray(r.enhance) && JSON.stringify(r.enhance).length <= 2048))) return null;
   if (![0, 90, 180, 270].includes(r.rotation) || !inch(r.print_w_in) || !inch(r.print_h_in)) return null;
-  if (!(r.back_score === null || (typeof r.back_score === "number" && r.back_score >= 0 && r.back_score <= 1))) return null;
-  return { media: r.media, enhance: r.enhance, rotation: r.rotation, print_w_in: r.print_w_in, print_h_in: r.print_h_in, back_score: r.back_score };
+  if (!(r.back_score === null || (typeof r.back_score === "number" && r.back_score >= 0 && r.back_score <= 1)) || badColours(r)) return null;
+  return { media: r.media, enhance: r.enhance, rotation: r.rotation, print_w_in: r.print_w_in, print_h_in: r.print_h_in, back_score: r.back_score, colours: r.colours ?? null };
 }
 
-/** The new copies are in place: record how they were made, find faces on them again, and let the AI look again. */
+/** The new copies are in place: record how they were made and their main colours (none named: the colour backfill
+ *  names them), find faces on them again, and let the AI look again. */
 export const recopyStatements = (db: D1Database, photoId: string, r: Result) => [
   db.prepare(
     `UPDATE photos SET media = ?, enhance = ?, print_w_in = ?, print_h_in = ?, back_score = ?,
@@ -82,6 +85,7 @@ export const recopyStatements = (db: D1Database, photoId: string, r: Result) => 
             rotation_source = CASE WHEN rotation_source = 'user' THEN rotation_source ELSE 'auto' END
      WHERE id = ? AND restoration_id IS NULL`,
   ).bind(r.media, r.enhance ? JSON.stringify(r.enhance) : null, r.print_w_in, r.print_h_in, r.back_score, r.rotation, photoId),
+  ...colourStatements(db, photoId, r.colours ?? [], ["restoration_id IS NULL"]),
   ...(r.media === "document" ? [] : [queueFaces(db, photoId)]),
   markStale(db, "id = ?", photoId),
 ];

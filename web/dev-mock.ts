@@ -447,6 +447,8 @@ export function mockApi(): Plugin {
   // and white, p9 sepia
   const HUES: [number, string][] = [[15, "red"], [40, "orange"], [70, "yellow"], [165, "green"], [255, "blue"], [290, "purple"], [345, "pink"], [360, "red"]];
   const coloursOf = (p: P) => (p.id === "p3" ? ["bw"] : p.id === "p9" ? ["sepia"] : [HUES.find(([h]) => (Number(p.id.slice(1)) * 47) % 360 < h)![1]]);
+  const colourCounts = () => Object.fromEntries(["red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "sepia", "bw"]
+    .map((n) => [n, fronts().filter((p) => coloursOf(p).includes(n)).length]));
   const mockSearch = (sp: URLSearchParams) => {
     const u = mockUnderstood(sp), words = u.words;
     const person = sp.get("person"), decade = sp.get("decade") ? Number(sp.get("decade")) : u.decade;
@@ -1674,6 +1676,17 @@ export function mockApi(): Plugin {
           const ok = ps.filter((p) => egress(p.id) !== "blocked");
           return send({ title: al ? albumHead(al).title : pname(pe), photos: byDate(ok), left_out: ps.length - ok.length });
         }
+        // #23 zips: the plan is real (200 a part); the zip itself is a stand-in text file
+        if (path === "/api/zip" && m === "POST") {
+          const n = body.album_id ? albumPhotos(String(body.album_id))?.length : Array.isArray(body.photo_ids) ? body.photo_ids.length : null;
+          if (n == null) return send({ error: "not found" }, 404);
+          return send({ photos: n, parts: Array.from({ length: Math.ceil(n / 200) }, (_, i) => ({ part: i + 1, photos: Math.min(200, n - i * 200) })) });
+        }
+        if (path === "/img/zip") {
+          res.setHeader("content-type", "text/plain");
+          res.setHeader("content-disposition", 'attachment; filename="recollect-mock.txt"');
+          return res.end("Mock: the real Worker sends a zip of the photos here.\n");
+        }
         if (path === "/api/exports" && m === "POST") {
           const ps = albumPhotos(String(body.album_id));
           if (!ps) return send({ error: "not found" }, 404);
@@ -1703,6 +1716,7 @@ export function mockApi(): Plugin {
             suggestions: g.suggestions.filter((x) => x.status === "open").map((x) => ({ ...x, photo: ph(x.photo_id) })),
           });
         }
+        if (path === "/api/colours/counts") return send({ counts: colourCounts() });
         if (path === "/api/search/suggest") {
           // like the Worker: word starts in the label, then inside it, then in other text; then by photos. Counts come from mockSearch.
           const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();

@@ -6,6 +6,7 @@ applies the fixes a person picked, in this order: dust and scratches, fading, co
 Adjust sliders (adjust.py, the same math as the browser preview), upscale.
 The settings returned are everything needed to make the same copies again.
 """
+import logging
 import shutil
 from pathlib import Path
 
@@ -14,11 +15,13 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from recollectd import adjust as adjust_
+from recollectd.colour import profile
 from recollectd.enhance import enhance
 from recollectd.remote import SUFFIX, Unreadable
 from recollectd.uploader import UploadError
 from recollectd.stage0 import _dpi, crop_to_print, flatten, make_derivatives, prepare, to_8bit
 
+log = logging.getLogger("recollectd")
 VERSION = 1
 FIXES = ("dust", "fade", "colorize", "upscale")  # also the order they run in
 # dust and scratches: a pixel that differs from its 5 x 5 median by more than DUST_K noise units (MAD) and at least
@@ -195,7 +198,13 @@ def restore_job(up, p: dict, work: Path, colorizer=None) -> dict:
                 if " -> 409 " in str(e):
                     raise Dropped("this restoration was dropped while it was being made") from e
                 raise
-        return {"settings": settings, "width": out.width, "height": out.height}
+        try:  # the web copy's main colours (#31): they become the photo's if someone keeps this restoration
+            with Image.open(d / "web.webp") as web:
+                colours = profile(web)
+        except Exception as e:  # never blocks a restoration; the colour backfill names them later
+            log.warning("%s: no colours (%s)", rid, e)
+            colours = None
+        return {"settings": settings, "width": out.width, "height": out.height, "colours": colours}
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -242,6 +251,7 @@ def recopy_job(up, p: dict, work: Path) -> dict:
                     raise Dropped("this photo shows a restored copy someone kept; it was left as it is") from e
                 raise
         return {"media": prep.media, "enhance": prep.enhance, "rotation": prep.rotation,
-                "print_w_in": prep.print_w_in, "print_h_in": prep.print_h_in, "back_score": prep.back_score}
+                "print_w_in": prep.print_w_in, "print_h_in": prep.print_h_in, "back_score": prep.back_score,
+                "colours": prep.colours}
     finally:
         shutil.rmtree(d, ignore_errors=True)

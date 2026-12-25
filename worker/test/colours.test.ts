@@ -101,3 +101,31 @@ describe("search by main colour", () => {
     expect((await call("/agent/colours/missing")).status).toBe(401);
   });
 });
+
+describe("colour counts", () => {
+  const counts = async (headers?: Record<string, string>) =>
+    call("/api/colours/counts", { headers: headers ?? { "Cf-Access-Jwt-Assertion": await jwt({ email: KID }) } });
+
+  it("counts photos per colour as the colour filter shows them, skipping hidden, not-ready, discarded and backs", async () => {
+    const a = await mkPhoto([{ name: "blue", share: 0.6 }, { name: "green", share: 0.3 }]);
+    await mkPhoto([{ name: "blue", share: 0.5 }]);
+    await mkPhoto([{ name: "bw", share: 1 }]);
+    const hid = await mkPhoto([{ name: "blue", share: 1 }]);
+    const pending = await mkPhoto([{ name: "blue", share: 1 }]);
+    const gone = await mkPhoto([{ name: "blue", share: 1 }]);
+    const back = await mkPhoto([{ name: "blue", share: 1 }], undefined, a);
+    await E.DB.prepare("UPDATE photos SET hidden_at = 1, hidden_by = 'x@example.com' WHERE id = ?").bind(hid).run();
+    await E.DB.prepare("UPDATE photos SET status = 'uploading' WHERE id = ?").bind(pending).run();
+    await E.DB.prepare("UPDATE photos SET discarded = 1 WHERE id = ?").bind(gone).run();
+    const r = (await (await counts()).json()) as any;
+    expect(r.counts).toEqual({ red: 0, orange: 0, yellow: 0, green: 1, blue: 2, purple: 0, pink: 0, brown: 0, sepia: 0, bw: 1 });
+    for (const k of Object.keys(r.counts)) expect(r.counts[k]).toBe((await ids(`colour=${k}`)).length);
+    expect(back).not.toBe(a);
+  });
+
+  it("needs a signed-in member", async () => {
+    expect((await counts({})).status).toBe(401);
+    expect((await counts({ "Cf-Access-Jwt-Assertion": await jwt({ email: "nobody@example.com" }) })).status).toBe(403);
+  });
+});
+

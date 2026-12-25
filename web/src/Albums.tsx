@@ -5,6 +5,7 @@ import { useSelection } from "./Move";
 import { useSearch } from "./Search";
 import { Blur } from "./Sensitive";
 import { SlideshowButton } from "./Slideshow";
+import { ZipButton } from "./Zip";
 import { GalleryList } from "./Galleries";
 import { ShareVisitorComments } from "./VisitorComments";
 
@@ -159,6 +160,7 @@ export function Album({ id }: { id: string }) {
           <button className="big primary" disabled={!d.photos.length} onClick={() => setSharing(true)}>Share</button>
           {d.photos.length > 0 && <SlideshowButton source={{ album: d.album.id }} />}
           {d.photos.length > 0 && <a className="big btnlink" href={`#/album/${id}/layouts`}>Print and collage</a>}
+          {d.photos.length > 0 && <ZipButton source={{ album: d.album.id }} label="Download album" />}
           {manual && <a className="big btnlink" href={`#/album/${id}/add`}>+ Add photos</a>}
           {manual && <button className="big" disabled={!d.photos.length} onClick={() => sel.setOn(true)}>Select</button>}
           {manual && <button className="big" onClick={() => setRenaming(d.album.title)}>Rename</button>}

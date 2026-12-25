@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, day, plural, usePoll } from "./api";
+import { SyncedFolderGuide } from "./SyncedFolderGuide";
 
 /** Must match MAX_UPLOAD in worker/src/uploads.ts. */
 const MAX_BYTES = 95_000_000;
@@ -282,6 +283,7 @@ function FolderUploader({ batchId }: { batchId: string }) {
           ))}
         </ul>
       )}
+      <SyncedFolderGuide />
       <p><button className="linkish" onClick={() => setOpen(false)}>Hide</button></p>
     </div>
   );
