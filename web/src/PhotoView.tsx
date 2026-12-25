@@ -17,6 +17,7 @@ import { Comments } from "./Comments";
 import { PhotoPets } from "./Pets";
 import { RestoreCard } from "./Restore";
 import { MiniMap, useZoom, ZoomPill } from "./Zoom";
+import { NamePicker } from "./Feed";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -547,12 +548,12 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // loaded at once: the name box on the first screen matches people as you type
   useEffect(() => {
-    if (mode === "pick")
-      api<PersonRow[]>("GET", "/api/people")
-        .then((r) => setPeople([...r].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name))))
-        .catch((e) => setError(`Could not load people (${e.message})`));
-  }, [mode]);
+    api<PersonRow[]>("GET", "/api/people")
+      .then((r) => setPeople([...r].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name))))
+      .catch((e) => setError(`Could not load people (${e.message})`));
+  }, []);
 
   async function act(body: object, keepOpen = false) {
     setBusy(true);
@@ -606,8 +607,12 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
               <button className="big" disabled={busy} onClick={() => act({ action: "unignore" })}>Stop ignoring this face</button>
             ) : (
               <>
-                {face.status !== "confirmed" && <button className="big" onClick={() => setMode("pick")}>Pick someone already added</button>}
-                {face.status !== "confirmed" && <button className="big" onClick={() => setMode("new")}>New person</button>}
+                {face.status !== "confirmed" && (
+                  <NamePicker draft={`sheet|${face.id}`} people={face.person_id ? people.filter((p) => p.id !== face.person_id) : people} count={1} busy={busy}
+                    focus={face.status === "unknown" || !!draft}
+                    onSave={(t) => act("person_id" in t ? { action: "confirm", ...t } : { action: "new_person", ...t })} />
+                )}
+                {face.status !== "confirmed" && <button className="linkish" onClick={() => setMode("new")}>New person with relation and birth year</button>}
                 {face.status !== "confirmed" && !draft && <button className="big" disabled={busy} onClick={() => act({ action: "ignore" })}>Not family / ignore</button>}
               </>
             )}
