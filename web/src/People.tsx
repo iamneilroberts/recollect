@@ -6,6 +6,7 @@ import { RememberBox } from "./Remember";
 import { PersonSharing } from "./Sharing";
 import { SlideshowButton } from "./Slideshow";
 import { Family, type FamilyData } from "./Family";
+import { Badges, tz, type Badge } from "./Kudos";
 
 export function People() {
   const [rows, setRows] = useState<PersonRow[] | null>(null);
@@ -58,6 +59,7 @@ export function Person({ id }: { id: string }) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [fromTree, setFromTree] = useState<string[]>([]);
+  const [badges, setBadges] = useState<Badge[]>([]);
   const onFamily = useCallback((x: FamilyData) => setFromTree(x.gedcom_fields), []);
 
   const load = useCallback(
@@ -84,7 +86,8 @@ export function Person({ id }: { id: string }) {
   useEffect(() => {
     load(true);
     api<{ person_id?: string | null; role?: string }>("GET", "/api/users/me").then((m) => { setMine(m.person_id ?? null); setAdmin(m.role === "admin"); }).catch(() => {});
-  }, [load]);
+    api<{ badges: Badge[] }>("GET", `/api/people/${id}/badges?tz=${tz()}`).then((r) => setBadges(r.badges)).catch(() => {});
+  }, [load, id]);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -131,6 +134,7 @@ export function Person({ id }: { id: string }) {
     <main className="page">
       <p><a href="#/people">← All people</a></p>
       <h2>{d.person?.display_name ?? d.display_name}</h2>
+      {badges.length > 0 && <Badges list={badges} />}
       {error && <p className="error">{error}</p>}
 
       <section>

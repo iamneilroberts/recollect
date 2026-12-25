@@ -4,11 +4,12 @@ import { PhotoGrid } from "./Details";
 import { StationKeys } from "./Station";
 import { FeedbackAdmin, FeedbackLink } from "./Feedback";
 
-type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean };
+type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean; family_week: boolean };
 const NOTIFY: [keyof Prefs, string][] = [
   ["share_request", "Someone wants to share a photo of you"],
   ["question", "The family has a question for you"],
   ["new_photo_of_me", "New photos of you"],
+  ["family_week", "Each Monday, what the family added last week"],
 ];
 
 /** My email choices, a way to my hidden photos, and (admins) the admin page. */

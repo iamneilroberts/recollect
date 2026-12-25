@@ -260,7 +260,7 @@ helpApi.post("/feed/skip", async (c) => {
 const KINDS = ["face", "change", "question", "date", "place"];
 const PER_ANSWER = 50, PER_DAY = 2000;
 
-async function stats(db: D1Database, email: string, tz: number) {
+export async function stats(db: D1Database, email: string, tz: number) {
   const now = Date.now(), shift = tz * 60_000; // tz = the browser's getTimezoneOffset(): minutes behind UTC
   const today = Math.floor((now - shift) / DAY);
   const [mine, days, family] = await Promise.all([
@@ -276,7 +276,7 @@ async function stats(db: D1Database, email: string, tz: number) {
   return { today: { total: KINDS.reduce((s, k) => s + by[k], 0), ...by }, streak, family_week: family?.n ?? 0 };
 }
 
-const tzOf = (v: unknown) => { const n = Number(v ?? 0); return Number.isInteger(n) && Math.abs(n) <= 900 ? n : null; };
+export const tzOf = (v: unknown) => { const n = Number(v ?? 0); return Number.isInteger(n) && Math.abs(n) <= 900 ? n : null; };
 
 helpApi.get("/help/stats", async (c) => {
   const tz = tzOf(c.req.query("tz"));
@@ -378,7 +378,19 @@ helpApi.post("/photos/:id/answer", async (c) => {
     const note = join(prev);
     if (note.length > MAX_NOTE) break;
     const [w] = await db.batch(await noteStatements(db, photo.id, note, email, prev));
-    if (w.meta.changes === 1) { forgetCounts(email); return c.json({ ok: true, note, first }); }
+    if (w.meta.changes === 1) {
+      // an answer to the AI's question has no row in `questions`: kept here for the family's week and badges (kudos)
+      // only for a question the AI really asked, and only the first answer, as for a family question
+      if (!qid) await db.prepare(
+        `INSERT OR IGNORE INTO ai_answers (photo_id, question, answered_by, asked_at, answered_at)
+         SELECT ?1, ?3, ?2, MIN(a.created_at), ?4
+         FROM assertions a, json_each(CASE WHEN json_valid(a.value) AND json_type(a.value) = 'array' THEN a.value ELSE '[]' END) q
+         WHERE a.subject_type = 'photo' AND a.subject_id = ?1 AND a.field = 'open_questions' AND q.type = 'text' AND q.value = ?3
+         HAVING MAX(a.status NOT IN ('superseded','rejected') AND a.pending = 0) = 1`,
+      ).bind(photo.id, email, text, Date.now()).run();
+      forgetCounts(email);
+      return c.json({ ok: true, note, first });
+    }
     prev = (await db.prepare("SELECT note FROM photos WHERE id = ?").bind(photo.id).first<{ note: string | null }>())?.note ?? null;
   }
   return c.json({ error: "the photo's note is full or busy; try again" }, 409);

@@ -362,7 +362,7 @@ faceApi.post("/faces/bulk", async (c) => {
   const now = Date.now();
   const pick = "id IN (SELECT value FROM json_each(?)) AND status IN ('suggested','auto')";
   const act = b.action === "confirm"
-    ? db.prepare(`UPDATE faces SET status = 'confirmed', confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE ${pick}`).bind(c.get("email"), now, now, sel)
+    ? db.prepare(`UPDATE faces SET status = 'confirmed', unprompted = 0, confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE ${pick}`).bind(c.get("email"), now, now, sel)
     : db.prepare(`UPDATE faces SET status = 'unknown', person_id = NULL, match_score = NULL, match_basis = NULL, updated_at = ? WHERE ${pick}`).bind(now, sel);
   const stmts: D1PreparedStatement[] = [];
   if (b.action === "reject")
@@ -387,14 +387,15 @@ faceApi.post("/faces/:id", async (c) => {
   const stmts: D1PreparedStatement[] = [];
   const confirm = (personId: string) => {
     const keep = face.person_id === personId; // a suggestion for the same person keeps its score and basis
+    if (keep && face.status === "confirmed") return; // already this person: who named it and when stay as they were
     // renaming a named face: it is not the old person, so never suggest them for it again
     if (face.status === "confirmed" && !keep)
       stmts.push(db.prepare("INSERT OR IGNORE INTO face_rejections (face_id, person_id, created_at) VALUES (?, ?, ?)").bind(id, face.person_id, now));
     stmts.push(
       db.prepare("DELETE FROM face_rejections WHERE face_id = ? AND person_id = ?").bind(id, personId),
       db.prepare(
-        `UPDATE faces SET status = 'confirmed', person_id = ?, match_score = ?, match_basis = ?, confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE id = ?`,
-      ).bind(personId, keep ? face.match_score : null, keep ? face.match_basis : null, email, now, now, id),
+        `UPDATE faces SET status = 'confirmed', person_id = ?, match_score = ?, match_basis = ?, unprompted = ?, confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE id = ?`,
+      ).bind(personId, keep ? face.match_score : null, keep ? face.match_basis : null, keep ? 0 : 1, email, now, now, id),
     );
   };
 
@@ -481,8 +482,8 @@ faceApi.post("/photos/:id/faces", async (c) => {
   const id = newId();
   stmts.push(
     db.prepare(
-      `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, manual, confirmed_by, confirmed_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 'confirmed', ?, 1, ?, ?, ?, ?)`,
+      `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, manual, unprompted, confirmed_by, confirmed_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 'confirmed', ?, 1, 1, ?, ?, ?, ?)`,
     ).bind(id, photoId, b.x, b.y, b.w, b.h, personId, email, now, now, now),
     recountPhotos(db, [photoId]),
     markStale(db, "id = ?", photoId),

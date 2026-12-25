@@ -8,7 +8,7 @@ import { newId } from "../src/ulid";
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
 let key: CryptoKeyPair;
-const NEIL = "neil@example.com", KAT = "kat@example.com", EMMA = "ella.r@example.com";
+const NEIL = "neil@example.com", KAT = "kat@example.com", ELLA = "ella.r@example.com";
 
 beforeAll(async () => {
   key = (await generateKeyPair("RS256", { extractable: true })) as CryptoKeyPair;
@@ -26,7 +26,7 @@ beforeEach(async () => {
     "DELETE FROM goals; DELETE FROM faces; DELETE FROM assertions; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM batches WHERE id != 'unsorted';",
   );
   await E.DB.prepare("INSERT INTO people (id, display_name, created_by, created_at, updated_at) VALUES ('kat', 'Kat', 'x', 0, 0)").run();
-  for (const [email, role, person] of [[NEIL, "admin", null], [KAT, "member", "kat"], [EMMA, "member", null]])
+  for (const [email, role, person] of [[NEIL, "admin", null], [KAT, "member", "kat"], [ELLA, "member", null]])
     await E.DB.prepare("INSERT INTO users (email, role, person_id, created_at) VALUES (?, ?, ?, 0)").bind(email, role, person).run();
   for (const id of ["b1", "b2"])
     await E.DB.prepare("INSERT INTO batches (id, title, context, created_by, created_at, updated_at) VALUES (?, ?, '', 'x', 0, 0)").bind(id, id === "b1" ? "Rollins side" : "Other").run();
@@ -63,7 +63,7 @@ describe("goals", () => {
   it("a faces goal counts confirmed faces against every face not ignored, in that batch only, leaving hidden photos out", async () => {
     const a = await mkPhoto(), hidden = await mkPhoto("b1", { hidden: true }), gone = await mkPhoto("b1", { discarded: 1 }), other = await mkPhoto("b2");
     await mkFace(a, "confirmed", KAT); await mkFace(a, "suggested"); await mkFace(a, "auto"); await mkFace(a, "ignored");
-    await mkFace(hidden, "confirmed", EMMA); await mkFace(hidden, "unknown");
+    await mkFace(hidden, "confirmed", ELLA); await mkFace(hidden, "unknown");
     await mkFace(gone, "unknown"); await mkFace(other, "unknown");
     const g = await setGoal("faces");
     // the hidden photo's two faces (one confirmed by Ella) count for no one, and Ella is not thanked for it
@@ -74,12 +74,12 @@ describe("goals", () => {
 
   it("a dates goal is marked done when every photo has a date, and thanks the members who dated them by name", async () => {
     const [a, b, c] = [await mkPhoto(), await mkPhoto(), await mkPhoto()];
-    await date(a, KAT); await date(b, EMMA); await mkPhoto("b2");
+    await date(a, KAT); await date(b, ELLA); await mkPhoto("b2");
     const g = await setGoal("dates");
     expect(g).toMatchObject({ done: 2, total: 3, done_at: null });
     await date(c); // the AI's date counts toward the goal, but the AI is not thanked
     const [done] = (await get("/api/goals?batch_id=b1")).goals;
-    expect(done).toMatchObject({ id: g.id, done: 3, total: 3, thanks: ["emma.r", "Kat"] });
+    expect(done).toMatchObject({ id: g.id, done: 3, total: 3, thanks: ["ella.r", "Kat"] });
     expect(done.done_at).toBeGreaterThan(0);
     expect(JSON.stringify(done)).not.toContain("@");
   });
@@ -102,7 +102,7 @@ describe("goals", () => {
 
   it("only the person who set a goal, or an admin, can remove it", async () => {
     const g = await setGoal("dates", "b1", KAT);
-    expect((await send("DELETE", `/api/goals/${g.id}`, null, EMMA)).status).toBe(403);
+    expect((await send("DELETE", `/api/goals/${g.id}`, null, ELLA)).status).toBe(403);
     expect((await send("DELETE", `/api/goals/${g.id}`, null, KAT)).status).toBe(200);
     const h = await setGoal("dates", "b1", KAT);
     expect((await send("DELETE", `/api/goals/${h.id}`, null, NEIL)).status).toBe(200);
@@ -125,11 +125,11 @@ describe("goals", () => {
 describe("credits", () => {
   it("credits the members who confirmed faces and set the date and place a photo shows, grouped by person", async () => {
     const p = await mkPhoto();
-    await mkFace(p, "confirmed", KAT); await mkFace(p, "confirmed", EMMA); await mkFace(p, "suggested");
+    await mkFace(p, "confirmed", KAT); await mkFace(p, "confirmed", ELLA); await mkFace(p, "suggested");
     await date(p, KAT);
-    const r = await send("PATCH", `/api/photos/${p}/fields`, { field: "place", value: { name: "Lake Morton" } }, EMMA);
+    const r = await send("PATCH", `/api/photos/${p}/fields`, { field: "place", value: { name: "Lake Morton" } }, ELLA);
     expect(r.status).toBe(200);
-    expect((await get(`/api/photos/${p}`)).credits).toEqual([{ name: "Kat", did: ["faces", "date"] }, { name: "emma.r", did: ["faces", "place"] }]);
+    expect((await get(`/api/photos/${p}`)).credits).toEqual([{ name: "Kat", did: ["faces", "date"] }, { name: "ella.r", did: ["faces", "place"] }]);
   });
 
   it("does not credit the AI, a batch's description, an accepted AI value, or someone who is not a member", async () => {

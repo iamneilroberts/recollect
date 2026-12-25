@@ -6,12 +6,13 @@ import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import type { Env } from "./env";
 import { questionsFor } from "./help";
+import { familyWeek, recapLines, weekStart } from "./kudos";
 import { myRequests } from "./egress";
 import { notHidden } from "./visibility";
 
-export const KINDS = ["share_request", "question", "new_photo_of_me"] as const;
+export const KINDS = ["share_request", "question", "new_photo_of_me", "family_week"] as const;
 type Kind = (typeof KINDS)[number];
-const DEFAULTS: Record<Kind, boolean> = { share_request: true, question: true, new_photo_of_me: false };
+const DEFAULTS: Record<Kind, boolean> = { share_request: true, question: true, new_photo_of_me: false, family_week: false };
 const APP_URL = "https://recollect.family";
 const WEEK = 7 * 86_400_000;
 
@@ -36,7 +37,7 @@ export async function prefsOf(db: D1Database, email: string): Promise<Record<Kin
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** What the next email to this user would say: everything new since `since` for the kinds they want; null when nothing. */
-export async function buildDigest(db: D1Database, email: string, since: number): Promise<{ subject: string; text: string; items: number } | null> {
+export async function buildDigest(db: D1Database, email: string, since: number, now = Date.now()): Promise<{ subject: string; text: string; items: number } | null> {
   const prefs = await prefsOf(db, email);
   const lines: string[] = [];
   let items = 0;
@@ -61,9 +62,17 @@ export async function buildDigest(db: D1Database, email: string, since: number):
       lines.push(`${plural(r.n, "new photo", "new photos")} of you: ${APP_URL}/#/people/${me!.person_id}`);
     }
   }
+  // the family's last week (Monday to Monday, UTC: the server has no family time zone), in the first email after it ends
+  const monday = weekStart(now, 0);
+  let recap = false;
+  if (prefs.family_week && since < monday) {
+    const r = recapLines(await familyWeek(db, monday - WEEK, monday), "Last week");
+    if (r.length) { recap = true; items += 1; lines.push(`${r.join(" ")}\nLend a hand: ${APP_URL}/#/feed/all`); }
+  }
   if (!items) return null;
   const text = `${lines.join("\n\n")}\n\nChoose what Recollect emails you about: ${APP_URL}/#/settings\n`;
-  return { subject: items === 1 ? "Recollect: 1 new thing for you" : `Recollect: ${items} new things for you`, text, items };
+  const subject = recap && items === 1 ? "Recollect: the family's week" : items === 1 ? "Recollect: 1 new thing for you" : `Recollect: ${items} new things for you`;
+  return { subject, text, items };
 }
 
 /** Since when a user's next digest counts: their last digest, at most a week back. */
@@ -77,7 +86,7 @@ export async function runNotifications(env: Env, now: number, sender: Sender = s
   const db = env.DB;
   const { results: users } = await db.prepare("SELECT email FROM users ORDER BY email").all<{ email: string }>();
   for (const { email } of users) {
-    const d = await buildDigest(db, email, await sinceFor(db, email, now));
+    const d = await buildDigest(db, email, await sinceFor(db, email, now), now);
     if (d) await db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at) VALUES (?, ?, ?, ?, ?)")
       .bind(email, d.subject, d.text, d.items, now).run();
   }
