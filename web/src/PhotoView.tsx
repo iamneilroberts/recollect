@@ -17,6 +17,8 @@ import { Comments } from "./Comments";
 import { PhotoPets } from "./Pets";
 import { RestoreCard } from "./Restore";
 import { MiniMap, useZoom, ZoomPill } from "./Zoom";
+import { Credits, type Credit } from "./Goals";
+import { NamePicker } from "./Feed";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -34,7 +36,7 @@ let facesOn = false;
 /** Phones: full screen holds while swiping between photos (each photo mounts its own PhotoView). */
 let fsOn = false;
 
-type M3 = { shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; fixes?: Fix[] };
+type M3 = { shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; fixes?: Fix[]; credits?: Credit[] };
 type Loaded = { photo: PhotoDetail; m3: M3 };
 // Photos already fetched (and the natural size of their web image), so a swipe shows the next photo at once
 // instead of a blank "Loading…" page; neighbours are fetched ahead.
@@ -42,8 +44,8 @@ const loaded = new Map<string, Loaded>();
 const natural = new Map<string, { w: number; h: number }>();
 async function fetchPhoto(id: string): Promise<Loaded> {
   // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich; auto_fixes?: Fix[]; back?: PhotoDetail["back"]; suggested_front?: PhotoDetail["suggested_front"] }>("GET", `/api/photos/${id}`);
-  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy, back: r.back, suggested_front: r.suggested_front }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich, fixes: r.auto_fixes ?? [] } };
+  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich; auto_fixes?: Fix[]; back?: PhotoDetail["back"]; suggested_front?: PhotoDetail["suggested_front"]; credits?: Credit[] }>("GET", `/api/photos/${id}`);
+  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy, back: r.back, suggested_front: r.suggested_front }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich, fixes: r.auto_fixes ?? [], credits: r.credits } };
   loaded.set(id, v);
   return v;
 }
@@ -435,6 +437,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <BackBox id={photo.id} suggestedFront={photo.suggested_front} autoBack={photo.back?.back_auto ? photo.back : null} onChanged={load} />
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
       <CameraLine p={photo} />
+      <Credits credits={m3.credits} />
       <PrivacyBadges privacy={photo.privacy} />
       <AskFamily id={photo.id} onAnswered={load} />
       <details className="card more" ref={more}>
@@ -547,12 +550,12 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // loaded at once: the name box on the first screen matches people as you type
   useEffect(() => {
-    if (mode === "pick")
-      api<PersonRow[]>("GET", "/api/people")
-        .then((r) => setPeople([...r].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name))))
-        .catch((e) => setError(`Could not load people (${e.message})`));
-  }, [mode]);
+    api<PersonRow[]>("GET", "/api/people")
+      .then((r) => setPeople([...r].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name))))
+      .catch((e) => setError(`Could not load people (${e.message})`));
+  }, []);
 
   async function act(body: object, keepOpen = false) {
     setBusy(true);
@@ -606,8 +609,12 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
               <button className="big" disabled={busy} onClick={() => act({ action: "unignore" })}>Stop ignoring this face</button>
             ) : (
               <>
-                {face.status !== "confirmed" && <button className="big" onClick={() => setMode("pick")}>Pick someone already added</button>}
-                {face.status !== "confirmed" && <button className="big" onClick={() => setMode("new")}>New person</button>}
+                {face.status !== "confirmed" && (
+                  <NamePicker draft={`sheet|${face.id}`} people={face.person_id ? people.filter((p) => p.id !== face.person_id) : people} count={1} busy={busy}
+                    focus={face.status === "unknown" || !!draft}
+                    onSave={(t) => act("person_id" in t ? { action: "confirm", ...t } : { action: "new_person", ...t })} />
+                )}
+                {face.status !== "confirmed" && <button className="linkish" onClick={() => setMode("new")}>New person with relation and birth year</button>}
                 {face.status !== "confirmed" && !draft && <button className="big" disabled={busy} onClick={() => act({ action: "ignore" })}>Not family / ignore</button>}
               </>
             )}

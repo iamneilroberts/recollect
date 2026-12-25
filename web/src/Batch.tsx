@@ -11,6 +11,7 @@ import { Blur } from "./Sensitive";
 import { appendText, MicButton } from "./Dictation";
 import { MediaSelect, SuggestedBacks } from "./Ingest";
 import { ScannerPanel, scannerCommand, useScanner } from "./Scanner";
+import { BatchGoals } from "./Goals";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
@@ -201,6 +202,8 @@ export function Batch({ id }: { id: string }) {
       {!isUnsorted && (
         <p><a className="big btnlink" href={`#/batches/${batch.id}/capture`}>Take photos of prints with this phone's camera</a></p>
       )}
+
+      <BatchGoals batchId={batch.id} />
 
       {(batch.active || photos.length > 0) && (
         <section>

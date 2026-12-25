@@ -44,7 +44,7 @@ function useDraft<T>(key: string, init: T): [T, (v: T) => void] {
 }
 const forget = (cardKey: string) => { for (const k of [...drafts.keys()]) if (k.startsWith(cardKey + "|")) drafts.delete(k); };
 
-export function Feed({ kind }: { kind: string }) {
+export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
   const [cards, setCards] = useState<Card[] | null>(null);
   const [done, setDone] = useState<Record<string, string>>({});
   const [session, setSession] = useState(0);
@@ -59,7 +59,7 @@ export function Feed({ kind }: { kind: string }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await api<{ cards: Card[] }>("GET", `/api/feed?kind=${encodeURIComponent(kind)}`);
+      const r = await api<{ cards: Card[] }>("GET", `/api/feed?kind=${encodeURIComponent(kind)}${batch ? `&batch=${encodeURIComponent(batch)}` : ""}`);
       setCards(r.cards);
       setDone({});
       setCur(0);
@@ -68,7 +68,7 @@ export function Feed({ kind }: { kind: string }) {
     } catch (e) {
       setError(`Could not load the feed (${(e as Error).message})`);
     }
-  }, [kind]);
+  }, [kind, batch]);
   useEffect(() => { load(); }, [load]);
   // the family's week, and any badge I just earned: shown once, then marked seen
   const loadKudos = useCallback(() => api<Kudos>("GET", `/api/kudos?tz=${tz()}`).then((k) => {
@@ -261,14 +261,18 @@ function SuggestedBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" 
   );
 }
 
-/** Type a name or tap someone already added. `count` is how many faces the name goes to. */
-function NamePicker({ draft, people, count, busy, focus, onSave }: { draft: string; people: PersonRow[]; count: number; busy: boolean; focus?: boolean; onSave: (target: object, name: string) => void }) {
+/** Type a name or tap someone already added. `count` is how many faces the name goes to.
+ *  Typing narrows the people already added; when only one matches, Enter (or the big button) picks them. Unless the
+ *  typed name is exactly someone already added, "Add <name> as a new person" stays one tap away. */
+export function NamePicker({ draft, people, count, busy, focus, onSave }: { draft: string; people: PersonRow[]; count: number; busy: boolean; focus?: boolean; onSave: (target: object, name: string) => void }) {
   const [q, setQ] = useDraft(`${draft}|name`, "");
   const [chosen, setChosen] = useState<PersonRow | null>(null);
   const typed = q.trim();
   const matches = typed ? people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(typed.toLowerCase())).slice(0, 5) : people.slice(0, 5);
-  const pick = chosen ?? (typed ? people.find((p) => p.display_name.toLowerCase() === typed.toLowerCase()) ?? null : null);
+  const exact = typed ? people.find((p) => p.display_name.toLowerCase() === typed.toLowerCase()) ?? null : null;
+  const pick = chosen ?? exact ?? (typed && matches.length === 1 ? matches[0] : null);
   const name = pick?.display_name ?? typed;
+  const canAdd = !!typed && !chosen && !exact;
   return (
     <>
       <input value={q} onChange={(e) => { setQ(e.target.value); setChosen(null); }} placeholder="Type a name" autoFocus={focus}
@@ -284,10 +288,15 @@ function NamePicker({ draft, people, count, busy, focus, onSave }: { draft: stri
           ))}
         </div>
       )}
-      {typed && (
-        <button className="big primary" disabled={busy || !count} onClick={() => onSave(pick ? { person_id: pick.id } : { person: { display_name: typed } }, name)}>
-          {!count ? "Every face is marked as not this person" : pick ? (count === 1 ? `This is ${name}` : `These ${count} are ${name}`) : `Add ${name} as a new person`}
-          {pick && count > 0 && <kbd>Enter</kbd>}
+      {typed && !count && <button className="big primary" disabled>Every face is marked as not this person</button>}
+      {typed && count > 0 && pick && (
+        <button className="big primary" disabled={busy} onClick={() => onSave({ person_id: pick.id }, pick.display_name)}>
+          {count === 1 ? `This is ${pick.display_name}` : `These ${count} are ${pick.display_name}`}<kbd>Enter</kbd>
+        </button>
+      )}
+      {count > 0 && canAdd && (
+        <button className={"big" + (pick ? "" : " primary")} disabled={busy} onClick={() => onSave({ person: { display_name: typed } }, typed)}>
+          + Add “{typed}” as a new person
         </button>
       )}
     </>
