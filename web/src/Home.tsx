@@ -4,6 +4,7 @@ import { TodoRow } from "./Review";
 import { loadTodo, type Card } from "./todo";
 import { Blur } from "./Sensitive";
 import { FeedbackLink } from "./Feedback";
+import { FamilyWeek, tz, type Kudos } from "./Kudos";
 
 type Named = { id: string; name: string; photos: number };
 type HomeData = {
@@ -26,6 +27,7 @@ export function Home() {
   const [batches, setBatches] = useState<BatchRow[] | null>(null);
   const [up, setUp] = useState<UploadStatus | null>(null);
   const [night, setNight] = useState<Night["last"]>(null);
+  const [kudos, setKudos] = useState<Kudos | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -37,6 +39,7 @@ export function Home() {
     api<{ batches: BatchRow[] }>("GET", "/api/batches").then((r) => setBatches(r.batches)).catch(() => setBatches([]));
     api<UploadStatus>("GET", "/api/uploads/status").then(setUp).catch(() => {});
     api<Night>("GET", "/api/backfill").then((r) => setNight(r.last)).catch(() => {}); // overnight fixes (#39), when the server has them
+    api<Kudos>("GET", `/api/kudos?tz=${tz()}`).then(setKudos).catch(() => {});
   }, []);
 
   const waiting = cards?.reduce((n, c) => n + c.count, 0) ?? 0;
@@ -105,6 +108,8 @@ export function Home() {
         </ul>
       )}
       {d && !d.recent.length && !lines.length && <p className="sub">Nothing new this week. Scan a few prints and they'll show up here.</p>}
+
+      {kudos && <><h3>The family's week</h3><FamilyWeek w={kudos.week} /></>}
       <p className="who"><FeedbackLink /> · <a href="#/settings">Settings</a></p>
     </main>
   );

@@ -160,14 +160,14 @@ export async function bulkApply(db: D1Database, email: string, role: string, b: 
     applied.person = add.length + confirm.length;
     const touched = photos.filter((p) => !best.has(p.id) || confirm.includes(best.get(p.id)!.id)).map((p) => p.id);
     if (confirm.length)
-      stmts.push(db.prepare("UPDATE faces SET status = 'confirmed', confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?))")
+      stmts.push(db.prepare("UPDATE faces SET status = 'confirmed', unprompted = 0, confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?))")
         .bind(email, now, now, JSON.stringify(confirm)));
     if (add.length) {
       const { x, y, w, h } = WHOLE_PHOTO;
       stmts.push(
         db.prepare(
-          `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, manual, confirmed_by, confirmed_at, created_at, updated_at)
-           SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, ?3, ?4, ?5, 0, 'confirmed', ?6, 1, ?7, ?8, ?8, ?8 FROM json_each(?1)`,
+          `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, manual, unprompted, confirmed_by, confirmed_at, created_at, updated_at)
+           SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, ?3, ?4, ?5, 0, 'confirmed', ?6, 1, 1, ?7, ?8, ?8, ?8 FROM json_each(?1)`,
         ).bind(JSON.stringify(add.map((id) => [newId(now), id])), x, y, w, h, personId, email, now),
       );
     }

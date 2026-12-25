@@ -4,6 +4,7 @@ import { ChangeItem, groupChanges, isoDay, Picks } from "./Details";
 import { FaceCrop } from "./Faces";
 import { appendText, MicButton } from "./Dictation";
 import { press, useKeys } from "./keys";
+import { FamilyWeek, type Badge, type Kudos } from "./Kudos";
 
 // #33 the help feed: one photo and one quick question per card, swipe up for the next. Each answer uses the same
 // route as the rest of the app, so what a person enters here is confirmed and locked like anywhere else.
@@ -52,6 +53,8 @@ export function Feed({ kind }: { kind: string }) {
   const [toast, setToast] = useState("");
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [error, setError] = useState("");
+  const [kudos, setKudos] = useState<Kudos | null>(null);
+  const [earned, setEarned] = useState<Badge[]>([]);
   const box = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -67,12 +70,20 @@ export function Feed({ kind }: { kind: string }) {
     }
   }, [kind]);
   useEffect(() => { load(); }, [load]);
+  // the family's week, and any badge I just earned: shown once, then marked seen
+  const loadKudos = useCallback(() => api<Kudos>("GET", `/api/kudos?tz=${tz()}`).then((k) => {
+    setKudos(k);
+    const fresh = k.badges.filter((b) => b.new);
+    if (fresh.length) { setEarned(fresh); api("POST", "/api/kudos/seen", {}).catch(() => {}); }
+  }).catch(() => {}), []);
+  useEffect(() => { if (!earned.length) return; const t = setTimeout(() => setEarned([]), 7000); return () => clearTimeout(t); }, [earned]);
   useEffect(() => {
+    loadKudos();
     api<Stats>("GET", `/api/help/stats?tz=${tz()}`).then(setStats).catch(() => {});
     api<PersonRow[]>("GET", "/api/people")
       .then((r) => setPeople([...r].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name))))
       .catch(() => {});
-  }, []);
+  }, [loadKudos]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3500); return () => clearTimeout(t); }, [toast]);
 
   const next = (i: number) => (box.current?.children[i + 1] as HTMLElement | undefined)?.scrollIntoView({ behavior: "smooth" });
@@ -84,7 +95,8 @@ export function Feed({ kind }: { kind: string }) {
     setSession((s) => s + 1);
     api<Stats>("POST", "/api/help/log", { kind: logKind, n: Math.max(1, Math.min(n, 500)), tz: tz() })
       .then((s) => { setStats(s); setToast(`You've ${VERB[logKind](s.today[logKind])} today.`); })
-      .catch(() => {});
+      .catch(() => {})
+      .then(loadKudos);
   };
   const skip = (i: number, c: Card) => {
     api("POST", "/api/feed/skip", { key: c.key }).catch(() => setToast("Skipped here, but it may come back next time."));
@@ -151,7 +163,8 @@ export function Feed({ kind }: { kind: string }) {
             <div className="fwrap"><div className="fdone">
               <p><strong>{cards.length ? "That's all for now." : "Nothing here needs help right now."}</strong></p>
               {stats && stats.today.total > 0 && <p>Today you helped with {plural(stats.today.total, "photo or face", "photos and faces")}. Thank you.</p>}
-              {stats && stats.family_week > 0 && <p className="sub">The family helped with {plural(stats.family_week, "photo or face", "photos and faces")} this week.</p>}
+              {kudos ? <FamilyWeek w={kudos.week} />
+                : stats && stats.family_week > 0 && <p className="sub">The family helped with {plural(stats.family_week, "photo or face", "photos and faces")} this week.</p>}
               <div className="row">
                 {cards.length > 0 && <button className="big primary" onClick={load}>Load more</button>}
                 <button className="big" onClick={close}>Done</button>
@@ -166,7 +179,14 @@ export function Feed({ kind }: { kind: string }) {
         <span><kbd>Y</kbd> yes</span><span><kbd>N</kbd> no</span><span><kbd>S</kbd> skip</span>
         <span><kbd>J</kbd><kbd>K</kbd> next / back</span><span><kbd>/</kbd> type a name</span><span><kbd>Esc</kbd> close</span>
       </div>
-      {toast && <div className="ftoast" role="status">{toast}</div>}
+      {toast && !earned.length && <div className="ftoast" role="status">{toast}</div>}
+      {earned.length > 0 && (
+        <div className="fbadge" role="status">
+          <span>You earned {earned.length === 1 ? "a badge" : `${earned.length} badges`}!</span>
+          {earned.map((b) => <span key={b.id}><b>{b.title}</b> · {b.about}</span>)}
+          <button onClick={() => setEarned([])} aria-label="Close">×</button>
+        </div>
+      )}
     </div>
   );
 }

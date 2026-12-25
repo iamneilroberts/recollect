@@ -314,7 +314,7 @@ export function mockApi(): Plugin {
     { email: ME, role: "admin", person_id: null, created_at: Date.now() - 9e8 },
     { email: "milo@example.com", role: "member", person_id: "sal", created_at: Date.now() - 5e8 },
   ];
-  const notify = { share_request: true, question: true, new_photo_of_me: false };
+  const notify = { share_request: true, question: true, new_photo_of_me: false, family_week: false };
   const privacyOf = (id: string) => {
     const h = hid.get(id), s = sens.get(id);
     return { hidden: !!h, hidden_by: h?.by ?? null, hidden_at: h?.at ?? null, can_hide: !h, can_unhide: !!h, sensitive: !!s, sensitive_by: s?.by ?? null, sensitive_at: s?.at ?? null, can_clear_sensitive: !!s };
@@ -813,6 +813,7 @@ export function mockApi(): Plugin {
     { id: "q2", photo_id: "p4", text: "Was this the year we went to the lake?", asked_by: "milo@example.com", ask_to: null, status: "open", answer: null, answered_by: null, created_at: Date.now() - 7200_000, answered_at: null },
   ];
   const skips = new Map<string, number>();
+  let badgeSeen = false; // kudos: my "first face" badge is new until the feed shows it
   const helpLog: { email: string; kind: string; n: number; at: number }[] = [
     { email: ME, kind: "face", n: 3, at: Date.now() - 86_400_000 }, { email: "kat@example.com", kind: "date", n: 9, at: Date.now() - 2 * 3600_000 },
   ];
@@ -1555,6 +1556,37 @@ export function mockApi(): Plugin {
           };
           if (path === "/api/help/stats") return send(stats(Number(url.searchParams.get("tz") ?? 0)));
           if (path === "/api/help/log" && m === "POST") { helpLog.push({ email: ME, kind: body.kind, n: body.n, at: Date.now() }); return send(stats(body.tz ?? 0)); }
+          // kudos: the family's week, badges
+          const BADGE = {
+            first_face: { id: "first_face", title: "First face", about: "Named a face for the first time" },
+            detective: { id: "detective", title: "Detective", about: "Answered a question that had waited more than 30 days" },
+            time_traveller: { id: "time_traveller", title: "Time traveller", about: "Dated photos from 5 different decades" },
+          };
+          const earnedAt = Date.now() - 2 * 86_400_000;
+          if (path === "/api/kudos" && m === "GET") {
+            const kat = accName("kat@example.com")!, sal = accName("milo@example.com")!, me = accName(ME)!.split("@")[0];
+            const mine = helpLog.filter((h) => h.email === ME).reduce((t, h) => t + h.n, 0);
+            return send({
+              week: {
+                from: Date.now() - 3 * 86_400_000, to: Date.now() + 4 * 86_400_000,
+                totals: { faces: 48 + mine, dates: 12, places: 9, questions: 3 },
+                categories: [
+                  { id: "keeper", title: "Memory keeper", people: [{ name: kat, n: 21 }] },
+                  { id: "faces", title: "Faces named", people: [{ name: kat, n: 30, fresh: 12 }, { name: me, n: 15 + mine, fresh: 2 }, { name: sal, n: 3, fresh: 3 }] },
+                  { id: "dates", title: "Dates added", people: [{ name: kat, n: 9 }, { name: sal, n: 3 }] },
+                  { id: "places", title: "Places added", people: [{ name: sal, n: 9 }] },
+                  { id: "questions", title: "Questions answered", people: [{ name: kat, n: 2 }, { name: me, n: 1 }] },
+                ],
+                solved: { name: kat, days: 45 },
+              },
+              badges: [{ ...BADGE.first_face, earned_at: earnedAt, new: !badgeSeen }],
+            });
+          }
+          if (path === "/api/kudos/seen" && m === "POST") { badgeSeen = true; return send({ ok: true }); }
+          if ((r = path.match(/^\/api\/people\/(\w+)\/badges$/))) {
+            const list = r[1] === "kat" ? [BADGE.first_face, BADGE.detective, BADGE.time_traveller] : r[1] === "sal" ? [BADGE.first_face] : [];
+            return send({ badges: list.map((b) => ({ ...b, earned_at: earnedAt })) });
+          }
           if (path === "/api/questions/recipients") return send({ recipients: logins.filter((a) => a.email !== ME).map((a) => ({ email: a.email, name: pname(a.person) })) });
           if (path === "/api/questions" && m === "POST") {
             const text = String(body.text ?? "").replace(/\s+/g, " ").trim();

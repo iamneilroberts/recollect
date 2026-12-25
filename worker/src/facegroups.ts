@@ -150,7 +150,7 @@ groupApi.post("/face-groups/name", async (c) => {
     db.prepare(
       `UPDATE faces SET status = 'confirmed', person_id = ?2,
               match_score = CASE WHEN person_id = ?2 THEN match_score END, match_basis = CASE WHEN person_id = ?2 THEN match_basis END,
-              confirmed_by = ?3, confirmed_at = ?4, updated_at = ?4
+              unprompted = CASE WHEN person_id = ?2 THEN 0 ELSE 1 END, confirmed_by = ?3, confirmed_at = ?4, updated_at = ?4
        WHERE id IN (SELECT value FROM json_each(?1)) AND status IN ('unknown','suggested','auto')`,
     ).bind(ids, personId, email, now),
     db.prepare(
