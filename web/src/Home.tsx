@@ -105,7 +105,7 @@ export function Home() {
         </ul>
       )}
       {d && !d.recent.length && !lines.length && <p className="sub">Nothing new this week. Scan a few prints and they'll show up here.</p>}
-      <p className="who"><FeedbackLink /></p>
+      <p className="who"><FeedbackLink /> · <a href="#/settings">Settings</a></p>
     </main>
   );
 }
