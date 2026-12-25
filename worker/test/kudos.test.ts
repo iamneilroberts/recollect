@@ -96,18 +96,58 @@ describe("the family's week", () => {
     expect(body).not.toMatch(/neil|sal/i);
   });
 
-  it("counts typed dates and places; dating an undated photo is knowledge, correcting an AI date is not", async () => {
-    const undated = [await mkPhoto(), await mkPhoto()], guessed = await mkPhoto();
+  it("counts typed dates and places, one per action; dating an undated photo is knowledge, correcting an AI date is not", async () => {
+    const undated = [await mkPhoto(), await mkPhoto(), await mkPhoto()], lone = await mkPhoto(), guessed = await mkPhoto();
     await aiFact(guessed, "date_earliest", "1970-01-01");
     await aiFact(guessed, "date_latest", "1970-12-31");
+    // Kat: one bulk apply to three undated photos, then one date for another undated photo
     expect((await post("/api/photos/bulk", { photo_ids: undated, date_earliest: "1962-01-01", date_latest: "1962-12-31" }, KAT)).status).toBe(200);
+    expect((await send("PATCH", `/api/photos/${lone}/fields`, { field: "date_earliest", value: "1964-01-01" }, KAT)).status).toBe(200);
+    // Sal: corrects the AI's date (not a first), and places a photo that had no place (a first)
     expect((await send("PATCH", `/api/photos/${guessed}/fields`, { field: "date_earliest", value: "1970-06-01" }, SAL)).status).toBe(200);
     expect((await post("/api/photos/bulk", { photo_ids: [guessed], place: { name: "Lake house", city: null, state: null, country: null } }, SAL)).status).toBe(200);
     const w = (await kudos()).week;
-    expect(w.totals).toMatchObject({ dates: 3, places: 1 });
+    expect(w.totals).toMatchObject({ dates: 5, places: 1 }); // the family's totals count photos
     expect(cat(w, "dates")).toEqual([{ name: "kat", n: 2 }, { name: "sal", n: 1 }]);
     expect(cat(w, "places")).toEqual([{ name: "sal", n: 1 }]);
-    expect(cat(w, "keeper")).toEqual([{ name: "kat", n: 2 }]); // Sal's place was a first for that photo too: 1
+    expect(cat(w, "keeper")).toEqual([{ name: "kat", n: 2 }]); // Sal's place was a first too: 1
+  });
+
+  it("one bulk action earns one item from memory, and a date shift is not a date added", async () => {
+    const sal = await mkPerson("Sal");
+    const p = await mkPhoto();
+    const group = [await mkFace(p), await mkFace(p), await mkFace(p)];
+    expect((await post("/api/face-groups/name", { face_ids: group, person_id: sal }, SAL)).status).toBe(200);
+    const tagged = [await mkPhoto(), await mkPhoto(), await mkPhoto()];
+    expect((await post("/api/photos/bulk", { photo_ids: tagged, person_id: sal }, KAT)).status).toBe(200);
+    const shifted = await mkPhoto();
+    await aiFact(shifted, "date_earliest", "1970-01-01");
+    await aiFact(shifted, "date_latest", "1970-12-31");
+    expect(((await (await post("/api/photos/shift-dates", { photo_ids: [shifted], years: 2 })).json()) as any).shifted).toBe(1);
+    const w = (await kudos()).week;
+    expect(cat(w, "faces")).toEqual([{ name: "kat", n: 3, fresh: 1 }, { name: "sal", n: 3, fresh: 1 }]);
+    expect(cat(w, "keeper")).toEqual([{ name: "kat", n: 1 }, { name: "sal", n: 1 }]);
+    expect(w.totals.dates).toBe(0);
+    expect(cat(w, "dates")).toEqual([]);
+  });
+
+  it("saying again who an already named face is leaves who named it and when", async () => {
+    const kat = await mkPerson("Kat");
+    const f = await mkFace(await mkPhoto());
+    await post(`/api/faces/${f}`, { action: "confirm", person_id: kat }, KAT);
+    const before = await E.DB.prepare("SELECT confirmed_by, confirmed_at FROM faces WHERE id = ?").bind(f).first();
+    expect((await post(`/api/faces/${f}`, { action: "confirm", person_id: kat }, SAL)).status).toBe(200);
+    expect(await E.DB.prepare("SELECT confirmed_by, confirmed_at FROM faces WHERE id = ?").bind(f).first()).toEqual(before);
+    expect(cat((await kudos()).week, "faces")).toEqual([{ name: "kat", n: 1, fresh: 1 }]);
+  });
+
+  it("an answer counts only for a question the AI asked, and only the first answer", async () => {
+    const p = await mkPhoto();
+    await aiFact(p, "open_questions", ["Which house is this?"]);
+    expect((await post(`/api/photos/${p}/answer`, { question: "Is this made up?", answer: "Yes" }, SAL)).status).toBe(200);
+    expect((await post(`/api/photos/${p}/answer`, { question: "Which house is this?", answer: "Ruby's" }, KAT)).status).toBe(200);
+    expect((await post(`/api/photos/${p}/answer`, { question: "Which house is this?", answer: "The lake house" }, SAL)).status).toBe(200);
+    expect(cat((await kudos()).week, "questions")).toEqual([{ name: "kat", n: 1 }]);
   });
 
   it("counts family and AI questions answered, and names the longest-waiting one solved", async () => {
@@ -136,7 +176,8 @@ describe("badges", () => {
     expect((await kudos(KAT)).badges).toEqual([]);
     await post(`/api/faces/${f}`, { action: "confirm", person_id: await mkPerson("Kat") }, KAT);
     expect((await kudos(KAT)).badges).toMatchObject([{ id: "first_face", new: true }]);
-    await post("/api/kudos/seen", {}, KAT);
+    expect((await post("/api/kudos/seen", {}, KAT)).status).toBe(400);
+    await post("/api/kudos/seen", { badges: ["first_face"] }, KAT);
     await post(`/api/faces/${f}`, { action: "clear" }, KAT);
     expect((await kudos(KAT)).badges).toMatchObject([{ id: "first_face", new: false }]);
   });

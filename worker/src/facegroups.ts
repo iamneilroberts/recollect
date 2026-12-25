@@ -138,21 +138,23 @@ groupApi.post("/face-groups/name", async (c) => {
     personId = p.id;
   }
   const { results: named } = await db.prepare(
-    `SELECT id, photo_id FROM faces WHERE id IN (SELECT value FROM json_each(?1)) AND manual = 0 AND status IN ('unknown','suggested','auto')
+    `SELECT id, photo_id, person_id FROM faces WHERE id IN (SELECT value FROM json_each(?1)) AND manual = 0 AND status IN ('unknown','suggested','auto')
        AND NOT EXISTS (SELECT 1 FROM face_rejections r WHERE r.face_id = faces.id AND r.person_id = ?2)`,
-  ).bind(JSON.stringify(yes), personId).all<{ id: string; photo_id: string }>();
+  ).bind(JSON.stringify(yes), personId).all<{ id: string; photo_id: string; person_id: string | null }>();
   if (!named.length) return c.json({ error: "none of these faces can be named now", named: 0, skipped: yes.length }, 409);
 
   const now = Date.now();
   const ids = JSON.stringify(named.map((f) => f.id)), outs = JSON.stringify(no);
   const photos = [...new Set(named.map((f) => f.photo_id))];
+  // one naming is one thing known from memory (kudos): one face not suggested as this person gets the credit
+  const fresh = named.find((f) => f.person_id !== personId)?.id ?? null;
   stmts.push(
     db.prepare(
       `UPDATE faces SET status = 'confirmed', person_id = ?2,
               match_score = CASE WHEN person_id = ?2 THEN match_score END, match_basis = CASE WHEN person_id = ?2 THEN match_basis END,
-              unprompted = CASE WHEN person_id = ?2 THEN 0 ELSE 1 END, confirmed_by = ?3, confirmed_at = ?4, updated_at = ?4
+              unprompted = id IS ?5, confirmed_by = ?3, confirmed_at = ?4, updated_at = ?4
        WHERE id IN (SELECT value FROM json_each(?1)) AND status IN ('unknown','suggested','auto')`,
-    ).bind(ids, personId, email, now),
+    ).bind(ids, personId, email, now, fresh),
     db.prepare(
       `INSERT OR IGNORE INTO face_rejections (face_id, person_id, created_at)
        SELECT id, ?2, ?3 FROM faces WHERE id IN (SELECT value FROM json_each(?1)) AND status IN ('unknown','suggested','auto')`,

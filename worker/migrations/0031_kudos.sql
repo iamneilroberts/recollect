@@ -7,21 +7,24 @@
 ALTER TABLE faces ADD COLUMN unprompted INTEGER NOT NULL DEFAULT 0;
 -- Faces named before this column: a confirmed face with no match score or basis had no suggestion behind it.
 UPDATE faces SET unprompted = 1 WHERE status = 'confirmed' AND match_score IS NULL AND match_basis IS NULL;
-CREATE INDEX faces_confirmed_at ON faces (confirmed_at) WHERE status = 'confirmed';
+-- Named faces by when (the week) and by whom (badges).
+CREATE INDEX faces_confirmed_at ON faces (confirmed_at, confirmed_by, unprompted) WHERE status = 'confirmed';
 CREATE INDEX faces_confirmed_by ON faces (confirmed_by) WHERE status = 'confirmed';
 
--- Dates and places a person typed (source user, locked): by when, for the week, and by whom, for badges.
+-- Dates and places a person typed (source user, locked): by when, for the week, and by whom and field, for badges.
 CREATE INDEX assertions_typed_at ON assertions (created_at) WHERE source = 'user' AND locked = 1;
-CREATE INDEX assertions_typed_by ON assertions (created_by) WHERE source = 'user' AND locked = 1;
+CREATE INDEX assertions_typed_by ON assertions (created_by, field) WHERE source = 'user' AND locked = 1;
 
--- An answer to one of the AI's questions about a photo (those are not rows in `questions`). asked_at: when the AI
--- first asked it, for the Detective badge.
+-- The first answer to one of the AI's questions about a photo (those are not rows in `questions`). asked_at: when the
+-- AI first asked it, for the Detective badge.
 CREATE TABLE ai_answers (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   photo_id    TEXT NOT NULL,
+  question    TEXT NOT NULL,
   answered_by TEXT NOT NULL,
-  asked_at    INTEGER,
-  answered_at INTEGER NOT NULL
+  asked_at    INTEGER NOT NULL,
+  answered_at INTEGER NOT NULL,
+  UNIQUE (photo_id, question)
 );
 CREATE INDEX ai_answers_by ON ai_answers (answered_by, answered_at);
 CREATE INDEX ai_answers_at ON ai_answers (answered_at);

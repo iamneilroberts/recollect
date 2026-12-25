@@ -376,10 +376,13 @@ helpApi.post("/photos/:id/answer", async (c) => {
     const [w] = await db.batch(await noteStatements(db, photo.id, note, email, prev));
     if (w.meta.changes === 1) {
       // an answer to the AI's question has no row in `questions`: kept here for the family's week and badges (kudos)
+      // only for a question the AI really asked, and only the first answer, as for a family question
       if (!qid) await db.prepare(
-        `INSERT INTO ai_answers (photo_id, answered_by, asked_at, answered_at)
-         SELECT ?1, ?2, (SELECT MIN(a.created_at) FROM assertions a, json_each(CASE WHEN json_valid(a.value) AND json_type(a.value) = 'array' THEN a.value ELSE '[]' END) q
-                         WHERE a.subject_type = 'photo' AND a.subject_id = ?1 AND a.field = 'open_questions' AND q.value = ?3), ?4`,
+        `INSERT OR IGNORE INTO ai_answers (photo_id, question, answered_by, asked_at, answered_at)
+         SELECT ?1, ?3, ?2, MIN(a.created_at), ?4
+         FROM assertions a, json_each(CASE WHEN json_valid(a.value) AND json_type(a.value) = 'array' THEN a.value ELSE '[]' END) q
+         WHERE a.subject_type = 'photo' AND a.subject_id = ?1 AND a.field = 'open_questions' AND q.type = 'text' AND q.value = ?3
+         HAVING MAX(a.status NOT IN ('superseded','rejected') AND a.pending = 0) = 1`,
       ).bind(photo.id, email, text, Date.now()).run();
       forgetCounts(email);
       return c.json({ ok: true, note, first });

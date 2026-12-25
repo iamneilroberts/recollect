@@ -18,8 +18,8 @@ export const tz = () => new Date().getTimezoneOffset();
 const WHAT: Record<string, (h: Helper) => string> = {
   keeper: (h) => `${plural(h.n, "thing")} from memory`,
   faces: (h) => `${plural(h.n, "face")}${h.fresh ? ` · ${h.fresh} from memory` : ""}`,
-  dates: (h) => plural(h.n, "photo"),
-  places: (h) => plural(h.n, "photo"),
+  dates: (h) => plural(h.n, "date"), // one date given to many photos at once is one
+  places: (h) => plural(h.n, "place"),
   questions: (h) => plural(h.n, "question"),
 };
 
@@ -47,7 +47,7 @@ export function FamilyWeek({ w }: { w: Week }) {
           <li key={c.id} className={c.id === "keeper" ? "keeper" : ""}>
             <span className="ktitle">{c.title}</span>
             {c.people.map((h, i) => (
-              <span key={h.name} className={i === 0 ? "kfirst" : "kmore"}><b>{h.name}</b> <span className="sub">{WHAT[c.id]?.(h) ?? h.n}</span></span>
+              <span key={i} className={i === 0 ? "kfirst" : "kmore"}><b>{h.name}</b> <span className="sub">{WHAT[c.id]?.(h) ?? h.n}</span></span>
             ))}
           </li>
         ))}

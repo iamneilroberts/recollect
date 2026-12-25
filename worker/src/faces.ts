@@ -379,7 +379,7 @@ faceApi.post("/faces/bulk", async (c) => {
 faceApi.post("/faces/:id", async (c) => {
   const id = c.req.param("id");
   const db = c.env.DB;
-  const face = ID_RE.test(id) ? await db.prepare("SELECT id, photo_id, status, person_id, match_score, match_basis, manual, unprompted FROM faces WHERE id = ?").bind(id).first<any>() : null;
+  const face = ID_RE.test(id) ? await db.prepare("SELECT id, photo_id, status, person_id, match_score, match_basis, manual FROM faces WHERE id = ?").bind(id).first<any>() : null;
   if (!face) return c.json({ error: "not found" }, 404);
   const b: any = await c.req.json().catch(() => null);
   const now = Date.now();
@@ -387,6 +387,7 @@ faceApi.post("/faces/:id", async (c) => {
   const stmts: D1PreparedStatement[] = [];
   const confirm = (personId: string) => {
     const keep = face.person_id === personId; // a suggestion for the same person keeps its score and basis
+    if (keep && face.status === "confirmed") return; // already this person: who named it and when stay as they were
     // renaming a named face: it is not the old person, so never suggest them for it again
     if (face.status === "confirmed" && !keep)
       stmts.push(db.prepare("INSERT OR IGNORE INTO face_rejections (face_id, person_id, created_at) VALUES (?, ?, ?)").bind(id, face.person_id, now));
@@ -394,7 +395,7 @@ faceApi.post("/faces/:id", async (c) => {
       db.prepare("DELETE FROM face_rejections WHERE face_id = ? AND person_id = ?").bind(id, personId),
       db.prepare(
         `UPDATE faces SET status = 'confirmed', person_id = ?, match_score = ?, match_basis = ?, unprompted = ?, confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE id = ?`,
-      ).bind(personId, keep ? face.match_score : null, keep ? face.match_basis : null, keep ? (face.status === "confirmed" ? face.unprompted : 0) : 1, email, now, now, id),
+      ).bind(personId, keep ? face.match_score : null, keep ? face.match_basis : null, keep ? 0 : 1, email, now, now, id),
     );
   };
 

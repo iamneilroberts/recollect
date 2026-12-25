@@ -1573,8 +1573,8 @@ export function mockApi(): Plugin {
                 categories: [
                   { id: "keeper", title: "Memory keeper", people: [{ name: kat, n: 21 }] },
                   { id: "faces", title: "Faces named", people: [{ name: kat, n: 30, fresh: 12 }, { name: me, n: 15 + mine, fresh: 2 }, { name: sal, n: 3, fresh: 3 }] },
-                  { id: "dates", title: "Dates added", people: [{ name: kat, n: 9 }, { name: sal, n: 3 }] },
-                  { id: "places", title: "Places added", people: [{ name: sal, n: 9 }] },
+                  { id: "dates", title: "Dates added", people: [{ name: kat, n: 4 }, { name: sal, n: 2 }] },
+                  { id: "places", title: "Places added", people: [{ name: sal, n: 3 }] },
                   { id: "questions", title: "Questions answered", people: [{ name: kat, n: 2 }, { name: me, n: 1 }] },
                 ],
                 solved: { name: kat, days: 45 },
@@ -1582,7 +1582,7 @@ export function mockApi(): Plugin {
               badges: [{ ...BADGE.first_face, earned_at: earnedAt, new: !badgeSeen }],
             });
           }
-          if (path === "/api/kudos/seen" && m === "POST") { badgeSeen = true; return send({ ok: true }); }
+          if (path === "/api/kudos/seen" && m === "POST") { if ((body.badges ?? []).includes("first_face")) badgeSeen = true; return send({ ok: true }); }
           if ((r = path.match(/^\/api\/people\/(\w+)\/badges$/))) {
             const list = r[1] === "kat" ? [BADGE.first_face, BADGE.detective, BADGE.time_traveller] : r[1] === "sal" ? [BADGE.first_face] : [];
             return send({ badges: list.map((b) => ({ ...b, earned_at: earnedAt })) });

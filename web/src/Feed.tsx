@@ -74,7 +74,7 @@ export function Feed({ kind }: { kind: string }) {
   const loadKudos = useCallback(() => api<Kudos>("GET", `/api/kudos?tz=${tz()}`).then((k) => {
     setKudos(k);
     const fresh = k.badges.filter((b) => b.new);
-    if (fresh.length) { setEarned(fresh); api("POST", "/api/kudos/seen", {}).catch(() => {}); }
+    if (fresh.length) { setEarned(fresh); api("POST", "/api/kudos/seen", { badges: fresh.map((b) => b.id) }).catch(() => {}); }
   }).catch(() => {}), []);
   useEffect(() => { if (!earned.length) return; const t = setTimeout(() => setEarned([]), 7000); return () => clearTimeout(t); }, [earned]);
   useEffect(() => {

@@ -30,8 +30,10 @@ const ZERO: Tally = { faces: 0, fresh_faces: 0, dates: 0, fresh_dates: 0, places
 /** A typed date or place for a photo that had none before (no earlier live value from anyone, AI included). */
 const FIRST = `NOT EXISTS (SELECT 1 FROM assertions b WHERE b.subject_type = 'photo' AND b.subject_id = a.subject_id AND b.id < a.id
   AND b.status != 'rejected' AND b.pending = 0 AND (b.field = a.field OR (a.field != 'place' AND b.field IN ('date_earliest','date_latest'))))`;
-/** A date or place a person typed or picked (not a look-alike photo's value copied with a yes, which has evidence). */
-const TYPED = "a.subject_type = 'photo' AND a.source = 'user' AND a.locked = 1 AND a.evidence = '[]'";
+/** A date or place a person typed or picked: not a look-alike photo's value copied with a yes, nor a date shift (both
+ * carry evidence). */
+// "+" keeps the planner off assertions_subject, so it uses 0031's typed-row indexes (D1 has no ANALYZE statistics)
+const TYPED = "+a.subject_type = 'photo' AND a.source = 'user' AND a.locked = 1 AND a.evidence = '[]'";
 
 /** Display names: the linked person's name, else the part of the email before @. Never the whole email. */
 async function namesOf(db: D1Database) {
@@ -42,17 +44,26 @@ async function namesOf(db: D1Database) {
 }
 
 async function tallies(db: D1Database, from: number, to: number) {
-  const [faces, typed, asked, ai] = await Promise.all([
+  const [faces, typed, photos, asked, ai] = await Promise.all([
     db.prepare(
       `SELECT confirmed_by AS email, COUNT(*) AS n, SUM(unprompted) AS fresh FROM faces
-       WHERE status = 'confirmed' AND confirmed_at >= ?1 AND confirmed_at < ?2 AND confirmed_by IS NOT NULL GROUP BY confirmed_by`,
+       WHERE likely(status = 'confirmed') AND confirmed_at >= ?1 AND confirmed_at < ?2 AND confirmed_by IS NOT NULL GROUP BY confirmed_by`, // likely(): faces_confirmed_at, not faces_status
     ).bind(from, to).all<{ email: string; n: number; fresh: number }>(),
+    // one action is one item, however many photos it covered: the rows of one bulk apply share created_by and
+    // created_at, and stand for one photo of theirs (rep), so later edits of that photo don't count again
     db.prepare(
-      `SELECT a.created_by AS email, a.field = 'place' AS place, COUNT(DISTINCT a.subject_id) AS n,
-              COUNT(DISTINCT CASE WHEN ${FIRST} THEN a.subject_id END) AS fresh
-       FROM assertions a WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place')
-         AND a.created_at >= ?1 AND a.created_at < ?2 AND a.created_by IS NOT NULL GROUP BY a.created_by, a.field = 'place'`,
+      `SELECT email, place, COUNT(DISTINCT rep) AS n, COUNT(DISTINCT CASE WHEN fresh THEN rep END) AS fresh FROM (
+         SELECT a.created_by AS email, a.field = 'place' AS place, MIN(a.subject_id) AS rep, MAX(${FIRST}) AS fresh
+         FROM assertions a WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place')
+           AND a.created_at >= ?1 AND a.created_at < ?2 AND a.created_by IS NOT NULL
+         GROUP BY a.created_by, a.field = 'place', a.created_at)
+       GROUP BY email, place`,
     ).bind(from, to).all<{ email: string; place: number; n: number; fresh: number }>(),
+    // the family's totals count photos
+    db.prepare(
+      `SELECT a.field = 'place' AS place, COUNT(DISTINCT a.subject_id) AS n FROM assertions a
+       WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place') AND a.created_at >= ?1 AND a.created_at < ?2 GROUP BY a.field = 'place'`,
+    ).bind(from, to).all<{ place: number; n: number }>(),
     db.prepare(
       `SELECT answered_by AS email, COUNT(*) AS n, MAX(answered_at - created_at) AS wait FROM questions
        WHERE status = 'answered' AND answered_at >= ?1 AND answered_at < ?2 AND answered_by IS NOT NULL GROUP BY answered_by`,
@@ -67,7 +78,8 @@ async function tallies(db: D1Database, from: number, to: number) {
   for (const r of faces.results) Object.assign(t(r.email), { faces: r.n, fresh_faces: r.fresh });
   for (const r of typed.results) Object.assign(t(r.email), r.place ? { places: r.n, fresh_places: r.fresh } : { dates: r.n, fresh_dates: r.fresh });
   for (const r of [...asked.results, ...ai.results]) { const x = t(r.email); x.questions += r.n; x.wait = Math.max(x.wait, r.wait ?? 0); }
-  return by;
+  const photosOf = (place: number) => photos.results.find((r) => r.place === place)?.n ?? 0;
+  return { by, dated: photosOf(0), placed: photosOf(1) };
 }
 
 const keeper = (t: Tally) => t.fresh_faces + t.fresh_dates + t.fresh_places + t.questions;
@@ -81,7 +93,7 @@ export type Week = {
 
 /** The family's week [from, to): totals, and per category the people who did the most (only people above zero). */
 export async function familyWeek(db: D1Database, from: number, to = from + WEEK): Promise<Week> {
-  const [by, name] = await Promise.all([tallies(db, from, to), namesOf(db)]);
+  const [{ by, dated, placed }, name] = await Promise.all([tallies(db, from, to), namesOf(db)]);
   const all = [...by].map(([email, t]) => ({ name: name(email), t }));
   const top = (score: (t: Tally) => number, show: (t: Tally) => { n: number; fresh?: number }, max = 3) => {
     const ranked = all.filter((p) => score(p.t) > 0).sort((a, b) => score(b.t) - score(a.t) || a.name.localeCompare(b.name));
@@ -93,7 +105,7 @@ export async function familyWeek(db: D1Database, from: number, to = from + WEEK)
   const solver = all.filter((p) => p.t.wait >= DAY).sort((a, b) => b.t.wait - a.t.wait)[0];
   return {
     from, to,
-    totals: { faces: sum("faces"), dates: sum("dates"), places: sum("places"), questions: sum("questions") },
+    totals: { faces: sum("faces"), dates: dated, places: placed, questions: sum("questions") },
     categories: [
       { id: "keeper", title: "Memory keeper", people: top(keeper, (t) => ({ n: keeper(t) }), 1) },
       { id: "faces", title: "Faces named", people: top((t) => t.fresh_faces * KNOW + t.faces - t.fresh_faces, (t) => ({ n: t.faces, fresh: t.fresh_faces })) },
@@ -172,9 +184,13 @@ kudosApi.get("/kudos", async (c) => {
   return c.json({ week, badges });
 });
 
-/** The "you earned it" moment was shown: my new badges are new no more. */
+/** {badges: [id]}: the "you earned it" moment showed these, so they are new no more. */
 kudosApi.post("/kudos/seen", async (c) => {
-  await c.env.DB.prepare("UPDATE badges SET seen_at = ? WHERE email = ? AND seen_at IS NULL").bind(Date.now(), c.get("email")).run();
+  const b: any = await c.req.json().catch(() => null);
+  if (!Array.isArray(b?.badges) || !b.badges.length || b.badges.length > BADGES.length || !b.badges.every((x: unknown) => typeof x === "string"))
+    return c.json({ error: "invalid body" }, 400);
+  await c.env.DB.prepare("UPDATE badges SET seen_at = ?1 WHERE email = ?2 AND seen_at IS NULL AND badge IN (SELECT value FROM json_each(?3))")
+    .bind(Date.now(), c.get("email"), JSON.stringify(b.badges)).run();
   return c.json({ ok: true });
 });
 

@@ -39,14 +39,16 @@ const personWrites = (db: D1Database, field: string, ids: string[], value: strin
       .bind(list, field, value, email, now, ref),
   ];
 };
-/** The same with each photo's own value: pairs [photo_id, value JSON]. Three statements whatever the count; the
- * insert, the third, returns the new rows' id and subject_id. */
+/** The same with each photo's own value: pairs [photo_id, value JSON], for a date shift. Three statements whatever the
+ * count; the insert, the third, returns the new rows' id and subject_id. The evidence marks them as shifted, not typed
+ * (the family's week and badges leave them out). */
+export const SHIFTED = JSON.stringify(["shifted with other photos"]);
 const personWritesEach = (db: D1Database, field: string, pairs: [string, string][], email: string, now: number) => [
   ...supersede(db, field, JSON.stringify(pairs.map(([id]) => id))),
   db.prepare(
-    `${INSERT_USER} SELECT 'photo', json_extract(value, '$[0]'), ?2, json_extract(value, '$[1]'), 'user', NULL, '[]', 'accepted', 1, ?3, ?4, NULL
+    `${INSERT_USER} SELECT 'photo', json_extract(value, '$[0]'), ?2, json_extract(value, '$[1]'), 'user', NULL, ?5, 'accepted', 1, ?3, ?4, NULL
      FROM json_each(?1) RETURNING id, subject_id`,
-  ).bind(JSON.stringify(pairs), field, email, now),
+  ).bind(JSON.stringify(pairs), field, email, now, SHIFTED),
 ];
 
 export const bulkApi = new Hono<HEnv>();
@@ -167,7 +169,7 @@ export async function bulkApply(db: D1Database, email: string, role: string, b: 
       stmts.push(
         db.prepare(
           `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, manual, unprompted, confirmed_by, confirmed_at, created_at, updated_at)
-           SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, ?3, ?4, ?5, 0, 'confirmed', ?6, 1, 1, ?7, ?8, ?8, ?8 FROM json_each(?1)`,
+           SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, ?3, ?4, ?5, 0, 'confirmed', ?6, 1, key = 0, ?7, ?8, ?8, ?8 FROM json_each(?1)`,
         ).bind(JSON.stringify(add.map((id) => [newId(now), id])), x, y, w, h, personId, email, now),
       );
     }
