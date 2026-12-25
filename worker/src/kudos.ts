@@ -4,8 +4,8 @@
 // undated photo, an answer) counts for more than saying yes to a suggestion.
 //
 // Counts come from the records themselves, not help_log: help_log only sees answers given in the help feed and trusts
-// the browser's count, while faces.confirmed_by, typed (source user, locked) assertions' created_by, questions.answered_by
-// and ai_answers cover every route (photo view, People, Details, bulk, the feed) and say who did what.
+// the browser's count, while faces.confirmed_by, typed (source user, locked) assertions' created_by, accepted ones'
+// accepted_by, questions.answered_by and ai_answers cover every route (photo view, People, Details, bulk, the feed) and say who did what.
 // Nothing here shows a photo, a caption or a question's text, so hidden and sensitive photos can count.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
@@ -13,7 +13,7 @@ import { stats, tzOf } from "./help";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
-/** In the faces category, a face named from memory counts this many times a yes to a suggestion. */
+/** A face named, or a photo dated or placed, from memory counts this many times a yes to a suggestion. */
 const KNOW = 3;
 const DETECTIVE_WAIT = 30 * DAY;
 
@@ -34,6 +34,9 @@ const FIRST = `NOT EXISTS (SELECT 1 FROM assertions b WHERE b.subject_type = 'ph
  * carry evidence). */
 // "+" keeps the planner off assertions_subject, so it uses 0031's typed-row indexes (D1 has no ANALYZE statistics)
 const TYPED = "+a.subject_type = 'photo' AND a.source = 'user' AND a.locked = 1 AND a.evidence = '[]'";
+/** A suggested date or place a member said yes to (0033): a yes, not knowledge. Not one they typed, counted above. */
+const ACCEPTED = `a.accepted_by IS NOT NULL AND a.field IN ('date_earliest','date_latest','place') AND a.accepted_at >= ?1 AND a.accepted_at < ?2
+  AND NOT (a.source = 'user' AND a.evidence = '[]')`;
 
 /** Display names: the linked person's name, else the part of the email before @. Never the whole email. */
 async function namesOf(db: D1Database) {
@@ -49,20 +52,28 @@ async function tallies(db: D1Database, from: number, to: number) {
       `SELECT confirmed_by AS email, COUNT(*) AS n, SUM(unprompted) AS fresh FROM faces
        WHERE likely(status = 'confirmed') AND confirmed_at >= ?1 AND confirmed_at < ?2 AND confirmed_by IS NOT NULL GROUP BY confirmed_by`, // likely(): faces_confirmed_at, not faces_status
     ).bind(from, to).all<{ email: string; n: number; fresh: number }>(),
-    // one action is one item, however many photos it covered: the rows of one bulk apply share created_by and
-    // created_at, and stand for one photo of theirs (rep), so later edits of that photo don't count again
+    // one action is one item, however many photos it covered: the rows of one bulk apply (or one "Accept all shown")
+    // share who and when, and stand for one photo of theirs (rep), so later edits of that photo, typed or accepted
+    // (both ends of a date accepted one at a time, one end typed and the other accepted), don't count again
     db.prepare(
       `SELECT email, place, COUNT(DISTINCT rep) AS n, COUNT(DISTINCT CASE WHEN fresh THEN rep END) AS fresh FROM (
          SELECT a.created_by AS email, a.field = 'place' AS place, MIN(a.subject_id) AS rep, MAX(${FIRST}) AS fresh
          FROM assertions a WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place')
            AND a.created_at >= ?1 AND a.created_at < ?2 AND a.created_by IS NOT NULL
-         GROUP BY a.created_by, a.field = 'place', a.created_at)
+         GROUP BY a.created_by, a.field = 'place', a.created_at
+         UNION ALL
+         SELECT a.accepted_by, a.field = 'place', MIN(a.subject_id), 0 FROM assertions a WHERE ${ACCEPTED}
+         GROUP BY a.accepted_by, a.field = 'place', a.accepted_at)
        GROUP BY email, place`,
     ).bind(from, to).all<{ email: string; place: number; n: number; fresh: number }>(),
     // the family's totals count photos
     db.prepare(
-      `SELECT a.field = 'place' AS place, COUNT(DISTINCT a.subject_id) AS n FROM assertions a
-       WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place') AND a.created_at >= ?1 AND a.created_at < ?2 GROUP BY a.field = 'place'`,
+      `SELECT place, COUNT(DISTINCT photo) AS n FROM (
+         SELECT a.field = 'place' AS place, a.subject_id AS photo FROM assertions a
+         WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place') AND a.created_at >= ?1 AND a.created_at < ?2
+         UNION ALL
+         SELECT a.field = 'place', a.subject_id FROM assertions a WHERE ${ACCEPTED})
+       GROUP BY place`,
     ).bind(from, to).all<{ place: number; n: number }>(),
     db.prepare(
       `SELECT answered_by AS email, COUNT(*) AS n, MAX(answered_at - created_at) AS wait FROM questions
@@ -109,8 +120,8 @@ export async function familyWeek(db: D1Database, from: number, to = from + WEEK)
     categories: [
       { id: "keeper", title: "Memory keeper", people: top(keeper, (t) => ({ n: keeper(t) }), 1) },
       { id: "faces", title: "Faces named", people: top((t) => t.fresh_faces * KNOW + t.faces - t.fresh_faces, (t) => ({ n: t.faces, fresh: t.fresh_faces })) },
-      { id: "dates", title: "Dates added", people: top((t) => t.dates, (t) => ({ n: t.dates })) },
-      { id: "places", title: "Places added", people: top((t) => t.places, (t) => ({ n: t.places })) },
+      { id: "dates", title: "Dates added", people: top((t) => t.fresh_dates * KNOW + t.dates - t.fresh_dates, (t) => ({ n: t.dates, fresh: t.fresh_dates })) },
+      { id: "places", title: "Places added", people: top((t) => t.fresh_places * KNOW + t.places - t.fresh_places, (t) => ({ n: t.places, fresh: t.fresh_places })) },
       { id: "questions", title: "Questions answered", people: top((t) => t.questions, (t) => ({ n: t.questions })) },
     ].filter((c) => c.people.length),
     solved: solver ? { name: solver.name, days: Math.floor(solver.t.wait / DAY) } : null,

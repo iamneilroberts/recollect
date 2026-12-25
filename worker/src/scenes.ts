@@ -154,8 +154,8 @@ sceneApi.post("/scenes/accept", async (c) => {
       .bind(b.photo_id, field),
     dropPending(db, b.photo_id, field),
     db.prepare(
-      `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at, ref_id)
-       VALUES ('photo', ?, ?, ?, 'user', NULL, ?, 'accepted', 1, ?, ?, ?)`,
+      `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at, ref_id, accepted_by, accepted_at)
+       VALUES ('photo', ?1, ?2, ?3, 'user', NULL, ?4, 'accepted', 1, ?5, ?6, ?7, ?5, ?6)`,
     ).bind(b.photo_id, field, JSON.stringify(value), JSON.stringify(["looks like the same spot as another photo"]), email, Date.now(), ref),
     ...link.stmts,
   ]);
