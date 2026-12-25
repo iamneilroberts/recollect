@@ -4,6 +4,7 @@ import { TodoRow } from "./Review";
 import { loadTodo, type Card } from "./todo";
 import { Blur } from "./Sensitive";
 import { FeedbackLink } from "./Feedback";
+import { HomeGoals } from "./Goals";
 
 type Named = { id: string; name: string; photos: number };
 type HomeData = {
@@ -87,6 +88,8 @@ export function Home() {
       <h3>Waiting for you</h3>
       {cards && cards.length === 0 && <p className="sub">All done. Thank you!</p>}
       {cards && cards.length > 0 && <ul className="todos">{cards.map((c) => <TodoRow key={c.kind} c={c} />)}</ul>}
+
+      <HomeGoals />
 
       <h3>New this week</h3>
       {d && d.recent.length > 0 && (

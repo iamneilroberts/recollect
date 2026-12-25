@@ -11,6 +11,7 @@ import { dropPending, enrichAgent, enrichApi, enrichDetail } from "./enrich";
 import type { Env } from "./env";
 import { faceAgent, faceApi, photoYears, queueFaces } from "./faces";
 import { feedbackAdmin, feedbackApi } from "./feedback";
+import { goalsApi, photoCredits } from "./goals";
 import { groupAgent, groupApi } from "./facegroups";
 import { helpApi } from "./help";
 import { hygieneApi } from "./hygiene";
@@ -133,6 +134,7 @@ app.route("/api/notify", notifyApi);
 app.route("/agent", backupAgent);
 app.route("/api", familyApi);
 app.route("/api", petsApi);
+app.route("/api", goalsApi);
 app.route("/api", commentsApi);
 app.route("/api", shareCommentsApi);
 app.route("/api", restoreApi);
@@ -407,7 +409,7 @@ app.get("/api/photos/:id", async (c) => {
   const years = (await photoYears(c.env.DB, [id])).get(id);
   const starred = await isStarred(c.env.DB, c.get("email"), id);
   const privacy = await privacyOf(c.env.DB, (await frontFlags(c.env.DB, id))!, c.get("email"), c.get("role"));
-  return c.json({ photo, back, suggested_front: backOf, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, starred, privacy, ...(await enrichDetail(c.env.DB, id)) });
+  return c.json({ photo, back, suggested_front: backOf, assertions, faces, year_lo: years?.year_lo ?? null, year_hi: years?.year_hi ?? null, starred, privacy, credits: await photoCredits(c.env.DB, id), ...(await enrichDetail(c.env.DB, id)) });
 });
 
 app.patch("/api/photos/:id", async (c) => {

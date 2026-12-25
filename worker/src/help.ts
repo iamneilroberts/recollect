@@ -20,16 +20,16 @@ const SKIP_MS = 3 * DAY;
 const MAX_QUESTION = 300;
 const MAX_ANSWER = 500;
 
-const FRONT = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL";
+export const FRONT = "p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL";
 /** Photos the help feed and Home's counts show: never hidden (#17) or sensitive (#20) ones. */
 export const VISIBLE = `${FRONT} AND ${notFlagged("p")}`;
 /** Photos a question can be asked or answered about (the photo page): not hidden. */
 const SEEN = `${FRONT} AND ${notHidden("p")}`;
-const LIVE = "a.status NOT IN ('superseded','rejected') AND a.pending = 0";
+export const LIVE = "a.status NOT IN ('superseded','rejected') AND a.pending = 0";
 const lacks = (fields: string) =>
   `NOT EXISTS (SELECT 1 FROM assertions a WHERE a.subject_type = 'photo' AND a.subject_id = p.id AND a.field IN (${fields}) AND ${LIVE})`;
-const NO_DATE = lacks("'date_earliest','date_latest'");
-const NO_PLACE = lacks("'place'");
+export const NO_DATE = lacks("'date_earliest','date_latest'");
+export const NO_PLACE = lacks("'place'");
 const PHOTO = "p.copies_v, p.rotation, p.width, p.height";
 const photoOf = (r: any) => ({ id: r.photo_id ?? r.id, copies_v: r.copies_v, rotation: r.rotation, width: r.width, height: r.height });
 
@@ -95,7 +95,8 @@ helpApi.get("/attention", async (c) => {
 // ---- the help feed ----
 
 type Card = { kind: string; key: string; photo: ReturnType<typeof photoOf> } & Record<string, unknown>;
-type Builder = (db: D1Database, email: string, want: number) => Promise<Card[]>;
+/** batch: only that batch's photos (faces and basics only; a goal's link into the feed). */
+type Builder = (db: D1Database, email: string, want: number, batch?: string) => Promise<Card[]>;
 
 /** Round-robin across lists, so a feed does not ask the same kind of thing many times in a row. */
 function mix<T>(lists: T[][], max: number): T[] {
@@ -108,18 +109,19 @@ function mix<T>(lists: T[][], max: number): T[] {
 const crop = (r: any) => ({ face_id: r.face_id, photo_id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation, x: r.x, y: r.y, w: r.w, h: r.h });
 
 /** Faces: a suggestion to say yes or no to, a group of look-alikes to name at once, or a lone unknown face. */
-const faceCards: Builder = async (db, _email, want) => {
+const faceCards: Builder = async (db, _email, want, batch) => {
+  const inBatch = batch === undefined ? "" : " AND p.batch_id = ?", b = batch === undefined ? [] : [batch];
   const [sugg, unknown] = await Promise.all([
     db.prepare(
       `SELECT f.id AS face_id, f.photo_id, f.x, f.y, f.w, f.h, f.match_score, pe.id AS person_id, pe.display_name, ${PHOTO}
        FROM faces f JOIN photos p ON p.id = f.photo_id JOIN people pe ON pe.id = f.person_id
-       WHERE f.status = 'suggested' AND ${VISIBLE} ORDER BY f.match_score DESC, f.id LIMIT ?`,
-    ).bind(want).all<any>(),
+       WHERE f.status = 'suggested' AND ${VISIBLE}${inBatch} ORDER BY f.match_score DESC, f.id LIMIT ?`,
+    ).bind(...b, want).all<any>(),
     db.prepare(
       `SELECT f.id AS face_id, f.photo_id, f.x, f.y, f.w, f.h, g.group_id, ${PHOTO}
        FROM faces f JOIN photos p ON p.id = f.photo_id LEFT JOIN face_groups g ON g.face_id = f.id
-       WHERE f.status = 'unknown' AND f.manual = 0 AND ${VISIBLE} ORDER BY g.group_id IS NULL, g.group_id, f.id LIMIT 3000`,
-    ).all<any>(),
+       WHERE f.status = 'unknown' AND f.manual = 0 AND ${VISIBLE}${inBatch} ORDER BY g.group_id IS NULL, g.group_id, f.id LIMIT 3000`,
+    ).bind(...b).all<any>(),
   ]);
   const groups = new Map<string, any[]>();
   for (const r of unknown.results) if (r.group_id) groups.set(r.group_id, [...(groups.get(r.group_id) ?? []), r]);
@@ -193,12 +195,12 @@ const GAP = 3; // a run of scans continues across up to this many scans that alr
  * #28: photos missing a date or a place, in runs of neighbouring scans from one batch (likely one event), so one
  * answer fills many. Batches with the most photos missing the field come first.
  */
-const basicsCards: Builder = async (db, _email, want) => {
+const basicsCards: Builder = async (db, _email, want, batch) => {
   const { results } = await db.prepare(
     `SELECT p.id, p.batch_id, p.seq, ${PHOTO}, b.title AS batch_title, ${NO_DATE} AS no_date, ${NO_PLACE} AS no_place
      FROM photos p JOIN batches b ON b.id = p.batch_id
-     WHERE ${VISIBLE} AND (${NO_DATE} OR ${NO_PLACE}) ORDER BY p.batch_id, p.seq LIMIT 5000`,
-  ).all<any>();
+     WHERE ${VISIBLE} AND (${NO_DATE} OR ${NO_PLACE})${batch === undefined ? "" : " AND p.batch_id = ?"} ORDER BY p.batch_id, p.seq LIMIT 5000`,
+  ).bind(...(batch === undefined ? [] : [batch])).all<any>();
   const cards: (Card & { impact: number })[] = [];
   for (const field of ["date", "place"] as const) {
     const byBatch = new Map<string, any[]>();
@@ -226,16 +228,18 @@ const basicsCards: Builder = async (db, _email, want) => {
 
 const BUILDERS: Record<string, Builder> = { questions: questionCards, faces: faceCards, changes: changeCards, basics: basicsCards };
 
-/** GET /api/feed?kind=faces|changes|questions|basics|all: up to 30 cards, minus the ones this person skipped lately. */
+/** GET /api/feed?kind=faces|changes|questions|basics|all[&batch=id]: up to 30 cards, minus the ones this person skipped
+ *  lately. batch (faces and basics only): just that batch's photos. */
 helpApi.get("/feed", async (c) => {
   const db = c.env.DB, email = c.get("email");
-  const kind = c.req.query("kind") ?? "all";
+  const kind = c.req.query("kind") ?? "all", batch = c.req.query("batch");
   if (kind !== "all" && !BUILDERS[kind]) return c.json({ error: "unknown kind" }, 400);
+  if (batch !== undefined && kind !== "faces" && kind !== "basics") return c.json({ error: "batch works with faces or basics" }, 400);
   const { results } = await db.prepare("SELECT key FROM feed_skips WHERE email = ? AND until > ?").bind(email, Date.now()).all<{ key: string }>();
   const skipped = new Set(results.map((r) => r.key));
   const kinds = kind === "all" ? Object.keys(BUILDERS) : [kind];
   const want = 30 + Math.min(skipped.size, 200);
-  const lists = await Promise.all(kinds.map((k) => BUILDERS[k](db, email, want)));
+  const lists = await Promise.all(kinds.map((k) => BUILDERS[k](db, email, want, batch)));
   return c.json({ cards: mix(lists.map((l) => l.filter((x) => !skipped.has(x.key))), 30) });
 });
 

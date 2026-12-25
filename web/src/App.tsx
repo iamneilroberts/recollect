@@ -107,7 +107,7 @@ export function App() {
         </a>
       </header>
       {feed ? (
-        <Feed key={feed[1]} kind={feed[1]} />
+        <Feed key={hash} kind={feed[1]} batch={new URLSearchParams(query).get("batch")} />
       ) : ph ? (
         <PhotoView key={ph[1]} id={decodeURIComponent(ph[1])} review={query.includes("review=1")} />
       ) : pe ? (

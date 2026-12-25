@@ -17,6 +17,7 @@ import { Comments } from "./Comments";
 import { PhotoPets } from "./Pets";
 import { RestoreCard } from "./Restore";
 import { MiniMap, useZoom, ZoomPill } from "./Zoom";
+import { Credits, type Credit } from "./Goals";
 import { NamePicker } from "./Feed";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
@@ -35,7 +36,7 @@ let facesOn = false;
 /** Phones: full screen holds while swiping between photos (each photo mounts its own PhotoView). */
 let fsOn = false;
 
-type M3 = { shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; fixes?: Fix[] };
+type M3 = { shown: Record<string, Shown>; pending: Pending[]; enrich?: Enrich; fixes?: Fix[]; credits?: Credit[] };
 type Loaded = { photo: PhotoDetail; m3: M3 };
 // Photos already fetched (and the natural size of their web image), so a swipe shows the next photo at once
 // instead of a blank "Loading…" page; neighbours are fetched ahead.
@@ -43,8 +44,8 @@ const loaded = new Map<string, Loaded>();
 const natural = new Map<string, { w: number; h: number }>();
 async function fetchPhoto(id: string): Promise<Loaded> {
   // the Worker returns {photo, back, assertions, faces, year_lo, year_hi}; counts live on `photo`
-  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich; auto_fixes?: Fix[]; back?: PhotoDetail["back"]; suggested_front?: PhotoDetail["suggested_front"] }>("GET", `/api/photos/${id}`);
-  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy, back: r.back, suggested_front: r.suggested_front }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich, fixes: r.auto_fixes ?? [] } };
+  const r = await api<{ photo: Omit<PhotoDetail, "faces" | "assertions" | "year_lo" | "year_hi">; faces: PhotoDetail["faces"]; assertions: PhotoDetail["assertions"]; year_lo: number | null; year_hi: number | null; starred?: boolean; privacy?: Privacy; shown?: Record<string, Shown>; pending?: Pending[]; enrich?: Enrich; auto_fixes?: Fix[]; back?: PhotoDetail["back"]; suggested_front?: PhotoDetail["suggested_front"]; credits?: Credit[] }>("GET", `/api/photos/${id}`);
+  const v = { photo: { ...r.photo, faces: r.faces, assertions: r.assertions, year_lo: r.year_lo, year_hi: r.year_hi, starred: !!r.starred, privacy: r.privacy, back: r.back, suggested_front: r.suggested_front }, m3: { shown: r.shown ?? {}, pending: r.pending ?? [], enrich: r.enrich, fixes: r.auto_fixes ?? [], credits: r.credits } };
   loaded.set(id, v);
   return v;
 }
@@ -436,6 +437,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <BackBox id={photo.id} suggestedFront={photo.suggested_front} autoBack={photo.back?.back_auto ? photo.back : null} onChanged={load} />
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
       <CameraLine p={photo} />
+      <Credits credits={m3.credits} />
       <PrivacyBadges privacy={photo.privacy} />
       <AskFamily id={photo.id} onAnswered={load} />
       <details className="card more" ref={more}>

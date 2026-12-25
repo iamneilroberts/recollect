@@ -43,7 +43,7 @@ function useDraft<T>(key: string, init: T): [T, (v: T) => void] {
 }
 const forget = (cardKey: string) => { for (const k of [...drafts.keys()]) if (k.startsWith(cardKey + "|")) drafts.delete(k); };
 
-export function Feed({ kind }: { kind: string }) {
+export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
   const [cards, setCards] = useState<Card[] | null>(null);
   const [done, setDone] = useState<Record<string, string>>({});
   const [session, setSession] = useState(0);
@@ -56,7 +56,7 @@ export function Feed({ kind }: { kind: string }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await api<{ cards: Card[] }>("GET", `/api/feed?kind=${encodeURIComponent(kind)}`);
+      const r = await api<{ cards: Card[] }>("GET", `/api/feed?kind=${encodeURIComponent(kind)}${batch ? `&batch=${encodeURIComponent(batch)}` : ""}`);
       setCards(r.cards);
       setDone({});
       setCur(0);
@@ -65,7 +65,7 @@ export function Feed({ kind }: { kind: string }) {
     } catch (e) {
       setError(`Could not load the feed (${(e as Error).message})`);
     }
-  }, [kind]);
+  }, [kind, batch]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     api<Stats>("GET", `/api/help/stats?tz=${tz()}`).then(setStats).catch(() => {});
