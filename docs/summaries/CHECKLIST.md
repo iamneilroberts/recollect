@@ -42,5 +42,5 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [x] Lane kudos (migration 0031): reviewed, fixed, merged fbf17cd, 0031 applied, Worker 4941487b
 - [x] Lane goals-credits (migration 0032): reviewed, fixed (hidden photos out, no re-set when done, auto-tag link), merged acb941d, 0032 applied, Worker 80bacb90
 - [x] Review each lane (opus), merge --no-ff, D1 backup + dry-run + apply, deploy, push
-- [ ] Neil decides: rewrite history to drop a real first name from commit c95ff3d's message (force-push) or leave it
-- [ ] Follow-up: record who accepts an AI date/place change so credits and leaderboard count it
+- [x] History rewrite (Neil: yes): 3 terms replaced in 67 commits, tree unchanged, force-pushed main dfe206f; backup bundle /media/storage/recollect/recollect-pre-rewrite-2026-12-25.bundle
+- [ ] Lane accept-credit (migration 0033): record who accepts AI values; credits + leaderboard (building)
