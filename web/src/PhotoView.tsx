@@ -146,7 +146,17 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     if (to) goTo(to);
   };
   const touch = useRef<{ x: number; y: number } | null>(null);
-  useKeys({ ArrowRight: () => go(1), ArrowLeft: () => go(-1), "+": () => zoom.zoomBy(1.5), "=": () => zoom.zoomBy(1.5), "-": () => zoom.zoomBy(1 / 1.5), "0": zoom.reset, ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
+  // Y: yes to every face on this photo that has a suggested or auto-tagged name (same as tapping "Yes, <name>" on each)
+  const yesBusy = useRef(false);
+  const yesAll = async () => {
+    const ids = (photo?.faces ?? []).filter((f) => (f.status === "suggested" || f.status === "auto") && f.person_id).map((f) => f.id);
+    if (!ids.length || yesBusy.current) return;
+    yesBusy.current = true;
+    try { await api("POST", "/api/faces/bulk", { action: "confirm", face_ids: ids }); await load(); }
+    catch (e) { setError(`Could not confirm the faces (${(e as Error).message})`); }
+    finally { yesBusy.current = false; }
+  };
+  useKeys({ y: yesAll, ArrowRight: () => go(1), ArrowLeft: () => go(-1), "+": () => zoom.zoomBy(1.5), "=": () => zoom.zoomBy(1.5), "-": () => zoom.zoomBy(1 / 1.5), "0": zoom.reset, ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
 
   useEffect(() => {
     const el = stage.current;
@@ -223,6 +233,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const s = area.w && area.h ? Math.min(area.w / dw, area.h / dh) : 0;
   const faces = photo.faces ?? [];
   const unknown = faces.filter((f) => f.status === "unknown" || f.status === "suggested").length;
+  const named = faces.filter((f) => (f.status === "suggested" || f.status === "auto") && f.person_id).length;
   const ignored = faces.filter((f) => f.status === "ignored").length;
   const visible = faces.filter((f) => showIgnored || f.status !== "ignored");
   const sheetFace = faces.find((f) => f.id === sheetId) ?? null;
@@ -338,7 +349,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           </MiniMap>
         ) : !photo.privacy?.sensitive && (<>
           <span className="zhint">{list.length > 1 && at >= 0 ? "Swipe for next · pinch to zoom" : "Pinch to zoom"}</span>
-          <span className="khint" aria-hidden="true">{list.length > 1 && at >= 0 && <><kbd>←</kbd><kbd>→</kbd> previous / next · </>}<kbd>+</kbd><kbd>−</kbd> zoom · <kbd>0</kbd> fit</span>
+          <span className="khint" aria-hidden="true">{list.length > 1 && at >= 0 && <><kbd>←</kbd><kbd>→</kbd> previous / next · </>}<kbd>+</kbd><kbd>−</kbd> zoom · <kbd>0</kbd> fit{named > 0 && <> · <kbd>Y</kbd> yes to {named === 1 ? "the named face" : `all ${named} named faces`}</>}</span>
         </>)}
         <div className="stagetools">
           <button className="tool fsgo" onClick={enterFs} aria-label="Full screen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg></button>
