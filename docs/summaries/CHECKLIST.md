@@ -39,6 +39,8 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [x] R small gaps (pet dismiss, stale count, redo copies, told backs, tsc) — deployed b2f1a8f, migration 0026, Worker 02797550; scan loop restarted
 
 ## Gamification (2026-12-25, Neil: "build all")
-- [ ] Lane kudos (migration 0031): built 8a87185, reviewed; fixes in progress (ai_answers dedupe, bulk counting, indexes, real-name scrub, merge main)
+- [x] Lane kudos (migration 0031): reviewed, fixed, merged fbf17cd, 0031 applied, Worker 4941487b
 - [x] Lane goals-credits (migration 0032): reviewed, fixed (hidden photos out, no re-set when done, auto-tag link), merged acb941d, 0032 applied, Worker 80bacb90
-- [ ] Review each lane (opus), merge --no-ff, D1 backup + dry-run + apply, deploy, push
+- [x] Review each lane (opus), merge --no-ff, D1 backup + dry-run + apply, deploy, push
+- [ ] Neil decides: rewrite history to drop "Ella" from commit c95ff3d's message (force-push) or leave it
+- [ ] Follow-up: record who accepts an AI date/place change so credits and leaderboard count it
