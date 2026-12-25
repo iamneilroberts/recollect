@@ -853,7 +853,9 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 
 /* in-app feedback: the header link (desktop only; phones use Home or Settings), the admin's review list */
 header .fbhead { font-size:.85rem; }
-@media (max-width:699px) { header .fbhead { display:none; } }
+header .sethead { display:flex; align-items:center; gap:.35rem; font-size:.85rem; color:var(--muted); }
+header .sethead.cur { color:var(--primary); }
+@media (max-width:699px) { header .fbhead, header .sethead { display:none; } }
 .fbrow { border-top:1px solid var(--line); padding:.75rem 0; }
 .fbrow .sub { margin:0; }
 .fbtext { white-space:pre-wrap; margin:.4rem 0; }
