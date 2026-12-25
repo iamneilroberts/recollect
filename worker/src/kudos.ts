@@ -47,28 +47,25 @@ async function namesOf(db: D1Database) {
 }
 
 async function tallies(db: D1Database, from: number, to: number) {
-  const [faces, typed, accepted, photos, asked, ai] = await Promise.all([
+  const [faces, typed, photos, asked, ai] = await Promise.all([
     db.prepare(
       `SELECT confirmed_by AS email, COUNT(*) AS n, SUM(unprompted) AS fresh FROM faces
        WHERE likely(status = 'confirmed') AND confirmed_at >= ?1 AND confirmed_at < ?2 AND confirmed_by IS NOT NULL GROUP BY confirmed_by`, // likely(): faces_confirmed_at, not faces_status
     ).bind(from, to).all<{ email: string; n: number; fresh: number }>(),
-    // one action is one item, however many photos it covered: the rows of one bulk apply share created_by and
-    // created_at, and stand for one photo of theirs (rep), so later edits of that photo don't count again
+    // one action is one item, however many photos it covered: the rows of one bulk apply (or one "Accept all shown")
+    // share who and when, and stand for one photo of theirs (rep), so later edits of that photo, typed or accepted
+    // (both ends of a date accepted one at a time, one end typed and the other accepted), don't count again
     db.prepare(
       `SELECT email, place, COUNT(DISTINCT rep) AS n, COUNT(DISTINCT CASE WHEN fresh THEN rep END) AS fresh FROM (
          SELECT a.created_by AS email, a.field = 'place' AS place, MIN(a.subject_id) AS rep, MAX(${FIRST}) AS fresh
          FROM assertions a WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place')
            AND a.created_at >= ?1 AND a.created_at < ?2 AND a.created_by IS NOT NULL
-         GROUP BY a.created_by, a.field = 'place', a.created_at)
+         GROUP BY a.created_by, a.field = 'place', a.created_at
+         UNION ALL
+         SELECT a.accepted_by, a.field = 'place', MIN(a.subject_id), 0 FROM assertions a WHERE ${ACCEPTED}
+         GROUP BY a.accepted_by, a.field = 'place', a.accepted_at)
        GROUP BY email, place`,
     ).bind(from, to).all<{ email: string; place: number; n: number; fresh: number }>(),
-    // each photo whose suggested date or place a person said yes to is one item, even from "Accept all shown": every
-    // one is a separate yes, there are only as many as the AI suggested, and each counts once (a locked value is not
-    // accepted again)
-    db.prepare(
-      `SELECT a.accepted_by AS email, a.field = 'place' AS place, COUNT(DISTINCT a.subject_id) AS n FROM assertions a
-       WHERE ${ACCEPTED} GROUP BY a.accepted_by, a.field = 'place'`,
-    ).bind(from, to).all<{ email: string; place: number; n: number }>(),
     // the family's totals count photos
     db.prepare(
       `SELECT place, COUNT(DISTINCT photo) AS n FROM (
@@ -91,7 +88,6 @@ async function tallies(db: D1Database, from: number, to: number) {
   const t = (email: string) => { if (!by.has(email)) by.set(email, { ...ZERO }); return by.get(email)!; };
   for (const r of faces.results) Object.assign(t(r.email), { faces: r.n, fresh_faces: r.fresh });
   for (const r of typed.results) Object.assign(t(r.email), r.place ? { places: r.n, fresh_places: r.fresh } : { dates: r.n, fresh_dates: r.fresh });
-  for (const r of accepted.results) t(r.email)[r.place ? "places" : "dates"] += r.n;
   for (const r of [...asked.results, ...ai.results]) { const x = t(r.email); x.questions += r.n; x.wait = Math.max(x.wait, r.wait ?? 0); }
   const photosOf = (place: number) => photos.results.find((r) => r.place === place)?.n ?? 0;
   return { by, dated: photosOf(0), placed: photosOf(1) };

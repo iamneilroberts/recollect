@@ -426,10 +426,13 @@ enrichApi.patch("/photos/:id/fields", async (c) => {
     if (!onlyKeys(b, ["field", "accept"]) || !Number.isInteger(b.accept)) return c.json({ error: "invalid body" }, 400);
     const [r] = await db.batch([
       db.prepare(
-        // the first yes is the one recorded: accepting a locked value again changes nothing
+        // the first yes is the one recorded: accepting a locked value again changes nothing, and a value under another
+        // locked one (a person's) is not accepted at all
         `UPDATE assertions SET locked = 1, status = 'accepted',
            accepted_by = CASE locked WHEN 1 THEN accepted_by ELSE ?4 END, accepted_at = CASE locked WHEN 1 THEN accepted_at ELSE ?5 END
-         WHERE id = ?1 AND subject_type = 'photo' AND subject_id = ?2 AND field = ?3 AND pending = 0 AND status NOT IN ('superseded','rejected')`,
+         WHERE id = ?1 AND subject_type = 'photo' AND subject_id = ?2 AND field = ?3 AND pending = 0 AND status NOT IN ('superseded','rejected')
+           AND NOT EXISTS (SELECT 1 FROM assertions o WHERE o.subject_type = 'photo' AND o.subject_id = ?2 AND o.field = ?3 AND o.id != ?1
+                           AND o.locked = 1 AND o.status NOT IN ('superseded','rejected'))`,
       ).bind(b.accept, id, field, c.get("email"), Date.now()),
       dropPending(db, id, field),
       ...confirmRefsOf(db, [b.accept as number]),
