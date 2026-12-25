@@ -4,7 +4,7 @@ import type { Plugin } from "vite";
 type P = { id: string; batch_id: string; seq: number; back_of: string | null; discarded: boolean; rotation: number; copies_v: number; w: number; h: number; sideways: boolean; ready_at: number; year: number | null; note?: string | null; note_status?: string | null; facts?: any[]; enrich_status?: string | null; enriched_at?: number | null; stale?: boolean; enrichAt?: number;
   back_suggest?: string | null; back_auto?: number; camera?: string | null; taken_at?: string | null; gps_lat?: number | null; gps_lon?: number | null }; // lane K
 type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number; ref?: string | null; vc?: string };
-type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number; sugAt?: number };
+type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number; sugAt?: number; by?: string };
 type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null; egress_pref?: string | null; steward_email?: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; media?: string; priors: any; priors_status: string; created_at: number; parseAt?: number };
 
@@ -72,6 +72,7 @@ export function mockApi(): Plugin {
   addFace("p4", 0.72, 0.5, 0.2, "suggested", "sal", basis(1998, 6));
   addFace("p5", 0.5, 0.35, 0.3, "confirmed", "kat");
   addFace("p5", 0.5, 0.78, 0.18, "confirmed", "ruby");
+  faces[faces.length - 2].by = "kat@example.com"; // goals and credits: Kat named herself on p5
   addFace("p6", 0.35, 0.5, 0.2, "confirmed", "kat");
   addFace("p6", 0.7, 0.5, 0.2, "confirmed", "sal");
   // unknown-face groups (issue #9): face id -> group id, as the homelab would post them
@@ -340,6 +341,27 @@ export function mockApi(): Plugin {
     { photo_id: "p5", from_id: "p2", field: "event", value: "Christmas", label: "Christmas", current: "Holiday", score: 0.84 },
   ];
   const fronts = () => photos.filter((p) => !p.discarded && !p.back_of && !hid.has(p.id));
+  // ---- family goals and credits (mock: a face or a person's value with no `by` was the dev user's) ----
+  const memberName = (email: string) => { const u = users.find((x) => x.email === email); return (u?.person_id && pname(u.person_id)) || email.split("@")[0]; };
+  const creditsOf = (p: P) => {
+    const by = new Map<string, string[]>();
+    const add = (email: string, did: string) => { const d = by.get(email) ?? by.set(email, []).get(email)!; if (!d.includes(did)) d.push(did); };
+    for (const f of faces) if (f.photo_id === p.id && f.status === "confirmed") add(f.by ?? ME, "faces");
+    for (const [field, did] of [["date_earliest", "date"], ["date_latest", "date"], ["place", "place"]]) { const a = best(p, field); if (a?.source === "user") add(ME, did); }
+    return [...by].map(([email, did]) => ({ name: memberName(email), did }));
+  };
+  type Goal = { id: string; batch_id: string; kind: "faces" | "dates" | "places"; created_by: string; created_at: number; done_at: number | null };
+  const goals: Goal[] = [{ id: "g1", batch_id: "b1", kind: "faces", created_by: "kat@example.com", created_at: Date.now() - 2 * 86_400_000, done_at: null }];
+  const goalOut = (g: Goal) => {
+    const b = batches.find((x) => x.id === g.batch_id)!, ps = fronts().filter((p) => p.batch_id === g.batch_id);
+    const fs = faces.filter((f) => ps.some((p) => p.id === f.photo_id) && f.status !== "ignored");
+    const [done, total] = g.kind === "faces" ? [fs.filter((f) => f.status === "confirmed").length, fs.length]
+      : [ps.filter((p) => best(p, g.kind === "dates" ? "date_earliest" : "place") || (g.kind === "dates" && best(p, "date_latest"))).length, ps.length];
+    if (g.done_at === null && total > 0 && done >= total) g.done_at = Date.now();
+    const thanks = g.done_at === null ? null : [...new Set(g.kind === "faces" ? fs.filter((f) => f.status === "confirmed").map((f) => memberName(f.by ?? ME)) : [memberName(ME)])];
+    const title = g.kind === "faces" ? `Name everyone in ${b.title}` : g.kind === "dates" ? `Date every photo in ${b.title}` : `Add a place to every photo in ${b.title}`;
+    return { id: g.id, batch_id: g.batch_id, batch_title: b.title, kind: g.kind, title, done, total, done_at: g.done_at, created_at: g.created_at, created_by: memberName(g.created_by), can_remove: true, thanks };
+  };
   // issue #1 step 5: same print scanned twice? Fixed pairs of existing photos (the Worker works them out from hashes);
   // "keep" hides the other scan, "both" and "different" just drop the pair. Names and dates are not copied in the mock.
   type Dp = { a: string; b: string; titles: [string, string]; scanned: [string, string]; sharper: "a" | "b" | null; reasons: string[] };
@@ -1539,9 +1561,30 @@ export function mockApi(): Plugin {
               }).sort((a, b) => b.batch.missing - a.batch.missing || b.photos.length - a.photos.length),
             };
             if (kind !== "all" && !build[kind]) return send({ error: "unknown kind" }, 400);
+            const bat = url.searchParams.get("batch"); // a goal's link: one batch's faces or basics
+            if (bat !== null && kind !== "faces" && kind !== "basics") return send({ error: "batch works with faces or basics" }, 400);
             const now = Date.now();
-            const lists = (kind === "all" ? Object.keys(build) : [kind]).map((k) => build[k]().filter((c) => !((skips.get(c.key) ?? 0) > now)));
+            const lists = (kind === "all" ? Object.keys(build) : [kind]).map((k) => build[k]().filter((c) => !((skips.get(c.key) ?? 0) > now) && (bat === null || photos.find((p) => p.id === c.photo.id)?.batch_id === bat)));
             return send({ cards: mixed(lists).slice(0, 30) });
+          }
+          if (path === "/api/goals" && m === "GET") {
+            const bid = url.searchParams.get("batch_id");
+            const list = goals.filter((g) => (bid ? g.batch_id === bid : g.done_at === null || g.done_at > Date.now() - 7 * 86_400_000)).map(goalOut);
+            return send({ goals: list.sort((a, b) => Number(a.done_at !== null) - Number(b.done_at !== null)) });
+          }
+          if (path === "/api/goals" && m === "POST") {
+            if (!batches.some((b) => b.id === body.batch_id)) return send({ error: "not found" }, 404);
+            if (!["faces", "dates", "places"].includes(body.kind)) return send({ error: "invalid body" }, 400);
+            if (goals.some((g) => g.batch_id === body.batch_id && g.kind === body.kind && g.done_at === null)) return send({ error: "This batch already has that goal." }, 409);
+            const g: Goal = { id: `g${goals.length + 1}x${Date.now() % 1000}`, batch_id: body.batch_id, kind: body.kind, created_by: ME, created_at: Date.now(), done_at: null };
+            goals.push(g);
+            return send(goalOut(g));
+          }
+          if ((r = path.match(/^\/api\/goals\/(\w+)$/)) && m === "DELETE") {
+            const i = goals.findIndex((g) => g.id === r![1]);
+            if (i < 0) return send({ error: "not found" }, 404);
+            goals.splice(i, 1);
+            return send({ ok: true });
           }
           if (path === "/api/feed/skip" && m === "POST") { skips.set(body.key, Date.now() + 3 * 86_400_000); return send({ ok: true }); }
           const stats = (tz: number) => {
@@ -1591,7 +1634,7 @@ export function mockApi(): Plugin {
           if (!p) return send({ error: "not found" }, 404);
           const bk = photos.find((q) => q.back_of === p.id && !q.discarded);
           const sf = p.back_suggest ? photos.find((q) => q.id === p.back_suggest) : undefined;
-          return send({ privacy: privacyOf(p.id), photo: pub(p), back: bk ? pub(bk) : null, suggested_front: sf ? pub(sf) : null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale }, auto_fixes: fixes.filter((x) => x.photo_id === p.id && !x.reverted_at).map(fixOut) }); // same shape as the Worker
+          return send({ privacy: privacyOf(p.id), photo: pub(p), back: bk ? pub(bk) : null, suggested_front: sf ? pub(sf) : null, assertions: p.facts ?? [], year_lo: p.year, year_hi: p.year, faces: faces.filter((f) => f.photo_id === p.id).map(fview), starred: stars.has(p.id), shown: shownOf(p), pending: pendingOf(p), enrich: { status: p.enrich_status ?? null, enriched_at: p.enriched_at ?? null, stale: !!p.stale }, auto_fixes: fixes.filter((x) => x.photo_id === p.id && !x.reverted_at).map(fixOut), credits: creditsOf(p) }); // same shape as the Worker
         }
         if ((r = path.match(/^\/api\/photos\/(\w+)\/star$/)) && m === "PUT") {
           if (!photos.some((x) => x.id === r![1])) return send({ error: "not found" }, 404);

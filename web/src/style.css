@@ -863,3 +863,16 @@ header .sethead.cur { color:var(--primary); }
 .fbdone { margin:.5rem 0 0; padding-left:1.1rem; color:var(--muted); font-size:.9rem; }
 .syncguide { text-align:left; }
 .syncguide .steps { margin:.5rem 0; }
+
+/* family goals (Home, batch page) and credits on a photo */
+.goals { list-style:none; margin:.4rem 0; padding:0; display:flex; flex-direction:column; gap:.35rem; }
+.goal { display:flex; flex-direction:column; gap:.3rem; padding:.6rem .75rem; background:var(--card); border-radius:10px; }
+.goalcard h3 { margin:0 0 .4rem; }
+.goalcard .goal { background:var(--bg); }
+.goal .sub { margin:0; font-size:.9rem; }
+.goal.done b::before { content:"✓ "; color:var(--ok); }
+.gbar { display:block; height:.6rem; border-radius:999px; background:var(--line); overflow:hidden; }
+.gbar > span { display:block; height:100%; background:var(--ok); border-radius:inherit; }
+.gacts { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1rem; }
+.gacts .linkish { min-height:2.75rem; }
+.credits { font-size:.9rem; }
