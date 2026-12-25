@@ -4,8 +4,8 @@
 // undated photo, an answer) counts for more than saying yes to a suggestion.
 //
 // Counts come from the records themselves, not help_log: help_log only sees answers given in the help feed and trusts
-// the browser's count, while faces.confirmed_by, typed (source user, locked) assertions' created_by, questions.answered_by
-// and ai_answers cover every route (photo view, People, Details, bulk, the feed) and say who did what.
+// the browser's count, while faces.confirmed_by, typed (source user, locked) assertions' created_by, accepted ones'
+// accepted_by, questions.answered_by and ai_answers cover every route (photo view, People, Details, bulk, the feed) and say who did what.
 // Nothing here shows a photo, a caption or a question's text, so hidden and sensitive photos can count.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
@@ -13,7 +13,7 @@ import { stats, tzOf } from "./help";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
-/** In the faces category, a face named from memory counts this many times a yes to a suggestion. */
+/** A face named, or a photo dated or placed, from memory counts this many times a yes to a suggestion. */
 const KNOW = 3;
 const DETECTIVE_WAIT = 30 * DAY;
 
@@ -34,6 +34,9 @@ const FIRST = `NOT EXISTS (SELECT 1 FROM assertions b WHERE b.subject_type = 'ph
  * carry evidence). */
 // "+" keeps the planner off assertions_subject, so it uses 0031's typed-row indexes (D1 has no ANALYZE statistics)
 const TYPED = "+a.subject_type = 'photo' AND a.source = 'user' AND a.locked = 1 AND a.evidence = '[]'";
+/** A suggested date or place a member said yes to (0033): a yes, not knowledge. Not one they typed, counted above. */
+const ACCEPTED = `a.accepted_by IS NOT NULL AND a.field IN ('date_earliest','date_latest','place') AND a.accepted_at >= ?1 AND a.accepted_at < ?2
+  AND NOT (a.source = 'user' AND a.evidence = '[]')`;
 
 /** Display names: the linked person's name, else the part of the email before @. Never the whole email. */
 async function namesOf(db: D1Database) {
@@ -44,7 +47,7 @@ async function namesOf(db: D1Database) {
 }
 
 async function tallies(db: D1Database, from: number, to: number) {
-  const [faces, typed, photos, asked, ai] = await Promise.all([
+  const [faces, typed, accepted, photos, asked, ai] = await Promise.all([
     db.prepare(
       `SELECT confirmed_by AS email, COUNT(*) AS n, SUM(unprompted) AS fresh FROM faces
        WHERE likely(status = 'confirmed') AND confirmed_at >= ?1 AND confirmed_at < ?2 AND confirmed_by IS NOT NULL GROUP BY confirmed_by`, // likely(): faces_confirmed_at, not faces_status
@@ -59,10 +62,21 @@ async function tallies(db: D1Database, from: number, to: number) {
          GROUP BY a.created_by, a.field = 'place', a.created_at)
        GROUP BY email, place`,
     ).bind(from, to).all<{ email: string; place: number; n: number; fresh: number }>(),
+    // each photo whose suggested date or place a person said yes to is one item, even from "Accept all shown": every
+    // one is a separate yes, there are only as many as the AI suggested, and each counts once (a locked value is not
+    // accepted again)
+    db.prepare(
+      `SELECT a.accepted_by AS email, a.field = 'place' AS place, COUNT(DISTINCT a.subject_id) AS n FROM assertions a
+       WHERE ${ACCEPTED} GROUP BY a.accepted_by, a.field = 'place'`,
+    ).bind(from, to).all<{ email: string; place: number; n: number }>(),
     // the family's totals count photos
     db.prepare(
-      `SELECT a.field = 'place' AS place, COUNT(DISTINCT a.subject_id) AS n FROM assertions a
-       WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place') AND a.created_at >= ?1 AND a.created_at < ?2 GROUP BY a.field = 'place'`,
+      `SELECT place, COUNT(DISTINCT photo) AS n FROM (
+         SELECT a.field = 'place' AS place, a.subject_id AS photo FROM assertions a
+         WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place') AND a.created_at >= ?1 AND a.created_at < ?2
+         UNION ALL
+         SELECT a.field = 'place', a.subject_id FROM assertions a WHERE ${ACCEPTED})
+       GROUP BY place`,
     ).bind(from, to).all<{ place: number; n: number }>(),
     db.prepare(
       `SELECT answered_by AS email, COUNT(*) AS n, MAX(answered_at - created_at) AS wait FROM questions
@@ -77,6 +91,7 @@ async function tallies(db: D1Database, from: number, to: number) {
   const t = (email: string) => { if (!by.has(email)) by.set(email, { ...ZERO }); return by.get(email)!; };
   for (const r of faces.results) Object.assign(t(r.email), { faces: r.n, fresh_faces: r.fresh });
   for (const r of typed.results) Object.assign(t(r.email), r.place ? { places: r.n, fresh_places: r.fresh } : { dates: r.n, fresh_dates: r.fresh });
+  for (const r of accepted.results) t(r.email)[r.place ? "places" : "dates"] += r.n;
   for (const r of [...asked.results, ...ai.results]) { const x = t(r.email); x.questions += r.n; x.wait = Math.max(x.wait, r.wait ?? 0); }
   const photosOf = (place: number) => photos.results.find((r) => r.place === place)?.n ?? 0;
   return { by, dated: photosOf(0), placed: photosOf(1) };
@@ -109,8 +124,8 @@ export async function familyWeek(db: D1Database, from: number, to = from + WEEK)
     categories: [
       { id: "keeper", title: "Memory keeper", people: top(keeper, (t) => ({ n: keeper(t) }), 1) },
       { id: "faces", title: "Faces named", people: top((t) => t.fresh_faces * KNOW + t.faces - t.fresh_faces, (t) => ({ n: t.faces, fresh: t.fresh_faces })) },
-      { id: "dates", title: "Dates added", people: top((t) => t.dates, (t) => ({ n: t.dates })) },
-      { id: "places", title: "Places added", people: top((t) => t.places, (t) => ({ n: t.places })) },
+      { id: "dates", title: "Dates added", people: top((t) => t.fresh_dates * KNOW + t.dates - t.fresh_dates, (t) => ({ n: t.dates, fresh: t.fresh_dates })) },
+      { id: "places", title: "Places added", people: top((t) => t.fresh_places * KNOW + t.places - t.fresh_places, (t) => ({ n: t.places, fresh: t.fresh_places })) },
       { id: "questions", title: "Questions answered", people: top((t) => t.questions, (t) => ({ n: t.questions })) },
     ].filter((c) => c.people.length),
     solved: solver ? { name: solver.name, days: Math.floor(solver.t.wait / DAY) } : null,

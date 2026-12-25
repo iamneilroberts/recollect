@@ -108,17 +108,19 @@ goalsApi.delete("/goals/:id", async (c) => {
 type Did = "faces" | "date" | "place";
 
 /**
- * Who did what on a photo, members only: confirmed its faces, or set the date or place it shows. A value from the
- * AI, a batch's description or a camera is no one's; an AI value a person accepted records no one, so it is not
- * credited either. A note's facts are credited to the note's writer. [{name, did}] in order of first credit.
+ * Who did what on a photo, members only: confirmed its faces, or set the date or place it shows. A value a member
+ * typed is theirs, a note's facts are the note's writer's; any other value (the AI's, a batch's description, a
+ * camera's, a visitor's) is the member's who accepted it, and no one's until then. [{name, did}] in order of first credit.
  */
 export async function photoCredits(db: D1Database, photoId: string): Promise<{ name: string; did: Did[] }[]> {
   const shown = (await shownValues(db, [photoId], ["date_earliest", "date_latest", "place"])).get(photoId) ?? {};
-  const ids = Object.values(shown).filter((s) => s.source === "user").map((s) => s.assertion_id);
+  const ids = Object.values(shown).map((s) => s.assertion_id);
+  const typer = "a.source = 'user' AND EXISTS (SELECT 1 FROM users m WHERE m.email = a.created_by)";
   const { results } = await db.prepare(
     `SELECT 'faces' AS did, u.email, ${NAME} AS name FROM faces f ${MEMBER("f.confirmed_by")} WHERE f.photo_id = ?1 AND f.status = 'confirmed'
      UNION ALL
-     SELECT CASE a.field WHEN 'place' THEN 'place' ELSE 'date' END, u.email, ${NAME} FROM assertions a ${MEMBER("a.created_by")}
+     SELECT CASE a.field WHEN 'place' THEN 'place' ELSE 'date' END, u.email, ${NAME} FROM assertions a
+       ${MEMBER(`CASE WHEN ${typer} THEN a.created_by ELSE a.accepted_by END`)}
      WHERE a.id IN (SELECT value FROM json_each(?2))`,
   ).bind(photoId, JSON.stringify(ids)).all<{ did: Did; email: string; name: string }>();
   const by = new Map<string, { name: string; did: Did[] }>();

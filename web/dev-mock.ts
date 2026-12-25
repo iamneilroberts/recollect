@@ -347,7 +347,7 @@ export function mockApi(): Plugin {
     const by = new Map<string, string[]>();
     const add = (email: string, did: string) => { const d = by.get(email) ?? by.set(email, []).get(email)!; if (!d.includes(did)) d.push(did); };
     for (const f of faces) if (f.photo_id === p.id && f.status === "confirmed") add(f.by ?? ME, "faces");
-    for (const [field, did] of [["date_earliest", "date"], ["date_latest", "date"], ["place", "place"]]) { const a = best(p, field); if (a?.source === "user") add(ME, did); }
+    for (const [field, did] of [["date_earliest", "date"], ["date_latest", "date"], ["place", "place"]]) { const a = best(p, field); if (a?.source === "user" || a?.locked) add(ME, did); } // locked AI value: the dev user accepted it
     return [...by].map(([email, did]) => ({ name: memberName(email), did }));
   };
   type Goal = { id: string; batch_id: string; kind: "faces" | "dates" | "places"; created_by: string; created_at: number; done_at: number | null };
@@ -1617,8 +1617,8 @@ export function mockApi(): Plugin {
                 categories: [
                   { id: "keeper", title: "Memory keeper", people: [{ name: kat, n: 21 }] },
                   { id: "faces", title: "Faces named", people: [{ name: kat, n: 30, fresh: 12 }, { name: me, n: 15 + mine, fresh: 2 }, { name: sal, n: 3, fresh: 3 }] },
-                  { id: "dates", title: "Dates added", people: [{ name: kat, n: 4 }, { name: sal, n: 2 }] },
-                  { id: "places", title: "Places added", people: [{ name: sal, n: 3 }] },
+                  { id: "dates", title: "Dates added", people: [{ name: kat, n: 4, fresh: 2 }, { name: sal, n: 2, fresh: 0 }] },
+                  { id: "places", title: "Places added", people: [{ name: sal, n: 3, fresh: 1 }] },
                   { id: "questions", title: "Questions answered", people: [{ name: kat, n: 2 }, { name: me, n: 1 }] },
                 ],
                 solved: { name: kat, days: 45 },

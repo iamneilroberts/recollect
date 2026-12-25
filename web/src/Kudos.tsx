@@ -18,8 +18,8 @@ export const tz = () => new Date().getTimezoneOffset();
 const WHAT: Record<string, (h: Helper) => string> = {
   keeper: (h) => `${plural(h.n, "thing")} from memory`,
   faces: (h) => `${plural(h.n, "face")}${h.fresh ? ` · ${h.fresh} from memory` : ""}`,
-  dates: (h) => plural(h.n, "date"), // one date given to many photos at once is one
-  places: (h) => plural(h.n, "place"),
+  dates: (h) => `${plural(h.n, "date")}${h.fresh ? ` · ${h.fresh} from memory` : ""}`, // one date given to many photos at once is one
+  places: (h) => `${plural(h.n, "place")}${h.fresh ? ` · ${h.fresh} from memory` : ""}`,
   questions: (h) => plural(h.n, "question"),
 };
 

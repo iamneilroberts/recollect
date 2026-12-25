@@ -62,6 +62,10 @@ const aiFact = (photo: string, field: string, value: unknown, at = 0) =>
   E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, pending, created_at) VALUES ('photo', ?, ?, ?, 'claude', 'proposed', 0, 0, ?)")
     .bind(photo, field, JSON.stringify(value), at).run();
 
+const pendingFact = (photo: string, field: string, value: unknown) =>
+  E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, pending, created_at) VALUES ('photo', ?, ?, ?, 'claude', 'proposed', 0, 1, 0)")
+    .bind(photo, field, JSON.stringify(value)).run();
+
 describe("the family's week", () => {
   it("starts on Monday in the family's time zone", () => {
     // Friday 25 Dec 2026, UTC: the week began Monday 21 Dec
@@ -108,9 +112,35 @@ describe("the family's week", () => {
     expect((await post("/api/photos/bulk", { photo_ids: [guessed], place: { name: "Lake house", city: null, state: null, country: null } }, SAL)).status).toBe(200);
     const w = (await kudos()).week;
     expect(w.totals).toMatchObject({ dates: 5, places: 1 }); // the family's totals count photos
-    expect(cat(w, "dates")).toEqual([{ name: "kat", n: 2 }, { name: "sal", n: 1 }]);
-    expect(cat(w, "places")).toEqual([{ name: "sal", n: 1 }]);
+    expect(cat(w, "dates")).toEqual([{ name: "kat", n: 2, fresh: 2 }, { name: "sal", n: 1, fresh: 0 }]);
+    expect(cat(w, "places")).toEqual([{ name: "sal", n: 1, fresh: 1 }]);
     expect(cat(w, "keeper")).toEqual([{ name: "kat", n: 2 }]); // Sal's place was a first too: 1
+  });
+
+  it("records who accepted a suggested value and when, and only the first yes", async () => {
+    const p = await mkPhoto();
+    await pendingFact(p, "date_earliest", "1970-01-01");
+    const { id } = await E.DB.prepare("SELECT id FROM assertions WHERE subject_id = ?").bind(p).first();
+    const before = Date.now();
+    expect((await post("/api/changes", { assertion_ids: [id], action: "accept" }, KAT)).status).toBe(200);
+    expect((await send("PATCH", `/api/photos/${p}/fields`, { field: "date_earliest", accept: id }, SAL)).status).toBe(200);
+    const a = await E.DB.prepare("SELECT accepted_by, accepted_at, source, created_by FROM assertions WHERE id = ?").bind(id).first();
+    expect(a).toMatchObject({ accepted_by: KAT, source: "claude", created_by: null });
+    expect(a.accepted_at).toBeGreaterThanOrEqual(before);
+  });
+
+  it("an accepted suggestion counts once per photo, never from memory, and a third of a date typed from memory", async () => {
+    const guessed = [await mkPhoto(), await mkPhoto()], undated = await mkPhoto();
+    for (const p of guessed) { await pendingFact(p, "date_earliest", "1970-01-01"); await pendingFact(p, "date_latest", "1970-12-31"); }
+    const ids = (await E.DB.prepare("SELECT id FROM assertions").all()).results.map((r: any) => r.id);
+    // Kat: "Accept all shown" on two photos' dates, one yes each
+    expect((await post("/api/changes", { assertion_ids: ids, action: "accept" }, KAT)).status).toBe(200);
+    // Sal: dates an undated photo from memory, which outweighs Kat's two yeses
+    expect((await send("PATCH", `/api/photos/${undated}/fields`, { field: "date_earliest", value: "1964-01-01" }, SAL)).status).toBe(200);
+    const w = (await kudos()).week;
+    expect(w.totals.dates).toBe(3);
+    expect(cat(w, "dates")).toEqual([{ name: "sal", n: 1, fresh: 1 }, { name: "kat", n: 2, fresh: 0 }]);
+    expect(cat(w, "keeper")).toEqual([{ name: "sal", n: 1 }]);
   });
 
   it("one bulk action earns one item from memory, and a date shift is not a date added", async () => {

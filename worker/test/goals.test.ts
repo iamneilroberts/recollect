@@ -132,11 +132,32 @@ describe("credits", () => {
     expect((await get(`/api/photos/${p}`)).credits).toEqual([{ name: "Kat", did: ["faces", "date"] }, { name: "ella.r", did: ["faces", "place"] }]);
   });
 
-  it("does not credit the AI, a batch's description, an accepted AI value, or someone who is not a member", async () => {
+  it("credits the member who accepted the date or place the photo shows, on its ✓ or on Changes", async () => {
+    const p = await mkPhoto();
+    await date(p); // AI
+    await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, pending, created_at) VALUES ('photo', ?, 'place', ?, 'claude', 'proposed', 0, 1, 0)")
+      .bind(p, JSON.stringify({ name: "Lake Morton" })).run();
+    const id = async (field: string) => ((await E.DB.prepare("SELECT id FROM assertions WHERE field = ?").bind(field).first()) as any).id;
+    for (const field of ["date_earliest", "date_latest"])
+      expect((await send("PATCH", `/api/photos/${p}/fields`, { field, accept: await id(field) }, KAT)).status).toBe(200);
+    expect((await send("POST", "/api/changes", { assertion_ids: [await id("place")], action: "accept" }, ELLA)).status).toBe(200);
+    expect((await get(`/api/photos/${p}`)).credits).toEqual([{ name: "Kat", did: ["date"] }, { name: "ella.r", did: ["place"] }]);
+  });
+
+  it("a value a member typed stays theirs when someone else accepts it", async () => {
+    const p = await mkPhoto();
+    await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, evidence, status, locked, created_by, created_at) VALUES ('photo', ?, 'place', ?, 'user', '[]', 'proposed', 0, ?, 0)")
+      .bind(p, JSON.stringify({ name: "Home" }), KAT).run(); // read from Kat's note, not yet confirmed
+    const { id } = (await E.DB.prepare("SELECT id FROM assertions").first()) as any;
+    expect((await send("PATCH", `/api/photos/${p}/fields`, { field: "place", accept: id }, ELLA)).status).toBe(200);
+    expect((await get(`/api/photos/${p}`)).credits).toEqual([{ name: "Kat", did: ["place"] }]);
+  });
+
+  it("does not credit the AI, a batch's description, an AI value no one recorded accepting, or someone who is not a member", async () => {
     const p = await mkPhoto();
     await date(p); // AI
     await fact(p, "place", { name: "Home" }, null, "batch_context");
-    await E.DB.prepare("UPDATE assertions SET locked = 1 WHERE field = 'date_earliest'").run(); // accepted: no one recorded
+    await E.DB.prepare("UPDATE assertions SET locked = 1 WHERE field = 'date_earliest'").run(); // accepted before 0033: no one recorded
     await mkFace(p, "confirmed", "visitor@example.com");
     expect((await get(`/api/photos/${p}`)).credits).toEqual([]);
   });
