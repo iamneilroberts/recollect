@@ -71,4 +71,5 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] list-caps: Explore facets + Year lists cap at 20 with + N more — reviewed, fixed, merged 7e7d876, Worker f9ef11fa
 - [x] person-viewall: See all photos link on person page + header fits at mid widths — merged 1c9c1d8, Worker f9ef11fa
 - [x] home-requests: Home notices panel then link + count; bulk allow / dismiss; Allow refuses after a later "never"; admins see only their own on Home — reviewed, fixed, merged f5985b4, Worker 680b18b6
-- [ ] UI review 2026-12-26 (docs/summaries/ui-review-2026-12-26.md): Neil picks which of the 25 to build
+- [ ] ui-cleanup lane: UI review items 1, 2, 3, 4, 6 (Allow / Decline), 7, 9, 18, 20, 21; #1 #2 visible to admins + anyone who has scanned — build, opus review, merge, deploy
+- [ ] Then: Neil picks from remaining UI review items 5, 8, 10–17, 19, 22–25
