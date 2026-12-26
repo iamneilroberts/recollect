@@ -75,6 +75,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [showFaces, setShowFacesState] = useState(facesOn);
   const setShowFaces = (v: boolean) => { facesOn = v; setShowFacesState(v); };
   const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [full, setFull] = useState(false); // phones: the details sheet pulled up over the photo
@@ -267,6 +268,36 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const chipText = (f: Face) =>
     f.status === "confirmed" ? `${f.person_name} ✓` : f.status === "suggested" ? `${f.person_name ?? "Someone"}?` : f.status === "auto" ? `${f.person_name} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
 
+  // Save one photo with its caption and date embedded: share sheet where files can be shared (iPhone: Save Image), else a download
+  const download = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const r = await fetch(`/img/original/${photo.id}`);
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.state === "pending" || /waiting/.test(j.error ?? "") ? "Asked the people in this photo; you can download it once they allow it." : j.error ?? `HTTP ${r.status}`);
+      }
+      const blob = await r.blob();
+      const ext = { "image/jpeg": "jpg", "image/png": "png", "image/tiff": "tif", "image/webp": "webp" }[blob.type] ?? "jpg";
+      const when = photo.taken_at?.slice(0, 10) ?? photo.year_lo ?? "undated";
+      const file = new File([blob], `recollect-${when}-${photo.id}.${ext}`, { type: blob.type });
+      if (navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); } catch (e) { if ((e as Error).name !== "AbortError") throw e; }
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(file);
+        a.download = file.name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <main className={"page photo" + (fs ? " fs" : "")}>
       <p className="topline">
@@ -284,6 +315,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         </button>
         <button className="ptool" onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill={photo.starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z" /></svg>
+        </button>
+        <button className="ptool" onClick={download} disabled={saving} aria-label={saving ? "Preparing download" : "Download this photo"}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
         </button>
         <button className="ptool" aria-label="More: rotate, adjust, restore, move, albums, sharing, hide"
           onClick={() => { setFull(true); if (more.current) { more.current.open = true; requestAnimationFrame(() => more.current?.scrollIntoView({ block: "start" })); } }}>
@@ -456,6 +490,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         >
           ↻ Rotate
         </button>
+        <button className="big" onClick={download} disabled={saving}>{saving ? "Preparing…" : "⬇ Download"}</button>
         {note && <p className="note">{note}</p>}
         <RestoreCard id={photo.id} rotation={rot} copiesV={photo.copies_v} sensitive={photo.privacy?.sensitive} onChanged={load} />
         <h4>Move this photo to another batch</h4>

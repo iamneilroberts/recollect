@@ -980,7 +980,7 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/img\/(thumb|web|original)\/(\w+)$/))) { // the original is drawn faded, like an untouched scan
           const p = photos.find((x) => x.id === r![2]);
           if (!p) return send({ error: "not found" }, 404);
-          res.setHeader("content-type", "image/svg+xml");
+          res.setHeader("content-type", r[1] === "original" && url.searchParams.get("view") !== "1" ? "image/jpeg" : "image/svg+xml");
           return res.end(keptOf.has(p.id) && r[1] !== "original" ? restoredSvg(p, r[1]) : svg(p, r[1]));
         }
         // ---- #7 restoration ----
