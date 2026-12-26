@@ -24,6 +24,10 @@ export function mockApi(): Plugin {
   type Rs = { id: string; photo_id: string; status: string; request: { fixes: string[]; base: string; adjust?: Record<string, number> }; at: number };
   const restorations: Rs[] = [];
   const keptOf = new Map<string, string>(); // photo id -> kept restoration id
+  // "Adjust photo": each photo's edits, newest last; the mock "homelab" makes the edited copies 3 s after a save
+  type Ed = { id: string; kind: "edit" | "revert"; params: any; base: string; reverts_to: string | null; by: string; created_at: number };
+  const photoEdits = new Map<string, Ed[]>();
+  let adjustByPeople = false; // the admin switch "Let people in a photo adjust it"
   const isBw = (id: string) => Number(id.slice(1)) % 3 === 0;
   let myPerson: string | null = null;
   let fn = 0;
@@ -1108,6 +1112,71 @@ export function mockApi(): Plugin {
           if (!k) return send({ error: "not found" }, 404);
           k.off = true;
           return send({ ok: true });
+        }
+        // ---- "Adjust photo" (Adjust.tsx). Dev only: p5 is drawn with a strong magenta cast, like a 2000s print; its edited
+        // copies are drawn without the cast and cropped. ?as=scanner is treated as Kat (confirmed in p1 and p5), ?as=member as
+        // a member in none, plain / as the admin. Members can adjust only after the admin switch is on (Admin page).
+        {
+          const asP = new URL(String(req.headers.referer ?? "http://x/"), "http://x").searchParams.get("as");
+          const cur = (pid: string) => { const l = photoEdits.get(pid) ?? []; const e = l[l.length - 1]; return e?.params ? e : null; };
+          const baked = (pid: string) => { const e = cur(pid); return !!e && Date.now() - e.created_at > 3000; };
+          const castSvg = (p: P, kind: string, edited: boolean) => {
+            let s = svg(p, kind);
+            if (p.id === "p5") s = s.replace(/fill="hsl\([^"]+\)"/, 'fill="#e2ddd5"');
+            if (p.id === "p5" && !edited) s = s.replace(/(<svg[^>]*>)/, '$1<filter id="cast"><feColorMatrix type="matrix" values="1.12 0 0 0 0.02  0 0.72 0 0 0  0 0 1.04 0 0.02  0 0 0 1 0"/></filter><g filter="url(#cast)">').replace("</svg>", "</g></svg>");
+            const c = edited ? cur(p.id)?.params?.crop : null;
+            if (!c) return s;
+            const [, W, H] = s.match(/<svg[^>]*width="([\d.]+)" height="([\d.]+)"/)!.map(Number);
+            return s.replace(/width="[\d.]+" height="[\d.]+" viewBox="[^"]+"/, `width="${c.w * W}" height="${c.h * H}" viewBox="${c.x * W} ${c.y * H} ${c.w * W} ${c.h * H}"`);
+          };
+          if ((r = path.match(/^\/img\/(thumb|web)\/(p5|\w+)$/)) && (r[2] === "p5" || baked(r[2]))) {
+            const p = photos.find((x) => x.id === r![2]);
+            if (p) { res.setHeader("content-type", "image/svg+xml"); return res.end(castSvg(p, r[1], baked(p.id) && url.searchParams.get("base") !== "1")); }
+          }
+          if ((r = path.match(/^\/img\/edit\/(\w+)\/full$/))) {
+            const p = photos.find((x) => x.id === r![1]);
+            if (!p || !baked(p.id)) return send({ error: "not found" }, 404);
+            const st = sens.has(p.id) ? "blocked" : egress(p.id, { share_id: null, purpose: "download", by: ME });
+            if (st !== "allowed") return send({ error: st === "blocked" ? "someone in this photo does not allow it to leave" : "waiting for someone in this photo to allow it", state: st }, 403);
+            res.setHeader("content-type", "image/svg+xml");
+            return res.end(castSvg(p, "original", true));
+          }
+          const isAdmin = asP !== "scanner" && asP !== "member";
+          if (path === "/api/adjust-setting") {
+            if (m === "PUT") { if (!isAdmin) return send({ error: "forbidden" }, 403); adjustByPeople = !!body.by_people; }
+            return send({ by_people: adjustByPeople });
+          }
+          if ((r = path.match(/^\/api\/photos\/(\w+)\/edits(\/revert)?$/))) {
+            const p = photos.find((x) => x.id === r![1]);
+            if (!p) return send({ error: "not found" }, 404);
+            const kat = faces.some((f) => f.photo_id === p.id && f.person_id === "kat" && f.status === "confirmed");
+            const can = !sens.has(p.id) && !hid.has(p.id) && !p.discarded && (isAdmin || (adjustByPeople && asP === "scanner" && kat));
+            const confirmed = faces.filter((f) => f.photo_id === p.id && f.status === "confirmed").map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, name: pname(f.person_id) }));
+            const cuts = (c: any) => c && !isAdmin ? confirmed.filter((f) => f.x < c.x - 0.002 || f.y < c.y - 0.002 || f.x + f.w > c.x + c.w + 0.002 || f.y + f.h > c.y + c.h + 0.002) : [];
+            const list = photoEdits.get(p.id) ?? photoEdits.set(p.id, []).get(p.id)!;
+            const by = asP === "scanner" ? "Kat" : "Neil";
+            if (m === "GET") {
+              const c = cur(p.id);
+              return send({ can_edit: can, why_not: can ? null : "Only the people in this photo and admins can edit it.", crop_guard: !isAdmin, faces: can ? confirmed : [], current: c, bake: c ? (baked(p.id) ? "ready" : "baking") : null,
+                copies_v: p.copies_v + (baked(p.id) ? 1 : 0), edited: baked(p.id), history: [...list].reverse() });
+            }
+            if (!can) return send({ error: "Only the people in this photo and admins can edit it." }, 403);
+            const crop = r[2] ? list.find((e) => e.id === body.to)?.params?.crop : body.params?.crop;
+            if (JSON.stringify(crop) !== JSON.stringify(cur(p.id)?.params?.crop) && cuts(crop).length) return send({ error: `This crop would cut out ${cuts(crop).map((f) => f.name).join(" and ")}. Ask an admin if it should.` }, 400);
+            if (list.filter((e) => e.by === by && Date.now() - e.created_at < 3600000).length >= 20) return send({ error: "That's 20 changes to this photo in an hour; try again later." }, 429);
+            const id = `ed${Date.now()}`;
+            if (r[2]) {
+              const to = body.to ? list.find((e) => e.id === body.to) : null;
+              if (body.to && !to) return send({ error: "not found" }, 404);
+              list.push({ id, kind: "revert", params: to?.params ?? null, base: "enhanced", reverts_to: to?.id ?? null, by, created_at: Date.now() });
+            } else {
+              const params = { ...(body.params?.adjust && Object.keys(body.params.adjust).length ? { adjust: body.params.adjust } : {}), ...(body.params?.crop ? { crop: body.params.crop } : {}) };
+              if (!Object.keys(params).length) return send({ error: "Nothing to save: use Back to the original to undo every change." }, 400);
+              list.push({ id, kind: "edit", params, base: body.base ?? "enhanced", reverts_to: null, by, created_at: Date.now() });
+            }
+            p.copies_v++;
+            return send({ id, bake: cur(p.id) ? "baking" : null });
+          }
         }
         if ((r = path.match(/^\/img\/(thumb|web|original)\/(\w+)$/))) { // the original is drawn faded, like an untouched scan
           const p = photos.find((x) => x.id === r![2]);

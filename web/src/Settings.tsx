@@ -3,6 +3,7 @@ import { api, scans, setAdminTools, useMe, type ImgInfo, type ListMeta, type Pri
 import { PhotoGrid } from "./Details";
 import { StationKeys } from "./Station";
 import { FeedbackAdmin, FeedbackLink } from "./Feedback";
+import { AdjustSwitch } from "./Adjust";
 import { ThemeSetting } from "./Theme";
 import { InviteButton, JoinRequests } from "./Join";
 import { refreshUnread } from "./Activity";
@@ -244,6 +245,7 @@ export function Admin() {
         <>
           <JoinRequests people={people} onChange={load} />
           <FeedbackAdmin />
+          <AdjustSwitch />
           <section className="card">
             <h3>People with access ({users.length})</h3>
             {users.map((u) => (

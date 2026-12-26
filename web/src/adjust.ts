@@ -4,19 +4,23 @@
 
 export const SLIDERS = ["brightness", "contrast", "warmth", "saturation", "shadows", "highlights"] as const;
 export type Slider = (typeof SLIDERS)[number];
+/** The photo editor (Adjust.tsx) has tint too; a restoration does not. */
+export const EDIT_SLIDERS = ["brightness", "contrast", "saturation", "warmth", "tint", "shadows", "highlights"] as const;
+export type EditSlider = (typeof EDIT_SLIDERS)[number];
 /** Each slider runs from -100 to 100; 0 (or missing) leaves the picture alone. */
-export type Adjust = Partial<Record<Slider, number>>;
+export type Adjust = Partial<Record<EditSlider, number>>;
 
 const GAMMA = 2.2;
 const WARM_R = 0.25, WARM_B = 0.25;  // warmth 100: red x1.25, blue x0.75 in linear light (a white balance shift)
+const TINT = 1;                      // tint 100 (magenta): green x0.5; -100 (green): green x2, in linear light (one stop, like brightness)
 const LUM_R = 0.2126, LUM_G = 0.7152, LUM_B = 0.0722;
 
 /**
  * Builds the adjustment for one set of slider values; call it per pixel with 0..255 values.
  *
  * 1. Per channel, in linear light (sRGB values to the power 2.2): brightness multiplies by 2^(b/100) (one stop at most),
- *    warmth multiplies red by 1 + 0.25w and blue by 1 - 0.25w; clipped at white, back to 2.2 gamma. Done as a
- *    256-entry table per channel.
+ *    warmth multiplies red by 1 + 0.25w and blue by 1 - 0.25w, tint multiplies green by 2^-t; clipped at white,
+ *    back to 2.2 gamma. Done as a 256-entry table per channel.
  * 2. On the lightness Y (Rec. 709 weights), each curve keeps 0 and 1 fixed and never reverses (s, h, c are value/100):
  *    shadows    Y += s * k * Y(1-Y)^2   (k 1.5 lifting, 0.9 deepening)
  *    highlights Y += h * k * Y^2(1-Y)   (k 1.5 toning down, 0.9 brightening)
@@ -26,9 +30,9 @@ const LUM_R = 0.2126, LUM_G = 0.7152, LUM_B = 0.0722;
  * 4. Clipped to 0..1 and rounded to 0..255, written to out[i..i+2].
  */
 export function makeAdjuster(p: Adjust) {
-  const t = (k: Slider) => Math.max(-100, Math.min(100, p[k] ?? 0)) / 100;
+  const t = (k: EditSlider) => Math.max(-100, Math.min(100, p[k] ?? 0)) / 100;
   const ex = 2 ** t("brightness"), w = t("warmth");
-  const gains = [ex * (1 + WARM_R * w), ex, ex * (1 - WARM_B * w)];
+  const gains = [ex * (1 + WARM_R * w), ex * 2 ** (-TINT * t("tint")), ex * (1 - WARM_B * w)];
   const lut = gains.map((g) => {
     const a = new Float64Array(256);
     for (let v = 0; v < 256; v++) a[v] = Math.min(1, (v / 255) ** GAMMA * g) ** (1 / GAMMA);
@@ -68,4 +72,53 @@ export function adjustPixel(rgb: [number, number, number], p: Adjust) {
 }
 
 /** Only the sliders moved off 0, so an untouched panel sends nothing. */
-export const moved = (p: Adjust): Adjust => Object.fromEntries(SLIDERS.filter((k) => p[k]).map((k) => [k, p[k]]));
+export const moved = (p: Adjust): Adjust => Object.fromEntries(EDIT_SLIDERS.filter((k) => p[k]).map((k) => [k, p[k]]));
+
+const clampS = (v: number) => Math.round(Math.max(-100, Math.min(100, v)));
+
+/**
+ * Auto-adjust: slider values (never pixels) that take out a color cast and set the levels, from RGBA pixels (a preview).
+ * 1. Color: in linear light, the per-channel means of the midtones (gray world) and of the brightest 2% (white patch),
+ *    combined as a geometric mean, give a gain per channel that makes both neutral. Those gains become brightness,
+ *    warmth (red against blue) and tint (green against both), within the sliders' range.
+ * 2. Levels: with that color, the lightness at the 0.5th and 99.5th percentiles: brightness puts the top near 0.96
+ *    (at most a stop either way), shadows lift a dark middle, and a raised black point gets mild contrast.
+ */
+export function autoAdjust(px: ArrayLike<number>): Adjust {
+  const lin = Array.from({ length: 256 }, (_, v) => (v / 255) ** GAMMA);
+  const n = px.length / 4, step = Math.max(1, Math.floor(n / 40000));
+  const mid = [0, 0, 0], ys: { y: number; i: number }[] = [];
+  let m = 0;
+  for (let k = 0; k < n; k += step) {
+    const i = k * 4, r = px[i], g = px[i + 1], b = px[i + 2];
+    if (Math.max(r, g, b) >= 250 || Math.max(r, g, b) <= 5) continue; // clipped: says nothing about the cast
+    const y = LUM_R * lin[r] + LUM_G * lin[g] + LUM_B * lin[b];
+    ys.push({ y, i });
+    if (y > 0.02 && y < 0.8) { mid[0] += lin[r]; mid[1] += lin[g]; mid[2] += lin[b]; m++; }
+  }
+  if (ys.length < 50) return {};
+  ys.sort((a, b) => a.y - b.y);
+  const top = ys.slice(Math.floor(ys.length * 0.98)), hi = [0, 0, 0];
+  for (const { i } of top) for (let c = 0; c < 3; c++) hi[c] += lin[px[i + c]];
+  const avg = (v: number[]) => (v[0] + v[1] + v[2]) / 3;
+  const gain = [0, 1, 2].map((c) => Math.sqrt((m ? avg(mid) / Math.max(mid[c], 1e-6) : 1) * (avg(hi) / Math.max(hi[c], 1e-6))));
+  const ex = (gain[0] + gain[2]) / 2;
+  const color: Adjust = {
+    warmth: clampS(((gain[0] - gain[2]) / (WARM_R * (gain[0] + gain[2]))) * 100),
+    tint: clampS((-Math.log2(gain[1] / ex) / TINT) * 100),
+    brightness: clampS(Math.log2(ex) * 100),
+  };
+  // levels, measured on the color-corrected pixels
+  const f = makeAdjuster(color), o = [0, 0, 0];
+  const ls = ys.map(({ i }) => { f(px[i], px[i + 1], px[i + 2], o, 0); return (LUM_R * o[0] + LUM_G * o[1] + LUM_B * o[2]) / 255; }).sort((a, b) => a - b);
+  const q = (p: number) => ls[Math.min(ls.length - 1, Math.floor(ls.length * p))];
+  const top99 = Math.max(q(0.995), 0.05), median = q(0.5), black = q(0.005);
+  const lift = Math.max(-1, Math.min(1, Math.log2((0.96 / top99) ** GAMMA)));   // stops
+  const b = clampS((color.brightness ?? 0) + lift * 100);
+  const after = (v: number) => Math.min(1, v * 2 ** ((b - (color.brightness ?? 0)) / 100 / GAMMA));
+  return moved({
+    ...color, brightness: b,
+    shadows: clampS(Math.max(0, (0.4 - after(median)) * 120)),
+    contrast: clampS(Math.min(25, Math.max(0, after(black) - 0.02) * 250)),
+  });
+}

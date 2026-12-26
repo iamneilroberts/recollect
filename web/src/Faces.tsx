@@ -25,7 +25,7 @@ export function FaceCrop({ crop, className }: { crop: Crop; className?: string }
       <Blur on={crop.sensitive}>
       <span className="fc-in" style={{ transform: `rotate(${crop.rotation}deg)` }}>
         <img
-          src={`/img/web/${crop.photo_id}?v=${crop.copies_v ?? 1}`}
+          src={`/img/web/${crop.photo_id}?v=${crop.copies_v ?? 1}&base=1`}
           style={pos}
           alt=""
           loading="lazy"

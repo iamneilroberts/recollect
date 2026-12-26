@@ -11,6 +11,7 @@ import { photoYears } from "./faces";
 import { addSuggestion, MAX_OPEN_SUGGESTIONS, MAX_SUGGESTION, openSuggestions, requestTakedown } from "./galleries";
 import { addVisitorComment, cleanName, cleanText, liveComments, MAX_LIVE_COMMENTS, MAX_VISITOR_NAME, MAX_VISITOR_TEXT } from "./sharecomments";
 import { originalResponse } from "./viewing";
+import { editedKey } from "./adjust";
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -197,7 +198,7 @@ publicShares.get("/:token/img/:kind/:id", async (c) => {
   if (!(await inTarget(db, s.target_type, s.target_id, id))) return notFound(c);
   const state = (await checkEgress(db, [id], kind === "original" ? "download" : "share", { requested_by: s.created_by, share_id: s.id })).get(id);
   if (state !== "allowed") return notFound(c);
-  const row = await db.prepare("SELECT ext FROM photos WHERE id = ?").bind(id).first<{ ext: string }>();
+  const row = await db.prepare("SELECT ext, edit_key FROM photos WHERE id = ?").bind(id).first<{ ext: string; edit_key: string | null }>();
   if (row && kind === "original") {
     // a copy with the photo's details embedded (#8)
     const res = await originalResponse(c.env, id, row.ext, { "Content-Disposition": `attachment; filename="${id}.${row.ext}"` });
@@ -205,7 +206,7 @@ publicShares.get("/:token/img/:kind/:id", async (c) => {
     await audit(db, `share:${s.id}`, "download", "photo", id, { share_id: s.id }).run();
     return res;
   }
-  const obj = row && (await c.env.BUCKET.get(`${kind}/${id}.webp`));
+  const obj = row && (await c.env.BUCKET.get(editedKey(id, kind, row.edit_key)));
   if (!obj) return notFound(c);
   return new Response(obj.body, {
     headers: {

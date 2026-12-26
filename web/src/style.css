@@ -1101,6 +1101,35 @@ header .bellhead { align-self:center; }
 .acttext .sub { font-weight:400; font-size:.8rem; margin:0; }
 .actdot { flex:none; width:.6rem; height:.6rem; border-radius:999px; background:var(--primary); }
 
+/* "Adjust photo" (Adjust.tsx): the photo view's preview of an edit, and the editor (full screen on phones) with its crop box */
+.rotbox canvas.editpreview { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.adjsheet, .page.photo.fs > .adjsheet { position:fixed; inset:0; z-index:60; background:var(--bg); color:var(--fg); display:flex; flex-direction:column; overflow:auto; padding-bottom:env(safe-area-inset-bottom, 0px); }
+.adjsheet > * { flex:none; }
+.adjhead { position:sticky; top:0; z-index:3; display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:calc(.5rem + env(safe-area-inset-top, 0px)) .75rem .5rem; background:var(--bg); border-bottom:1px solid var(--line); }
+.adjstage { background:#111; display:flex; justify-content:center; align-items:center; padding:.75rem; min-height:12rem; }
+.adjbox { position:relative; overflow:hidden; line-height:0; touch-action:pan-y; }
+.adjbox canvas { display:block; max-width:100%; max-height:50dvh; width:auto; height:auto; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.cropbox { position:absolute; box-shadow:0 0 0 9999px rgba(0,0,0,.55); outline:2px solid rgba(255,255,255,.9); outline-offset:-1px; }
+.adjbox.cropping, .adjbox.cropping .cropbox { touch-action:none; }
+.adjbox.cropping .cropbox { cursor:move; background:linear-gradient(rgba(255,255,255,.35),rgba(255,255,255,.35)) 33.3% 0/1px 100% no-repeat, linear-gradient(rgba(255,255,255,.35),rgba(255,255,255,.35)) 66.6% 0/1px 100% no-repeat, linear-gradient(rgba(255,255,255,.35),rgba(255,255,255,.35)) 0 33.3%/100% 1px no-repeat, linear-gradient(rgba(255,255,255,.35),rgba(255,255,255,.35)) 0 66.6%/100% 1px no-repeat; }
+.cropbox .ch { position:absolute; width:30px; height:30px; border:4px solid #fff; touch-action:none; }
+.cropbox .ch.nw { left:0; top:0; border-right:0; border-bottom:0; cursor:nwse-resize; }
+.cropbox .ch.ne { right:0; top:0; border-left:0; border-bottom:0; cursor:nesw-resize; }
+.cropbox .ch.sw { left:0; bottom:0; border-right:0; border-top:0; cursor:nesw-resize; }
+.cropbox .ch.se { right:0; bottom:0; border-left:0; border-top:0; cursor:nwse-resize; }
+.adjtools { display:flex; flex-direction:column; gap:.6rem; width:100%; max-width:40rem; margin:0 auto; padding:.75rem 1rem 2rem; }
+.adjtools .row { display:flex; flex-wrap:wrap; gap:.5rem; }
+.adjtools .row .big { flex:1; }
+.adjtools .big.on { border-color:var(--primary); background:var(--card); }
+.adjauto { min-height:3.25rem; font-size:1.15rem; }
+.adjmore { text-align:left; }
+.adjhist ul { list-style:none; margin:0 0 .5rem; padding:0; }
+.adjhist li { display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:.45rem 0; border-bottom:1px solid var(--line); }
+.adjhist .chip { position:static; }
+.cropface { position:absolute; z-index:2; pointer-events:none; border:2px dashed #7fd1a0; border-radius:4px; }
+.cropface.out { border:3px solid var(--warn); background:rgba(240,177,58,.25); }
+@media (min-width:900px) { .adjsheet { inset:1.5rem; max-width:60rem; margin:0 auto; border-radius:12px; box-shadow:0 10px 40px rgba(0,0,0,.4); } }
+
 /* home-feed: the scroll feed as the members' Home (a slim top line), and who is in a feed photo on one line */
 .sc-top { flex-wrap:wrap; row-gap:.25rem; }
 .sc-top h2 { margin:.3rem 0; }

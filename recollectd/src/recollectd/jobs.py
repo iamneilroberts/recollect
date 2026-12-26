@@ -1,5 +1,5 @@
 """Job runner: polls the Worker for jobs (parse_priors, parse_note, enrich, faces, match, group,
-ingest_upload, scenes, memories, restore, view_copy), runs them, posts the result. A second runner takes only the
+ingest_upload, scenes, memories, restore, view_copy, recopy, edit), runs them, posts the result. A second runner takes only the
 scanner commands (SCANNER_KINDS, #2), so a long job never holds up "stop scanning"."""
 import logging
 import threading
@@ -21,14 +21,15 @@ from recollectd.memories import memories
 from recollectd.priors import UsageLimit, parse_priors
 from recollectd.remote import Unreadable, ingest_upload
 from recollectd.remember import parse_note
+from recollectd.edit import edit_job
 from recollectd.restore import Colorizer, recopy_job, restore_job, view_copy_job
 from recollectd.scanner import Refused
 from recollectd.uploader import UploadError, Uploader
 
 log = logging.getLogger("recollectd")
-KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "recopy"]
+KINDS = ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "recopy", "edit"]
 SCANNER_KINDS = ["scanner"]  # claimed by the scanner runner only (daemon.main)
-LOCAL_KINDS = ["faces", "match", "group", "ingest_upload", "scenes", "restore", "view_copy", "recopy"]  # no Claude needed: still claimed while the usage pause is on
+LOCAL_KINDS = ["faces", "match", "group", "ingest_upload", "scenes", "restore", "view_copy", "recopy", "edit"]  # no Claude needed: still claimed while the usage pause is on
 DEFAULT_USAGE_PAUSE_S = 900.0
 
 
@@ -119,6 +120,8 @@ class JobRunner:
                 result = view_copy_job(self.up, p, self.cfg.work)
             elif kind == "recopy":
                 result = recopy_job(self.up, p, self.cfg.work)
+            elif kind == "edit":
+                result = edit_job(self.up, p, self.cfg.work, self.colorizer)
             elif kind == "scanner":
                 if self.scanner is None:
                     raise Refused("scanner control is off on the homelab")

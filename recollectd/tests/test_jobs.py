@@ -18,7 +18,7 @@ def test_claims_runs_and_posts_result_with_token(cfg, fake, fake_claude):
     fake.jobs.append(JOB)
     r = JobRunner(cfg)
     assert r.poll_once() is True
-    assert json.loads(fake.requests[0][3]) == {"kinds": ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "recopy"]}
+    assert json.loads(fake.requests[0][3]) == {"kinds": ["parse_priors", "enrich", "faces", "match", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "recopy", "edit"]}
     assert posted(fake, "/agent/jobs/J1/result") == [{"claim_token": "tok1", "result": GOOD}]
     assert r.poll_once() is False  # queue empty
 
@@ -54,7 +54,7 @@ def test_usage_limit_fails_with_retry_and_pauses(cfg, fake):
     assert posted(fake, "/agent/jobs/J1/fail")[0]["retry"] is True
     assert abs(r.paused_until - reset / 1000) < 1
     assert r.poll_once() is False  # paused: only faces/match are claimed, and there are none
-    assert json.loads(fake.requests[-1][3]) == {"kinds": ["faces", "match", "group", "ingest_upload", "scenes", "restore", "view_copy", "recopy"]}
+    assert json.loads(fake.requests[-1][3]) == {"kinds": ["faces", "match", "group", "ingest_upload", "scenes", "restore", "view_copy", "recopy", "edit"]}
 
 
 def test_real_usage_limit_text_detected(fake_claude):

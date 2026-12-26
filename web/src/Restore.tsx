@@ -89,7 +89,7 @@ export function RestoreCard({ id, rotation, copiesV, sensitive, tools, onChanged
         <div className="adjust">
           <h4>Adjust</h4>
           {/* the preview starts from the plain web copy, like the saved copy starts from the original */}
-          <AdjustPreview src={st.kept ? `/img/restore/${st.kept.id}/before` : `/img/web/${id}?v=${copiesV}`} rotation={rotation} values={adj} sensitive={sensitive} />
+          <AdjustPreview src={st.kept ? `/img/restore/${st.kept.id}/before` : `/img/web/${id}?v=${copiesV}&base=1`} rotation={rotation} values={adj} sensitive={sensitive} />
           <p className="sub">Press and hold the picture to see it without your changes.{tools && (fixes.length || plain) ? " The restore fixes ticked below are added when the copy is made." : ""}</p>
           {SLIDERS.map((k) => (
             <div key={k} className="slider">
