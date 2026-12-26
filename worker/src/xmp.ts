@@ -62,6 +62,7 @@ export function jpegInsertPoint(head: Uint8Array): number | null {
   let pos = 2;
   while (pos + 4 <= head.length) {
     if (head[pos] !== 0xff) return null;
+    if (head[pos + 1] === 0xff) { pos++; continue; } // fill byte
     const marker = head[pos + 1], len = (head[pos + 2] << 8) | head[pos + 3];
     if (len < 2) return null;
     if (!((marker >= 0xe0 && marker <= 0xef) || marker === 0xfe)) return pos;
@@ -82,7 +83,7 @@ export function exifOrientation(seg: Uint8Array): number | null {
   if (ifd + 2 > t.length) return null;
   for (let i = 0, n = u16(ifd); i < n && ifd + 2 + 12 * (i + 1) <= t.length; i++) {
     const e = ifd + 2 + 12 * i;
-    if (u16(e) === 0x0112 && u16(e + 2) === 3) return u16(e + 8) || null;
+    if (u16(e) === 0x0112 && u16(e + 2) === 3) { const v = u16(e + 8); return v >= 1 && v <= 8 ? v : null; }
   }
   return null;
 }
@@ -100,7 +101,7 @@ function ymd(m: XmpMeta): [string, string, string] | null {
   const d = /^(\d{4})(?:-(\d\d)(?:-(\d\d))?)?/.exec(m.date_earliest || m.date_latest || "");
   return d ? [d[1], d[2] ?? "01", d[3] ?? "01"] : null;
 }
-const captionOf = (m: XmpMeta) => m.caption || m.description;
+const textOf = (m: XmpMeta) => m.description || m.caption; // as XMP's dc:description
 
 /** One TIFF IFD at offset `at`: big-endian entries [tag, type, value bytes], values over 4 bytes placed after it. */
 function tiffIfd(ents: [number, number, Uint8Array][], at: number): Uint8Array {
@@ -117,11 +118,11 @@ function tiffIfd(ents: [number, number, Uint8Array][], at: number): Uint8Array {
 }
 
 /**
- * A fresh Exif APP1 for a copy: ImageDescription (caption), DateTime and DateTimeOriginal/Digitized (the photo's
+ * A fresh Exif APP1 for a copy: ImageDescription (description, else caption), DateTime and DateTimeOriginal/Digitized (the photo's
  * date at noon), Orientation kept from the original. Nothing else, so no GPS or scan date. Null when it would be empty.
  */
 export function exifSegment(m: XmpMeta, orientation: number | null): Uint8Array | null {
-  const cap = captionOf(m), d = ymd(m);
+  const cap = textOf(m), d = ymd(m);
   const z = (b: Uint8Array) => cat(b, new Uint8Array(1));
   const when = d ? z(enc.encode(`${d.join(":")} 12:00:00`)) : null;
   const ifd0 = (sub: number) => [
@@ -137,9 +138,9 @@ export function exifSegment(m: XmpMeta, orientation: number | null): Uint8Array 
   return cat(new Uint8Array([0xff, 0xe1, len >> 8, len & 0xff]), enc.encode("Exif\0\0"), tiff);
 }
 
-/** A Photoshop APP13 with IPTC: UTF-8 marker, Caption-Abstract and Date Created. Null with neither. */
+/** A Photoshop APP13 with IPTC: UTF-8 marker, Caption-Abstract (as ImageDescription) and Date Created. Null with neither. */
 export function iptcSegment(m: XmpMeta): Uint8Array | null {
-  const cap = captionOf(m), d = ymd(m);
+  const cap = textOf(m), d = ymd(m);
   if (!cap && !d) return null;
   const ds = (rec: number, id: number, v: Uint8Array) => cat(new Uint8Array([0x1c, rec, id, v.length >> 8, v.length & 0xff]), v);
   const iptc = cat(ds(1, 90, new Uint8Array([0x1b, 0x25, 0x47])), ds(2, 0, new Uint8Array([0, 4])),
@@ -152,15 +153,17 @@ export function iptcSegment(m: XmpMeta): Uint8Array | null {
 
 /**
  * head[0..pt] rebuilt for a copy: APP0 first, then our Exif, XMP and IPTC, then the other header segments (ICC, COM...).
- * The original's Exif (camera GPS, scan date), XMP and Photoshop IPTC are dropped; only Orientation carries over.
+ * Every original APP1 (Exif with camera GPS and scan date, XMP, anything else) and Photoshop IPTC is dropped; only
+ * Orientation carries over. Fill bytes between segments are dropped too.
  */
 function jpegHead(head: Uint8Array, pt: number, m: XmpMeta, xmp: Uint8Array): Uint8Array {
   const app0: Uint8Array[] = [], keep: Uint8Array[] = [];
   let orientation: number | null = null;
-  for (let pos = 2; pos < pt; ) {
+  for (let pos = 2; ; ) {
+    while (pos < pt && head[pos + 1] === 0xff) pos++; // fill bytes
+    if (pos >= pt) break;
     const marker = head[pos + 1], len = (head[pos + 2] << 8) | head[pos + 3], seg = head.subarray(pos, pos + 2 + len);
-    if (marker === 0xe1 && ascii(head, pos + 4, "Exif\0\0")) orientation ??= exifOrientation(seg);
-    else if (marker === 0xe1 && (ascii(head, pos + 4, "http://ns.adobe.com/xap/1.0/\0") || ascii(head, pos + 4, "http://ns.adobe.com/xmp/extension/\0"))) { /* ours replaces it */ }
+    if (marker === 0xe1) { if (ascii(head, pos + 4, "Exif\0")) orientation ??= exifOrientation(seg); } // ours replace them
     else if (marker === 0xed && ascii(head, pos + 4, "Photoshop 3.0\0")) { /* ours replaces it */ }
     else (marker === 0xe0 ? app0 : keep).push(seg);
     pos += 2 + len;

@@ -165,8 +165,8 @@ describe("Exif and IPTC in a JPEG copy (#22)", () => {
     return { out, segs, exif, xmp, app13 };
   }
 
-  it("carries the caption and the photo's date, not the scan date; keeps Orientation, JFIF and ICC", async () => {
-    const { out, segs, exif, xmp, app13 } = await exported("test/exif-dated.jpg", meta({ caption: "Ella's café, Zürich", description: "Ella and Kat at a table.", date_earliest: "1962-07", date_latest: "1964" }));
+  it("carries the description and the photo's date, not the scan date; keeps Orientation, JFIF and ICC", async () => {
+    const { out, segs, exif, xmp, app13 } = await exported("test/exif-dated.jpg", meta({ caption: "At the café", description: "Ella's café, Zürich", date_earliest: "1962-07", date_latest: "1964" }));
     expect([exif.length, xmp.length, app13.length]).toEqual([1, 1, 1]);
     expect(segs.map((s) => s.marker)).toEqual([0xe0, 0xe1, 0xe1, 0xed, 0xe2, 0xdb]); // JFIF, Exif, XMP, IPTC, then the rest
     const tags = exifTags(exif[0].body);
@@ -186,8 +186,8 @@ describe("Exif and IPTC in a JPEG copy (#22)", () => {
     expect(all).not.toContain("20240301");
   });
 
-  it("writes no date tags when undated; falls back to the description", async () => {
-    const { out, exif, app13 } = await exported("test/exif-undated.jpg", meta({ description: "Otto on a bench." }));
+  it("writes no date tags when undated; falls back to the caption", async () => {
+    const { out, exif, app13 } = await exported("test/exif-undated.jpg", meta({ caption: "Otto on a bench." }));
     const tags = exifTags(exif[0].body);
     expect([...tags.keys()]).toEqual([0x010e, 0x0112]);
     expect(tags.get(0x010e)).toBe("Otto on a bench.");
@@ -204,10 +204,34 @@ describe("Exif and IPTC in a JPEG copy (#22)", () => {
   });
 
   it("cuts a very long caption on a character boundary", async () => {
-    const { exif, app13 } = await exported("test/exif-long.jpg", meta({ caption: "é".repeat(5000) + "x", date_earliest: "1970" }));
+    const { exif, app13 } = await exported("test/exif-long.jpg", meta({ description: "x" + "é".repeat(5000), date_earliest: "1970" }));
     const cap = exifTags(exif[0].body).get(0x010e) as string; // the decoder is fatal on a split character
-    expect(cap).toBe("é".repeat(1000));
-    expect(new TextDecoder("utf-8", { fatal: true }).decode(iptcSets(app13[0].body).get("2:120"))).toBe("é".repeat(1000));
+    expect(cap).toBe("x" + "é".repeat(999)); // byte 2000 is mid-character: cut back to 1999
+    expect(new TextDecoder("utf-8", { fatal: true }).decode(iptcSets(app13[0].body).get("2:120"))).toBe("x" + "é".repeat(999));
     expect(exifTags(exif[0].body).get(0x9003)).toBe("1970:01:01 12:00:00");
+  });
+  it("drops every original APP1, past fill bytes and odd Exif headers; keeps a big-endian Orientation", async () => {
+    /** An Exif APP1 with this 6-byte header: Orientation 3, Make "Sal Cam", a GPS IFD pointer. Big-endian TIFF. */
+    const gpsExif = (header: string) => {
+      const t = new Uint8Array(64), dv = new DataView(t.buffer);
+      t.set([0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8]); dv.setUint16(8, 3);
+      dv.setUint16(10, 0x010f); dv.setUint16(12, 2); dv.setUint32(14, 8); dv.setUint32(18, 50); t.set(txt("Sal Cam\0"), 50);
+      dv.setUint16(22, 0x0112); dv.setUint16(24, 3); dv.setUint32(26, 1); dv.setUint16(30, 3);
+      dv.setUint16(34, 0x8825); dv.setUint16(36, 4); dv.setUint32(38, 1); dv.setUint32(42, 58);
+      return seg(0xe1, cat(txt(header), t));
+    };
+    const data = cat(bytes(0xff, 0xda, 0, 4, 1, 2), new Uint8Array(1000).fill(5), bytes(0xff, 0xd9));
+    const orig = cat(bytes(0xff, 0xd8), jfif, bytes(0xff, 0xff), gpsExif("Exif\0\0"), bytes(0xff), gpsExif("Exif\0\xff"), bytes(0xff, 0xff), bytes(0xff, 0xdb, 0, 4, 7, 7), data);
+    await E.BUCKET.put("test/exif-fill.jpg", orig);
+    const out = await readAll((await withXmp(E.BUCKET, "test/exif-fill.jpg", "jpg", meta({ caption: "Nell" })))!.body);
+    const { segs } = segments(out);
+    expect(segs.map((s) => s.marker)).toEqual([0xe0, 0xe1, 0xe1, 0xed, 0xdb]);
+    const exif = segs.filter((s) => s.marker === 0xe1 && starts(s.body, "Exif"));
+    expect(exif.length).toBe(1);
+    expect([...exifTags(exif[0].body).entries()]).toEqual([[0x010e, "Nell"], [0x0112, 3]]);
+    const has = (seq: number[]) => out.some((_, i) => seq.every((v, j) => out[i + j] === v));
+    expect(has([0x88, 0x25]) || has([0x25, 0x88])).toBe(false);
+    expect(new TextDecoder("latin1").decode(out)).not.toContain("Sal Cam");
+    expect(out.subarray(out.length - data.length)).toEqual(data);
   });
 });
