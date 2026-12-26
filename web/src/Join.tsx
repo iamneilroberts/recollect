@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, day } from "./api";
+import { api, day, getMe } from "./api";
 
 const RELATIONS = ["Child", "Grandchild", "Parent", "Sibling", "Cousin", "Aunt/Uncle", "Niece/Nephew", "In-law", "Spouse/Partner", "Friend", "Other"];
 const REF_KEY = "joinRef";
@@ -18,6 +18,7 @@ const REF_KEY = "joinRef";
 }
 const storedRef = () => { try { return localStorage.getItem(REF_KEY); } catch { return null; } };
 const dropRef = () => { try { localStorage.removeItem(REF_KEY); } catch { /* private mode */ } };
+if (storedRef()) getMe().then(dropRef, () => {}); // a member has no use for an invite code
 
 type Req = { name: string; relation: string; detail: string | null; message: string | null; status: "pending" | "declined"; created_at: number };
 
@@ -70,7 +71,7 @@ export function JoinRequest({ email }: { email: string }) {
       {req === undefined ? null : declined ? (
         <>
           <h2>Your request wasn't approved</h2>
-          <p>Sorry, the family isn't adding this email right now. If you think that's a mistake, ask someone in the family to get in touch with whoever looks after Recollect.</p>
+          <p>Sorry, the family isn't adding this email right now. You can ask again in a month, or ask someone in the family to get in touch with whoever looks after Recollect.</p>
         </>
       ) : !showForm && req ? (
         <>
@@ -166,11 +167,22 @@ export function JoinRequests({ people, onChange }: { people: { id: string; displ
     }
   }
 
+  async function declineUninvited(n: number) {
+    if (!confirm(`Decline ${n === 1 ? "the 1 request" : `all ${n} requests`} without an inviter? They can ask again in a month.`)) return;
+    setBusy(true);
+    setError("");
+    try { await api("POST", "/api/admin/join-requests/decline-uninvited"); await load(); }
+    catch (e) { setError(`That didn't work (${(e as Error).message})`); }
+    finally { setBusy(false); }
+  }
+
   if (!list) return error ? <p className="error">{error}</p> : null;
+  const uninvited = list.filter((r) => !r.invited_by).length;
   return (
     <section className="card joinreqs">
       <h3>Requests to join ({list.length})</h3>
       {list.length === 0 && <p className="sub">No one is waiting.</p>}
+      {uninvited > 1 && <p><button className="linkish" disabled={busy} onClick={() => declineUninvited(uninvited)}>Decline all {uninvited} without an inviter</button></p>}
       {list.map((r) => (
         <div className="joinreq" key={r.email}>
           <p><strong>{r.name}</strong> · {r.email}</p>

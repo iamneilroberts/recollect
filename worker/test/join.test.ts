@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
-import { MAX_PENDING } from "../src/join";
+import { ASK_AGAIN_MS, MAX_PENDING } from "../src/join";
 
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
@@ -54,6 +54,25 @@ describe("not a member", () => {
     }
   });
 
+  it("lookalike paths and methods get no exception", async () => {
+    const { code } = await inviteOf(KAT);
+    const raw = async (path: string, method = "GET", auth = true) =>
+      app.fetch(new Request(`https://recollect.test${path}`, { method, headers: auth ? { "Cf-Access-Jwt-Assertion": await jwt(BEA) } : {} }), E);
+    const seen: unknown[][] = [];
+    for (const [path, method] of [["/api/join/status%2F", "GET"], ["//api/join/status", "GET"], ["/api/join/status", "HEAD"], ["/API/join/status", "GET"],
+      [`/api/join/ref/${code}/x`, "GET"], [`/api/join/ref/${code}`, "POST"], ["/api/join/request", "PUT"]]) {
+      const r = await raw(path, method);
+      const body = method === "HEAD" ? "" : await r.text();
+      // "//api" and "/API" match no /api route at all (Hono's plain 404; in production ASSETS answers them with the app page)
+      seen.push([method, path, r.status, r.status === 404 ? body : body && JSON.parse(body).error]);
+      expect((await raw(path, method, false)).status, `${method} ${path} without a JWT`).toBe(r.status === 404 ? 404 : 401);
+    }
+    const notMember = (method: string, path: string) => [method, path, 403, method === "HEAD" ? "" : "not_a_member"];
+    expect(seen).toEqual([notMember("GET", "/api/join/status%2F"), ["GET", "//api/join/status", 404, "404 Not Found"], notMember("HEAD", "/api/join/status"),
+      ["GET", "/API/join/status", 404, "404 Not Found"], notMember("GET", `/api/join/ref/${code}/x`), notMember("POST", `/api/join/ref/${code}`),
+      notMember("PUT", "/api/join/request")]);
+  });
+
   it("still needs a valid Access identity", async () => {
     const r = await app.fetch(new Request("https://recollect.test/api/join/status"), E);
     expect(r.status).toBe(401);
@@ -87,6 +106,20 @@ describe("not a member", () => {
     expect((await ask(BEA)).status).toBe(200);
     expect((await ask(OTTO)).status).toBe(429);
     expect((await ask(BEA, { name: "Bea again" })).status).toBe(200);
+    // someone with a member's invite code isn't stopped by strangers filling the queue
+    const { code } = await inviteOf(KAT);
+    expect((await ask(OTTO, { ref: code })).status).toBe(200);
+    expect((await ask("ivy@example.com", { ref: "NoSuchCode123" })).status).toBe(429);
+  });
+
+  it("a declined email may ask again after 30 days", async () => {
+    await ask(BEA);
+    await call(ELLA, `/api/admin/join-requests/${encodeURIComponent(BEA)}/decline`, "POST", {});
+    expect((await ask(BEA)).status).toBe(409);
+    await E.DB.prepare("UPDATE join_requests SET decided_at = ? WHERE email = ?").bind(Date.now() - ASK_AGAIN_MS - 1000, BEA).run();
+    expect(await (await call(BEA, "/api/join/status")).json()).toEqual({ member: false, request: null });
+    expect((await ask(BEA, { name: "Bea, again" })).status).toBe(200);
+    expect(await row(BEA)).toMatchObject({ status: "pending", name: "Bea, again", decided_by: null, decided_at: null });
   });
 
   it("a member asking is turned away, and status says they are a member", async () => {
@@ -104,7 +137,8 @@ describe("admins decide", () => {
     expect(r.status).toBe(200);
     expect(await E.DB.prepare("SELECT role, person_id FROM users WHERE email = ?").bind(BEA).first()).toEqual({ role: "member", person_id: NELL_PERSON });
     expect(await row(BEA)).toMatchObject({ status: "approved", decided_by: ELLA });
-    expect(await E.DB.prepare("SELECT actor FROM audit_log WHERE action = 'user_add' AND target_id = ?").bind(BEA).first()).toEqual({ actor: ELLA });
+    const a = await E.DB.prepare("SELECT actor, detail FROM audit_log WHERE action = 'user_add' AND target_id = ?").bind(BEA).first();
+    expect([a.actor, JSON.parse(a.detail)]).toEqual([ELLA, { role: "member", person_id: NELL_PERSON, via: "join" }]);
     expect((await call(BEA, "/api/me")).status).toBe(200);
     expect(((await (await call(ELLA, "/api/admin/join-requests")).json()) as any).requests).toEqual([]);
   });
@@ -128,8 +162,44 @@ describe("admins decide", () => {
     expect(await E.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(BEA).first()).toBeNull();
   });
 
-  it("the list is admins only", async () => {
+  it("the list and decline-all are admins only", async () => {
     expect((await call(KAT, "/api/admin/join-requests")).status).toBe(403);
+    expect((await call(KAT, "/api/admin/join-requests/decline-uninvited", "POST", {})).status).toBe(403);
+  });
+
+  it("two approves at once: one adds, the other is a clean 409", async () => {
+    await ask(BEA);
+    const path = `/api/admin/join-requests/${encodeURIComponent(BEA)}/approve`;
+    const rs = await Promise.all([call(ELLA, path, "POST", {}), call(ELLA, path, "POST", {})]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await call(ELLA, path, "POST", {})).status).toBe(409);
+    expect((await E.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'user_add' AND target_id = ?").bind(BEA).first()).n).toBe(1);
+  });
+
+  it("a malformed email in the path is a 400", async () => {
+    for (const w of ["approve", "decline"]) {
+      expect((await call(ELLA, `/api/admin/join-requests/%E0%A4%A/${w}`, "POST", {})).status).toBe(400);
+      expect((await call(ELLA, `/api/admin/join-requests/not-an-email/${w}`, "POST", {})).status).toBe(400);
+    }
+  });
+
+  it("decline all without an inviter closes only those", async () => {
+    const { code } = await inviteOf(KAT);
+    await ask(BEA);
+    await ask(OTTO, { ref: code });
+    expect(await (await call(ELLA, "/api/admin/join-requests/decline-uninvited", "POST", {})).json()).toEqual({ declined: 1 });
+    expect((await row(BEA)).status).toBe("declined");
+    expect((await row(OTTO)).status).toBe("pending");
+  });
+
+  it("adding someone by hand closes their request; removing them clears it so they can ask again", async () => {
+    await ask(BEA);
+    await call(ELLA, `/api/admin/join-requests/${encodeURIComponent(BEA)}/decline`, "POST", {});
+    expect((await call(ELLA, "/api/admin/users", "POST", { email: BEA, role: "member" })).status).toBe(200);
+    expect(await row(BEA)).toMatchObject({ status: "approved", decided_by: ELLA });
+    expect((await call(ELLA, `/api/admin/users/${encodeURIComponent(BEA)}`, "DELETE")).status).toBe(200);
+    expect(await row(BEA)).toBeNull();
+    expect((await ask(BEA)).status).toBe(200);
   });
 });
 

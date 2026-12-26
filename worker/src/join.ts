@@ -9,8 +9,12 @@ import { audit } from "./egress";
 
 export const RELATIONS = ["Child", "Grandchild", "Parent", "Sibling", "Cousin", "Aunt/Uncle", "Niece/Nephew", "In-law", "Spouse/Partner", "Friend", "Other"];
 export const MAX_NAME = 80, MAX_DETAIL = 120, MAX_MESSAGE = 1000;
-/** No new requests while this many wait, so a flood of sign-ins can't bury the admin page. */
+/** No new uninvited requests while this many wait, so a flood of sign-ins can't bury the admin page. A request with a
+ * member's invite code doesn't count and isn't stopped. */
 export const MAX_PENDING = 50;
+/** A declined email may ask again after this long. */
+export const ASK_AGAIN_MS = 30 * 864e5;
+const EMAIL_RE = /^[^\s@%]+@[^\s@%]+$/;
 const CODE = "[A-Za-z0-9_-]{10,64}";
 const REF_PATH = new RegExp(`^/api/join/ref/(${CODE})$`);
 const CODE_RE = new RegExp(`^${CODE}$`);
@@ -32,10 +36,12 @@ const isMember = async (db: D1Database, email: string) => !!(await db.prepare("S
 async function status(c: C, email: string) {
   const db = c.env.DB;
   if (await isMember(db, email)) return c.json({ member: true, request: null });
-  const r = await db.prepare("SELECT name, relation, relation_detail AS detail, message, status, created_at FROM join_requests WHERE email = ?")
-    .bind(email).first<{ status: string }>();
-  // approved, then removed later: they may ask again. Who decided is never said.
-  return c.json({ member: false, request: r && r.status !== "approved" ? r : null });
+  const r = await db.prepare("SELECT name, relation, relation_detail AS detail, message, status, created_at, decided_at FROM join_requests WHERE email = ?")
+    .bind(email).first<{ status: string; decided_at?: number | null }>();
+  // approved and removed since, or declined long enough ago: they may ask again. Who decided is never said.
+  const open = r && r.status !== "approved" && !(r.status === "declined" && r.decided_at! <= Date.now() - ASK_AGAIN_MS);
+  if (r) delete r.decided_at;
+  return c.json({ member: false, request: open ? r : null });
 }
 
 /** A trimmed string, "" for missing, null for anything else. */
@@ -49,16 +55,16 @@ async function request(c: C, email: string) {
     return c.json({ error: "invalid body" }, 400);
   const db = c.env.DB;
   if (await isMember(db, email)) return c.json({ error: "already_member" }, 409);
-  const cur = await db.prepare("SELECT status FROM join_requests WHERE email = ?").bind(email).first<{ status: string }>();
-  if (cur?.status === "declined") return c.json({ error: "declined" }, 409);
-  if (cur?.status !== "pending") {
-    const n = (await db.prepare("SELECT COUNT(*) AS n FROM join_requests WHERE status = 'pending'").first<{ n: number }>())!.n;
-    if (n >= MAX_PENDING) return c.json({ error: "too_many_requests" }, 429);
-  }
+  const now = Date.now(), again = now - ASK_AGAIN_MS;
+  const cur = await db.prepare("SELECT status, decided_at FROM join_requests WHERE email = ?").bind(email).first<{ status: string; decided_at: number | null }>();
+  if (cur?.status === "declined" && cur.decided_at! > again) return c.json({ error: "declined" }, 409);
   // an unknown code is ignored: the request goes in without an inviter
   const inviter = CODE_RE.test(ref)
     ? (await db.prepare("SELECT email FROM invite_codes WHERE code = ?").bind(ref).first<{ email: string }>())?.email ?? null : null;
-  const now = Date.now();
+  if (cur?.status !== "pending" && !inviter) {
+    const n = (await db.prepare("SELECT COUNT(*) AS n FROM join_requests WHERE status = 'pending' AND invited_by IS NULL").first<{ n: number }>())!.n;
+    if (n >= MAX_PENDING) return c.json({ error: "too_many_requests" }, 429);
+  }
   await db.prepare(
     `INSERT INTO join_requests (email, name, relation, relation_detail, message, invited_by, status, created_at, updated_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?7)
@@ -66,8 +72,8 @@ async function request(c: C, email: string) {
        message = excluded.message, invited_by = COALESCE(excluded.invited_by, join_requests.invited_by),
        created_at = CASE WHEN join_requests.status = 'pending' THEN join_requests.created_at ELSE excluded.created_at END,
        status = 'pending', updated_at = excluded.updated_at, decided_by = NULL, decided_at = NULL
-     WHERE join_requests.status != 'declined'`,
-  ).bind(email, name, b.relation, detail || null, message || null, inviter, now).run();
+     WHERE join_requests.status != 'declined' OR join_requests.decided_at <= ?8`,
+  ).bind(email, name, b.relation, detail || null, message || null, inviter, now, again).run();
   return c.json({ ok: true });
 }
 
@@ -116,31 +122,43 @@ joinAdmin.get("/join-requests", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT r.email, r.name, r.relation, r.relation_detail AS detail, r.message, r.invited_by, r.created_at, r.updated_at,
        (SELECT pe.display_name FROM users u JOIN people pe ON pe.id = u.person_id WHERE u.email = r.invited_by) AS inviter_name
-     FROM join_requests r WHERE r.status = 'pending' ORDER BY r.created_at`,
+     FROM join_requests r WHERE r.status = 'pending' AND r.email NOT IN (SELECT email FROM users) ORDER BY r.created_at`,
   ).all();
   return c.json({ requests: results });
 });
 
-const pending = (db: D1Database, email: string) =>
-  db.prepare("SELECT email FROM join_requests WHERE email = ? AND status = 'pending'").bind(email).first<{ email: string }>();
+/** The :email param (already decoded by Hono), or null when it can't be an email. */
+const emailParam = (c: C) => { const e = c.req.param("email")!.toLowerCase(); return EMAIL_RE.test(e) && e.length <= 254 ? e : null; };
 
 joinAdmin.post("/join-requests/:email/approve", async (c) => {
-  const db = c.env.DB, email = decodeURIComponent(c.req.param("email")).toLowerCase();
-  if (!(await pending(db, email))) return c.json({ error: "not found" }, 404);
+  const db = c.env.DB, email = emailParam(c);
+  if (!email) return c.json({ error: "invalid email" }, 400);
+  const req = await db.prepare("SELECT status FROM join_requests WHERE email = ?").bind(email).first<{ status: string }>();
+  if (req?.status === "approved") return c.json({ error: "already a user" }, 409); // a second tap, or another admin got there first
+  if (req?.status !== "pending") return c.json({ error: "not found" }, 404);
   const b: any = await c.req.json().catch(() => ({}));
-  const decided = db.prepare("UPDATE join_requests SET status = 'approved', decided_by = ?, decided_at = ? WHERE email = ?").bind(c.get("email"), Date.now(), email);
-  const bad = await addUser(db, c.get("email"), email, "member", b?.person_id ?? null, [decided]);
-  // added by hand meanwhile: nothing left to do but close the request
-  if (bad?.[0] === "already a user") await decided.run();
-  else if (bad) return c.json({ error: bad[0] }, bad[1]);
+  // addUser marks the request approved in the same batch
+  const bad = await addUser(db, c.get("email"), email, "member", b?.person_id ?? null, "join");
+  if (bad) return c.json({ error: bad[0] }, bad[1]);
   return c.json({ ok: true });
 });
 
+const decline = (db: D1Database, actor: string, where: string, ...args: unknown[]) =>
+  db.prepare(`UPDATE join_requests SET status = 'declined', decided_by = ?, decided_at = ? WHERE status = 'pending' AND ${where}`).bind(actor, Date.now(), ...args).run();
+
 joinAdmin.post("/join-requests/:email/decline", async (c) => {
-  const db = c.env.DB, email = decodeURIComponent(c.req.param("email")).toLowerCase();
-  const r = await db.prepare("UPDATE join_requests SET status = 'declined', decided_by = ?, decided_at = ? WHERE email = ? AND status = 'pending'")
-    .bind(c.get("email"), Date.now(), email).run();
-  if (!r.meta.changes) return c.json({ error: "not found" }, 404);
+  const db = c.env.DB, email = emailParam(c);
+  if (!email) return c.json({ error: "invalid email" }, 400);
+  if (!(await decline(db, c.get("email"), "email = ?", email)).meta.changes) return c.json({ error: "not found" }, 404);
   await audit(db, c.get("email"), "join_decline", "user", email).run();
   return c.json({ ok: true });
+});
+
+/** Closes every waiting request that came without an invite code (e.g. a flood from strangers). They may ask again
+ * after ASK_AGAIN_MS, like any declined request. */
+joinAdmin.post("/join-requests/decline-uninvited", async (c) => {
+  const db = c.env.DB;
+  const n = (await decline(db, c.get("email"), "invited_by IS NULL")).meta.changes;
+  if (n) await audit(db, c.get("email"), "join_decline_uninvited", "user", "*", { count: n }).run();
+  return c.json({ declined: n });
 });

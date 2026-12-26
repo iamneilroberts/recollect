@@ -950,6 +950,11 @@ export function mockApi(): Plugin {
         if (path === "/api/invite" && m === "GET") return send({ code: "MyInvite1234", url: `${url.protocol}//${req.headers.host}/join?ref=MyInvite1234` });
         if (path === "/api/admin/join-requests" && m === "GET")
           return send({ requests: joinReqs.filter((x) => x.status === "pending").map((x) => ({ ...x, inviter_name: (() => { const u = users.find((y) => y.email === x.invited_by); return people.find((p) => p.id === u?.person_id)?.display_name ?? null; })() })) });
+        if (path === "/api/admin/join-requests/decline-uninvited" && m === "POST") {
+          const ds = joinReqs.filter((x) => x.status === "pending" && !x.invited_by);
+          for (const x of ds) x.status = "declined";
+          return send({ declined: ds.length });
+        }
         if ((r = path.match(/^\/api\/admin\/join-requests\/([^/]+)\/(approve|decline)$/)) && m === "POST") {
           const jr = joinReqs.find((x) => x.email === decodeURIComponent(r![1]) && x.status === "pending");
           if (!jr) return send({ error: "not found" }, 404);
