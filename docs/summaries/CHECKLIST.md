@@ -76,4 +76,5 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] ui-pages: UI review 10, 11, 14, 19 (More as short list, one composer, person page view-first, one face count incl. sensitive) — reviewed, fixed, merged afbef21, Worker c6fff818
 - [x] ui-members: UI review 13, 25 (People opens on Faces, Pets segment, members Review → feed, lighter wall, badges on end card) — merged d414327, Worker 1584dc54
 - [x] ui-admin: UI review 15, 23 (changes as one card per photo, batch tabs Photos · Scan · About) — merged eabe17e, Worker 2adba603
-- [ ] ui-desktop lane: UI review 24 (after both; touches People + Home)
+- [x] ui-desktop: UI review 24 (two-column Home, People face grid on desktop; phone identical) — merged 0be8121, Worker ae69199d
+- [x] color-filter: color search moved from the search popover to a Color ▾ filter — merged 5b0572e
