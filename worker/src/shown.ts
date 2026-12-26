@@ -141,4 +141,4 @@ export async function withListFields<T extends { id: string; enrich_status?: str
  * the result.
  */
 export const markStale = (db: D1Database, where: string, ...args: unknown[]) =>
-  db.prepare(`UPDATE photos SET enrich_stale = 1 WHERE enrich_status IN ('done','running') AND (${where})`).bind(...args);
+  db.prepare(`UPDATE photos SET enrich_stale = 1, enrich_stale_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000 WHERE enrich_status IN ('done','running') AND (${where})`).bind(...args);
