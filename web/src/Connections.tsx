@@ -65,7 +65,7 @@ export function Connections({ query }: { query: string }) {
       {error && <p className="error">{error}</p>}
       {!d ? !error && <p className="empty">Loading…</p>
         : !d.pairs.length ? <p className="empty">No one appears together yet — name faces in group photos to see connections.</p>
-        : focus ? <Focus key={focus} d={d} byId={byId} id={focus} narrow={narrow} />
+        : focus ? <Focus key={focus} d={d} byId={byId} id={focus} narrow={narrow} start={start} />
         : <Constellation d={d} onFocus={() => go({ p: start })} />}
       {pa && pb && shared > 0 && <PairSheet a={pa} b={pb} n={shared} centreOn={focus ? [focus === pa.id ? pb : pa] : [pa, pb]} onClose={() => closeSheet(p)} />}
     </main>
@@ -79,7 +79,7 @@ const ringAt = (i: number, k: number) => {
   return [50 + 38 * Math.cos(t), 50 + 38 * Math.sin(t)];
 };
 
-function Focus({ d, byId, id, narrow }: { d: Data; byId: Map<string, Node>; id: string; narrow: boolean }) {
+function Focus({ d, byId, id, narrow, start }: { d: Data; byId: Map<string, Node>; id: string; narrow: boolean; start: string | null }) {
   const [more, setMore] = useState(false);
   const me = byId.get(id)!;
   const ring = d.pairs.filter((x) => x.a === id || x.b === id).map((x) => ({ p: byId.get(x.a === id ? x.b : x.a)!, n: x.n }))
@@ -89,9 +89,11 @@ function Focus({ d, byId, id, narrow }: { d: Data; byId: Map<string, Node>; id: 
   const open = (o: string) => go({ p: id, pair: `${id}.${o}` });
   return (
     <>
+      {/* the way back up: to everyone on a big screen; on a phone (no whole-family view) to the first person shown */}
+      {!narrow ? <a className="cn-up" href="#/connections">← Whole family</a>
+        : id !== start && start && <a className="cn-up" href="#/connections">← Back to {byId.get(start)?.name}</a>}
       <div className="cn-bar">
         <PersonPicker people={d.people} onPick={(x) => go({ p: x })} />
-        {!narrow && <a className="btnlink" href="#/connections">Whole family</a>}
       </div>
       <div className="cn-ring">
         <svg viewBox="0 0 100 100" aria-hidden="true">
@@ -176,20 +178,27 @@ function PairSheet({ a, b, n, centreOn, onClose }: { a: Node; b: Node; n: number
 // ---- the constellation ----
 
 /** A small force layout: everyone pushes apart, people who share photos pull together (harder the more they share),
- *  a light pull to the middle. Starts on a spiral in the API's order and has no randomness, so it is the same each visit. */
+ *  a light pull to the middle (harder up and down, so the family spreads out sideways like a screen), and no two people's face-and-name boxes overlap. Starts on a spiral in the API's order and
+ *  has no randomness, so it is the same each visit. */
 function layout(people: Node[], pairs: Pair[]) {
   const N = people.length, at = new Map(people.map((p, i) => [p.id, i]));
   const maxP = Math.max(...people.map((p) => p.n)), maxE = Math.max(...pairs.map((e) => e.n));
   const r = people.map((p) => 18 + 22 * Math.sqrt(p.n / maxP));
+  const bw = people.map((p, i) => Math.max(2 * r[i], 7.5 * p.name.length + 10) / 2), bh = r.map((v) => v + 10); // half-sizes: face with its name under it
   const x = people.map((_, i) => 60 * Math.sqrt(i + 1) * Math.cos(i * 2.4)), y = people.map((_, i) => 60 * Math.sqrt(i + 1) * Math.sin(i * 2.4));
   const es = pairs.map((e) => [at.get(e.a)!, at.get(e.b)!, Math.sqrt(e.n / maxE)] as const);
   const TICKS = 400;
   for (let t = 0; t < TICKS; t++) {
     const fx = new Array<number>(N).fill(0), fy = new Array<number>(N).fill(0);
     for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
-      const dx = x[j] - x[i], dy = y[j] - y[i], dd = Math.max(Math.hypot(dx, dy), 1), gap = r[i] + r[j] + 30;
-      const f = 700 / dd + (dd < gap ? (gap - dd) * 0.5 : 0); // repulsion, plus a shove when two circles (and their names) overlap
+      const dx = x[j] - x[i], dy = y[j] - y[i], dd = Math.max(Math.hypot(dx, dy), 1);
+      const f = 350 / dd; // everyone pushes apart
       fx[i] -= (dx / dd) * f; fy[i] -= (dy / dd) * f; fx[j] += (dx / dd) * f; fy[j] += (dy / dd) * f;
+      const ox = bw[i] + bw[j] + 8 - Math.abs(dx), oy = bh[i] + bh[j] + 6 - Math.abs(dy); // the two boxes overlap by this much
+      if (ox > 0 && oy > 0) { // shove them apart along the shorter way out
+        if (ox * 0.6 < oy) { const s = (dx >= 0 ? 1 : -1) * ox * 0.5; fx[i] -= s; fx[j] += s; }
+        else { const s = (dy >= 0 ? 1 : -1) * oy * 0.5; fy[i] -= s; fy[j] += s; }
+      }
     }
     for (const [i, j, w] of es) {
       const dx = x[j] - x[i], dy = y[j] - y[i], dd = Math.max(Math.hypot(dx, dy), 1);
@@ -198,9 +207,21 @@ function layout(people: Node[], pairs: Pair[]) {
     }
     const step = 0.5 * (1 - t / TICKS) + 0.05;
     for (let i = 0; i < N; i++) {
-      x[i] += Math.max(-30, Math.min(30, (fx[i] - x[i] * 0.02) * step));
-      y[i] += Math.max(-30, Math.min(30, (fy[i] - y[i] * 0.02) * step));
+      x[i] += Math.max(-30, Math.min(30, (fx[i] - x[i] * 0.03) * step));
+      y[i] += Math.max(-30, Math.min(30, (fy[i] - y[i] * 0.08) * step));
     }
+  }
+  for (let t = 0; t < 200; t++) { // then pull apart any boxes still overlapping, directly, until none do
+    let any = false;
+    for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+      const dx = x[j] - x[i], dy = y[j] - y[i];
+      const ox = bw[i] + bw[j] + 8 - Math.abs(dx), oy = bh[i] + bh[j] + 6 - Math.abs(dy);
+      if (ox <= 0 || oy <= 0) continue;
+      any = true;
+      if (ox * 0.6 < oy) { const s = (dx >= 0 ? 1 : -1) * (ox / 2 + 0.5); x[i] -= s; x[j] += s; }
+      else { const s = (dy >= 0 ? 1 : -1) * (oy / 2 + 0.5); y[i] -= s; y[j] += s; }
+    }
+    if (!any) break;
   }
   return { x, y, r, at };
 }
@@ -214,6 +235,7 @@ function Constellation({ d, onFocus }: { d: Data; onFocus: () => void }) {
   const edges = d.pairs.filter((e) => e.n >= min);
   const linked = new Set(edges.flatMap((e) => [e.a, e.b]));
   const near = hover ? new Set(edges.filter((e) => e.a === hover || e.b === hover).flatMap((e) => [e.a, e.b])) : null;
+  const named = useMemo(() => new Set([...people].sort((a, b) => b.n - a.n).slice(0, 12).map((p) => p.id)), [people]);
 
   // pan (drag), zoom (wheel or pinch); a drag of more than a few pixels is not a click
   const box = useRef<HTMLDivElement>(null);
@@ -300,7 +322,7 @@ function Constellation({ d, onFocus }: { d: Data; onFocus: () => void }) {
             })}
           </svg>
           {people.map((p, i) => linked.has(p.id) && (
-            <button key={p.id} className={"cn-node" + (near && !near.has(p.id) ? " dim" : "")}
+            <button key={p.id} className={"cn-node" + (near && !near.has(p.id) ? " dim" : "") + (view.k < 0.8 && !named.has(p.id) && !near?.has(p.id) ? " nl" : "")}
               style={{ left: L.x[i] - L.r[i], top: L.y[i] - L.r[i], width: 2 * L.r[i], height: 2 * L.r[i] }}
               onMouseEnter={() => setHover(p.id)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(p.id)} onBlur={() => setHover(null)}
               onClick={click(() => go({ p: p.id }))} title={`${p.name}: ${photos(p.n)}`}>

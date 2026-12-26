@@ -9,7 +9,7 @@
 .connections .cn-ring .facecrop.cn-face { height:auto; aspect-ratio:1; }
 
 /* constellation */
-.cn-sky { position:relative; height:min(70vh, 640px); overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--card); touch-action:none; cursor:grab; user-select:none; }
+.cn-sky { position:relative; height:max(420px, calc(100vh - 23rem)); overflow:hidden; border:1px solid var(--line); border-radius:12px; background:var(--card); touch-action:none; cursor:grab; user-select:none; }
 .cn-sky:active { cursor:grabbing; }
 .cn-world { position:absolute; left:0; top:0; transform-origin:0 0; }
 .cn-edges { position:absolute; left:0; top:0; overflow:visible; }
@@ -38,3 +38,6 @@
 
 .cn-sheet h3 { margin:0; font-size:1.1rem; }
 .cn-sheet .grid { padding:0 0 1rem; }
+.cn-node.nl > span:last-child { display:none; } /* zoomed out: only the busiest people, and whoever you point at, keep their names */
+@media (min-width:700px) { .page.connections:has(.cn-sky) { max-width:min(96rem, 100%); } } /* the constellation gets the whole window */
+.cn-up { display:inline-flex; align-items:center; min-height:2.75rem; margin:0 0 .25rem; font-weight:600; }
