@@ -7,7 +7,7 @@ import { backfillApi } from "./backfill";
 import { batchContextStatements, batches } from "./batches";
 import { bulkApi } from "./bulk";
 import { audit, checkEgress, egressStates } from "./egress";
-import { dropPending, enrichAgent, enrichApi, enrichDetail } from "./enrich";
+import { enrichAgent, enrichApi, enrichDetail } from "./enrich";
 import type { Env } from "./env";
 import { faceAgent, faceApi, photoYears, queueFaces } from "./faces";
 import { feedbackAdmin, feedbackApi } from "./feedback";
@@ -23,7 +23,8 @@ import { inviteApi, joinAdmin, joinRoute } from "./join";
 import { memoriesAgent, memoriesApi } from "./memories";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { notifyApi, runNotifications } from "./notify";
-import { activityApi, logEdits } from "./activity";
+import { pushApi, runPush } from "./push";
+import { activityApi } from "./activity";
 import { canSee, frontFlags, photoGuard, privacyApi, privacyOf } from "./privacy";
 import { shareCommentsApi } from "./sharecomments";
 import { notHidden, unseenIds } from "./visibility";
@@ -44,6 +45,7 @@ import { keyUploads, madeByUpload, uploadsAgent, uploadsApi } from "./uploads";
 import { stationsApi } from "./stations";
 import { homeApi } from "./home";
 import { commentsApi } from "./comments";
+import { captionStatements, captionsApi } from "./captions";
 import { scrollApi } from "./scroll";
 import { familyApi } from "./family";
 import { petsApi } from "./pets";
@@ -149,6 +151,7 @@ app.route("/api/admin", joinAdmin);
 app.route("/api", inviteApi);
 app.route("/api", feedbackApi);
 app.route("/api/notify", notifyApi);
+app.route("/api/push", pushApi);
 app.route("/api/activity", activityApi);
 app.route("/agent", backupAgent);
 app.route("/api", familyApi);
@@ -157,6 +160,7 @@ app.route("/api", connectionsApi);
 app.route("/api", lifelinesApi);
 app.route("/api", goalsApi);
 app.route("/api", commentsApi);
+app.route("/api", captionsApi);
 app.route("/api", scrollApi);
 app.route("/api", shareCommentsApi);
 app.route("/api", restoreApi);
@@ -497,21 +501,17 @@ app.patch("/api/photos/:id", async (c) => {
   if (note !== undefined && note !== photo.note) stmts.push(...(await noteStatements(c.env.DB, id, note, c.get("email"))));
   // a caption a person typed is a locked 'user' assertion; a new one replaces it, an empty one removes it
   const caption = b.caption === undefined ? undefined : (b.caption ?? "").trim() || null;
-  if (caption !== undefined) {
-    stmts.push(c.env.DB.prepare(
-      "UPDATE assertions SET status = 'superseded' WHERE subject_type = 'photo' AND subject_id = ? AND field = 'caption' AND source = 'user' AND status != 'superseded'",
-    ).bind(id), dropPending(c.env.DB, id, "caption"));
-    if (caption) stmts.push(c.env.DB.prepare(
-      `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at)
-       VALUES ('photo', ?, 'caption', ?, 'user', NULL, '[]', 'accepted', 1, ?, ?)`,
-    ).bind(id, JSON.stringify(caption), c.get("email"), Date.now()), ...logEdits(c.env.DB, c.get("email"), "caption", [id]));
-  }
+  if (caption !== undefined) stmts.push(...captionStatements(c.env.DB, id, caption, c.get("email")));
   if (stmts.length) await c.env.DB.batch(stmts);
   return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());
 });
 
-// the scheduled run builds and sends email digests (#18); it needs a cron trigger in wrangler.jsonc to run
+// the scheduled run (wrangler.jsonc triggers, every 10 minutes) sends email (#18) and phone pushes; one failing
+// doesn't stop the other
 export default {
   fetch: app.fetch,
-  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(runNotifications(env, Date.now())),
+  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) =>
+    ctx.waitUntil(Promise.allSettled([runNotifications(env, Date.now()), runPush(env, Date.now())]).then((r) => {
+      for (const x of r) if (x.status === "rejected") console.log(`[scheduled] ${x.reason}`);
+    })),
 };

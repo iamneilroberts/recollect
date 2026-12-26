@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, day, imgUrl, setPhotoList } from "./api";
 import { tz } from "./Kudos";
+import { EmailPrompt } from "./Notifications";
 
 /** One line of GET /api/activity: what others did to photos of you (or photos you commented on), grouped by the server. */
 type Item = {
-  key: string; kind: "reaction" | "comment" | "edit" | "face_confirmed" | "answer"; at: number; unread: boolean; text: string;
+  key: string; kind: "reaction" | "comment" | "edit" | "face_confirmed" | "answer" | "mention"; at: number; unread: boolean; text: string;
   quote: string | null; emojis: string[]; actors: string[]; person_id: string | null;
   photos: { id: string; copies_v: number; rotation: number }[]; photo_count: number;
 };
@@ -78,6 +79,7 @@ export function Activity() {
     });
 
   useEffect(() => {
+    (navigator as { clearAppBadge?: () => Promise<void> }).clearAppBadge?.().catch(() => {}); // the home-screen icon's count
     // read on open: the bell clears now, while this visit still shows which lines are new
     load().then((l) => { if (l.some((i) => i.unread)) seen(l).catch(() => {}); })
       .catch((e) => setError(`Activity didn't load (${e.message}). Reload the page to try again.`));
@@ -100,6 +102,7 @@ export function Activity() {
         {items?.some((i) => i.unread) && <button className="linkish" onClick={markAll}>Mark all as read</button>}
       </div>
       {error && <p className="error">{error}</p>}
+      <EmailPrompt />
       {items && !items.length && (
         <p className="sub">Nothing yet. When someone reacts to, comments on, tags you in or adds details to a photo of you, it shows up here.</p>
       )}

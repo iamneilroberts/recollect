@@ -10,6 +10,7 @@ import { MAX_NOTE, noteStatements } from "./notes";
 import { photoVisitorComments } from "./sharecomments";
 import { shownValues } from "./shown";
 import { newId } from "./ulid";
+import { MAX_STORED, plainMentions, withMentions } from "./mentions";
 import { isSensitive, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -22,6 +23,17 @@ const readyPhoto = (db: D1Database, id: string) =>
   ID_RE.test(id) ? db.prepare("SELECT id, note FROM photos WHERE id = ? AND status = 'ready'").bind(id).first<{ id: string; note: string | null }>() : null;
 
 const NAME = (col: string) => `(SELECT pe.display_name FROM users u JOIN people pe ON pe.id = u.person_id WHERE u.email = ${col})`;
+
+/** Everyone who uses the app, for @mention suggestions and for showing a mention's name: id and the linked person's
+ *  name, else the email's first part (as activity names them); `me` marks the caller. No emails. */
+commentsApi.get("/members", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT u.id, COALESCE(pe.display_name, substr(u.email, 1, instr(u.email, '@') - 1)) AS name, u.person_id,
+            pe.birth_year, pe.relation_to_me, u.email = ? AS me
+     FROM users u LEFT JOIN people pe ON pe.id = u.person_id ORDER BY name COLLATE NOCASE, u.id`,
+  ).bind(c.get("email")).all<any>();
+  return c.json({ members: results.map((r) => ({ ...r, me: !!r.me })) });
+});
 
 async function reactionsOf(db: D1Database, photoId: string, email: string) {
   const { results } = await db.prepare(
@@ -56,11 +68,18 @@ commentsApi.post("/photos/:id/comments", async (c) => {
   if (!photo) return c.json({ error: "not found" }, 404);
   const b: any = await c.req.json().catch(() => null);
   const text = typeof b?.text === "string" ? b.text.trim() : "";
-  if (!text || text.length > MAX_COMMENT) return c.json({ error: "invalid body" }, 400);
+  // the limit is on what people read (mentions as "@Name"); the stored tokens may run longer, up to MAX_STORED
+  if (!text || plainMentions(text).length > MAX_COMMENT || text.length > MAX_STORED) return c.json({ error: "invalid body" }, 400);
   const id = newId(), now = Date.now();
+  const m = await withMentions(db, text);
   await db.batch([
-    db.prepare("INSERT INTO comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, photo.id, email, text, now),
+    db.prepare("INSERT INTO comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, photo.id, email, m.text, now),
     logActivity(db, email, "comment", photo.id, id, now),
+    ...(m.ids.length ? [
+      db.prepare("INSERT INTO comment_mentions (comment_id, user_id) SELECT ?, value FROM json_each(?)").bind(id, JSON.stringify(m.ids)),
+      // one mention event per comment; activity.ts sends it to the members in comment_mentions, never the author
+      logActivity(db, email, "mention", photo.id, id, now),
+    ] : []),
   ]);
   const row = await db.prepare(`SELECT c.*, ${NAME("c.author")} AS author_name FROM comments c WHERE c.id = ?`).bind(id).first();
   return c.json(commentOut(row, email));
@@ -76,7 +95,8 @@ commentsApi.delete("/photos/:id/comments/:cid", async (c) => {
   if (cm.author !== c.get("email") && c.get("role") !== "admin") return c.json({ error: "only its writer or an admin can delete a comment" }, 403);
   await db.batch([
     db.prepare("DELETE FROM comments WHERE id = ?").bind(cid),
-    db.prepare("DELETE FROM activity WHERE photo_id = ? AND kind = 'comment' AND detail = ?").bind(id, cid), // no ghost line
+    db.prepare("DELETE FROM comment_mentions WHERE comment_id = ?").bind(cid),
+    db.prepare("DELETE FROM activity WHERE photo_id = ? AND kind IN ('comment', 'mention') AND detail = ?").bind(id, cid), // no ghost line
   ]);
   return c.json({ ok: true });
 });
@@ -106,7 +126,7 @@ commentsApi.post("/photos/:id/comments/:cid/note", async (c) => {
   // claim the comment first (compare-and-set), so two taps at once add it once; give it back if the note is full
   const claim = await db.prepare("UPDATE comments SET noted_at = ? WHERE id = ? AND noted_at IS NULL").bind(Date.now(), cid).run();
   if (!claim.meta.changes) return c.json({ error: "this comment is already in the note" }, 409);
-  const out = await appendToNote(db, photo, `${cm.author_name ?? cm.author} said: ${cm.text.replace(/\s+/g, " ")}`, c.get("email"));
+  const out = await appendToNote(db, photo, `${cm.author_name ?? cm.author} said: ${plainMentions(cm.text).replace(/\s+/g, " ")}`, c.get("email"));
   if (!out) {
     await db.prepare("UPDATE comments SET noted_at = NULL WHERE id = ?").bind(cid).run();
     return c.json({ error: "the photo's note is full or busy; shorten it or try again" }, 409);

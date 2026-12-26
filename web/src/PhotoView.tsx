@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { BackBox, CameraLine } from "./Ingest";
 import { api, basisText, displayNames, imgUrl, photoList, setPhotoList, useMe, usePeopleLabels, usePoll, type Enrich, type Face, type Fix, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
 import { FixedOvernight } from "./Overnight";
@@ -77,6 +77,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [showIgnored, setShowIgnored] = useState(false);
   const [showFaces, setShowFacesState] = useState(facesOn);
   const setShowFaces = (v: boolean) => { facesOn = v; setShowFacesState(v); };
+  // naming mode: face boxes on, a bar that says what to do, and the next unknown face opens after each one is named
+  const [naming, setNaming] = useState(false);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [ready, setReady] = useState<File | null>(null);
@@ -249,6 +251,13 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const ignored = faces.filter((f) => f.status === "ignored").length;
   const visible = cropFaces(faces.filter((f) => showIgnored || f.status !== "ignored"), shownCrop(ed, placing));
   const sheetFace = faces.find((f) => f.id === sheetId) ?? null;
+  const isUnknown = (f: Face) => f.status === "unknown" || (f.status === "suggested" && !f.person_id);
+  const unknowns = faces.filter(isUnknown);
+  const guesses = faces.filter((f) => (f.status === "suggested" || f.status === "auto") && f.person_id); // Yes / No on each
+  const namedFaces = [...new Map(faces.filter((f) => f.status === "confirmed" && f.person_id).map((f) => [f.person_id, f])).values()];
+  // answering "who is this?" turns the face boxes on and marks the face asked about (the boxes then stay on)
+  // (phones: the details sheet drops to half, so the photo and the marked face show above it)
+  const ask = (fid: string) => { setShowOrig(false); setShowFaces(true); setFull(false); setSheetId(fid); };
   const boxAt = (cx: number, cy: number, w: number, h: number): Box =>
     ({ w, h, x: Math.min(Math.max(cx - w / 2, 0), 1 - w), y: Math.min(Math.max(cy - h / 2, 0), 1 - h) });
   const placeAt = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -276,6 +285,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const mk = 96 / Math.max(dw, dh); // mini-map scale
   // a label made before a rename is ignored: it must still start with the name the face has now
   const nm = (f: Face) => { const l = f.person_id && labels.get(f.person_id); return l && f.person_name && l.startsWith(f.person_name) ? l : f.person_name; };
+  // a first name says enough unless someone else in this photo has it too; then the full label (#8)
+  const first = (f: Face) => (f.person_name ?? "").trim().split(/\s+/)[0];
+  const shortName = (f: Face) => namedFaces.some((g) => g !== f && first(g).toLowerCase() === first(f).toLowerCase()) ? nm(f) : first(f);
   const chipText = (f: Face) =>
     f.status === "confirmed" ? `${nm(f)} ✓` : f.status === "suggested" ? `${nm(f) ?? "Someone"}?` : f.status === "auto" ? `${nm(f)} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
 
@@ -378,7 +390,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             {boxes && !showOrig && visible.map((f) => (
               <button
                 key={f.id}
-                className={"fbox " + cls(f)}
+                className={"fbox " + cls(f) + (f.id === sheetId ? " asked" : "")}
+                data-face={f.id}
                 style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
                 aria-label={f.person_name ? `Face: ${f.person_name}` : "Face"}
                 onClick={() => setSheetId(f.id)}
@@ -421,10 +434,12 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
           </button>
           {faces.length > 0 && !review && (
-            <button className={"tool" + (showFaces ? " on" : "")} onClick={() => setShowFaces(!showFaces)} aria-pressed={showFaces} aria-label={showFaces ? "Hide face boxes" : "Show face boxes"}>
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" />
-                {!showFaces && <path d="M4 4l16 16" />}
+            <button className={"tool facetool" + (showFaces ? " on" : "")} onClick={() => setShowFaces(!showFaces)} aria-pressed={showFaces} aria-label={showFaces ? "Hide face boxes" : "Show face boxes"}>
+              {/* a face box: corner brackets around a head and shoulders, filled while the boxes show */}
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" />
+                <circle cx="12" cy="10" r="3" fill={showFaces ? "currentColor" : "none"} />
+                <path d="M7 18c.8-2.4 2.7-3.6 5-3.6s4.2 1.2 5 3.6" fill={showFaces ? "currentColor" : "none"} />
               </svg>
             </button>
           )}
@@ -466,17 +481,39 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         ai={aiCaption || null}
         onSaved={load}
       />
-      <div className="chips pchips" aria-label="People in this photo">
-        {visible.map((f) => (
-          <button key={f.id} className={"chip " + cls(f)} onClick={() => setSheetId(f.id)}>{chipText(f)}</button>
-        ))}
-        {ignored > 0 && (
-          <button className={"chip" + (showIgnored ? " on" : "")} aria-pressed={showIgnored} onClick={() => setShowIgnored(!showIgnored)}>
-            {showIgnored ? "Hide ignored" : `${ignored} ignored`}
+      {/* compact: the named people as one line of names, every unknown face behind one chip, the rest as small links;
+          fixing a named face goes through its box (Fix names), as each box opens that face's sheet */}
+      <div className="pchips ppeople" aria-label="People in this photo">
+        {namedFaces.length > 0 && (
+          <span className="pnames">
+            <span className="sub">In this photo: </span>
+            {namedFaces.map((f, i) => <Fragment key={f.id}>{i > 0 && ", "}<a href={`#/people/${f.person_id}`}>{shortName(f)}</a></Fragment>)}
+          </span>
+        )}
+        {unknowns.length > 0 && (
+          <button className="chip unk" onClick={() => { setNaming(true); ask(unknowns[0].id); }}>
+            {unknowns.length === 1 ? "Who is this?" : `Who are these ${unknowns.length}?`}
           </button>
         )}
-        {!placing && <button className="chip" onClick={() => { setShowOrig(false); setPlacing(true); setFull(false); }}>+ Tag someone missed</button>}
+        {guesses.map((f) => <button key={f.id} className={"chip " + cls(f)} onClick={() => ask(f.id)}>{chipText(f)}</button>)}
+        {/* naming: every named face as a chip too, since a box can be tiny in a group photo */}
+        {naming && faces.filter((f) => f.status === "confirmed").map((f) => <button key={f.id} className="chip ok" onClick={() => ask(f.id)}>{chipText(f)}</button>)}
+        {showIgnored && faces.filter((f) => f.status === "ignored").map((f) => <button key={f.id} className="chip ign" onClick={() => ask(f.id)}>Ignored</button>)}
+        <span className="plinks">
+          {!placing && <button className="linkish" onClick={() => { setNaming(false); setShowOrig(false); setPlacing(true); setFull(false); }}>+ Tag someone missed</button>}
+          {namedFaces.length > 0 && !naming && <button className="linkish" onClick={() => { setNaming(true); setShowOrig(false); setShowFaces(true); setFull(false); }}>Fix names</button>}
+          {ignored > 0 && <button className="linkish" aria-pressed={showIgnored} onClick={() => setShowIgnored(!showIgnored)}>{showIgnored ? "Hide ignored" : `${ignored} ignored`}</button>}
+        </span>
       </div>
+      {naming && !placing && (
+        <div className="card placebar">
+          <p className="sub">{unknowns.length ? `Tap a face box to say who it is. ${unknowns.length} still unknown.` : "Tap a face box to change who it is."}</p>
+          <div className="row">
+            {unknowns.length > 0 && <button className="big primary" onClick={() => ask(unknowns[0].id)}>Next face</button>}
+            <button className="big" onClick={() => setNaming(false)}>Done</button>
+          </div>
+        </div>
+      )}
       <PhotoPets photoId={photo.id} />
       {placing && (
         <div className="card placebar">
@@ -559,9 +596,13 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           face={sheetFace}
           photo={photo}
           onClose={() => setSheetId(null)}
+          onSwitch={setSheetId}
           onChanged={async (keepOpen) => {
             await load();
-            if (!keepOpen) setSheetId(null);
+            if (keepOpen) return;
+            // naming mode: on to the next face nobody has named yet
+            const next = naming ? loaded.get(id)?.photo.faces?.find((f) => f.id !== sheetFace.id && isUnknown(f)) : undefined;
+            setSheetId(next?.id ?? null);
           }}
         />
       )}
@@ -624,8 +665,8 @@ function DetailSheet({ full, setFull, children }: { full: boolean; setFull: (v: 
   );
 }
 
-function FaceSheet({ face, draft, photo, onClose, onChanged }: {
-  face: Face; draft?: Box; photo: PhotoDetail; onClose: () => void; onChanged: (keepOpen: boolean) => Promise<void>;
+function FaceSheet({ face, draft, photo, onClose, onSwitch, onChanged }: {
+  face: Face; draft?: Box; photo: PhotoDetail; onClose: () => void; onSwitch?: (faceId: string) => void; onChanged: (keepOpen: boolean) => Promise<void>;
 }) {
   const [mode, setMode] = useState<"main" | "pick" | "new">("main");
   const [people, setPeople] = useState<PersonRow[]>([]);
@@ -663,7 +704,11 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
   const label = displayNames(people);
 
   return (
-    <div className="backdrop" onClick={onClose}>
+    <div className="backdrop light" onClick={(e) => {
+      // a tap on another face box behind the sheet switches to that face in one tap, instead of only closing
+      const box = onSwitch && document.elementsFromPoint(e.clientX, e.clientY).find((el): el is HTMLElement => el instanceof HTMLElement && !!el.dataset.face);
+      if (box) onSwitch!(box.dataset.face!); else onClose();
+    }}>
       <div className="sheet" role="dialog" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <FaceCrop crop={crop} className="med" />

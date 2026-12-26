@@ -28,8 +28,9 @@ const what = (n: Notice) =>
   : n.purpose === "download" ? `${n.from} wants to download a photo of ${n.person!.name}`
   : `${n.from} wants to share a photo of ${n.person!.name} in ${n.share_title ? `“${n.share_title}”` : "a link"}`;
 
-/** Home: sharing requests and questions waiting on you. New ones open in full once; after that, one line. */
-export function HomeNotices() {
+/** Home: sharing requests and questions waiting on you. New ones open in full once; after that, one line. compact, for the
+ *  top of the members' feed: shorter words, and only the newest one opens. */
+export function HomeNotices({ compact = false }: { compact?: boolean }) {
   const [items, setItems] = useState<Notice[]>([]);
   const [show, setShow] = useState<"new" | "all" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,14 +67,15 @@ export function HomeNotices() {
     }
   }
 
-  const shown = show === "new" ? items.filter((x) => x.new) : items;
+  const fresh = items.filter((x) => x.new);
+  const shown = show === "new" ? (compact ? fresh.slice(0, 1) : fresh) : items; // compact: the newest one, so the feed still shows
   if (!items.length) return null;
   const nReq = items.filter((x) => x.kind === "request").length, nQ = items.length - nReq;
   if (!show || !shown.length)
     return (
       <p className="notices-line">
         <button className="linkish" onClick={() => setShow("all")}>
-          {[nReq && plural(nReq, "pending request"), nQ && plural(nQ, "question for you", "questions for you")].filter(Boolean).join(" · ")} →
+          {[nReq && plural(nReq, compact ? "request" : "pending request"), nQ && (compact ? plural(nQ, "question") : plural(nQ, "question for you", "questions for you"))].filter(Boolean).join(" · ")} →
         </button>
       </p>
     );
@@ -105,6 +107,7 @@ export function HomeNotices() {
         {reqs.length > 1 && <button className="big" disabled={busy} onClick={() => act(reqs, "approve")}>Allow all ({reqs.length})</button>}
         {reqs.length > 1 && <button className="big" disabled={busy} onClick={() => act(reqs, "deny")}>Decline all ({reqs.length})</button>}
         {qs.length > 1 && <button className="big" disabled={busy} onClick={() => act(qs, "deny")}>Dismiss all questions ({qs.length})</button>}
+        {compact && show === "new" && items.length > shown.length && <button className="linkish" onClick={() => setShow("all")}>{items.length - shown.length} more</button>}
         <button className="linkish" onClick={() => setShow(null)}>Hide</button>
       </div>
     </section>

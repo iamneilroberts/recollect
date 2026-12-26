@@ -6,6 +6,7 @@ import { Hono, type Context } from "hono";
 import { addUser } from "./admin";
 import type { HEnv } from "./batches";
 import { audit } from "./egress";
+import { queueJoinEmail } from "./notify";
 
 export const RELATIONS = ["Child", "Grandchild", "Parent", "Sibling", "Cousin", "Aunt/Uncle", "Niece/Nephew", "In-law", "Spouse/Partner", "Friend", "Other"];
 export const MAX_NAME = 80, MAX_DETAIL = 120, MAX_MESSAGE = 1000;
@@ -74,6 +75,8 @@ async function request(c: C, email: string) {
        status = 'pending', updated_at = excluded.updated_at, decided_by = NULL, decided_at = NULL
      WHERE join_requests.status != 'declined' OR join_requests.decided_at <= ?8`,
   ).bind(email, name, b.relation, detail || null, message || null, inviter, now, again).run();
+  // a new request (not an edit of a waiting one): the admins get an email
+  if (cur?.status !== "pending") await queueJoinEmail(db, { name, relation: b.relation, detail: detail || null }, now).catch((e) => console.log(`[join] email: ${e}`));
   return c.json({ ok: true });
 }
 
