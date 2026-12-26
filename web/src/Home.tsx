@@ -6,6 +6,7 @@ import { Blur } from "./Sensitive";
 import { FeedbackLink } from "./Feedback";
 import { FamilyWeek, tz, type Kudos } from "./Kudos";
 import { HomeGoals } from "./Goals";
+import { YearCard } from "./Year";
 
 type Named = { id: string; name: string; photos: number };
 type HomeData = {
@@ -93,6 +94,8 @@ export function Home() {
       {cards && cards.length > 0 && <ul className="todos">{cards.map((c) => <TodoRow key={c.kind} c={c} />)}</ul>}
 
       <HomeGoals />
+
+      <YearCard />
 
       {kudos && <><h3>The family's week</h3><FamilyWeek w={kudos.week} /></>}
 
