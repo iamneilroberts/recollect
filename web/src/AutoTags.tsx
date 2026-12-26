@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, basisText, setPhotoList, type Crop } from "./api";
+import { api, basisText, setPhotoList, useMe, type Crop } from "./api";
 import { FaceCrop } from "./Faces";
 
 type Tile = Crop & { face_id: string; match_score: number; match_basis: unknown };
@@ -9,7 +9,7 @@ type Data = { threshold: number | null; min_samples: number; min_margin: number;
 /** Auto-tags: the level (admin), and every auto-tag grouped by person to confirm or reject. */
 export function AutoTags() {
   const [d, setD] = useState<Data | null>(null);
-  const [admin, setAdmin] = useState(false);
+  const admin = useMe()?.role === "admin";
   const [on, setOn] = useState(false);
   const [level, setLevel] = useState(0.6);
   const [wrong, setWrong] = useState<Set<string>>(new Set());
@@ -27,10 +27,7 @@ export function AutoTags() {
       setError(`Could not load auto-tags (${(e as Error).message})`);
     }
   }, []);
-  useEffect(() => {
-    load();
-    api<{ role: string }>("GET", "/api/me").then((m) => setAdmin(m.role === "admin")).catch(() => {});
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
 
   async function saveLevel() {
     setBusy(true);

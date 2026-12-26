@@ -9,6 +9,7 @@ import { originsOf } from "./sharecomments";
 import { liveAssertions, resolve, type Shown, shownValues, SOURCE_RANK } from "./shown";
 import { isSensitive, notFlagged, notHidden } from "./visibility";
 import { AUTO_T, openRuns, photoFixes } from "./backfill";
+import { MEMBER, NAME } from "./goals";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 export const CHUNK = 10;
@@ -407,10 +408,17 @@ export async function enrichDetail(db: D1Database, photoId: string) {
     photoFixes(db, photoId),
   ]);
   const shown = shownMap.get(photoId) ?? {};
-  // a value read from a visitor's comment on a shared album says so (lane Q)
-  const origins = await originsOf(db, [...Object.values(shown).map((s) => s.assertion_id), ...pend.results.map((a) => a.assertion_id)]);
+  // a value read from a visitor's comment on a shared album says so (lane Q); a locked one names the member who typed
+  // or accepted it, for its "✓ Kat" chip (#5; whose it is follows photoCredits)
+  const [origins, by] = await Promise.all([
+    originsOf(db, [...Object.values(shown).map((s) => s.assertion_id), ...pend.results.map((a) => a.assertion_id)]),
+    db.prepare(`SELECT a.id, ${NAME} AS name FROM assertions a ${MEMBER("CASE WHEN a.source = 'user' THEN a.created_by ELSE a.accepted_by END")}
+                WHERE a.locked = 1 AND a.id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(Object.values(shown).map((s) => s.assertion_id))).all<{ id: number; name: string }>()
+      .then((r) => new Map(r.results.map((x) => [x.id, x.name]))),
+  ]);
   return {
-    shown: Object.fromEntries(Object.entries(shown).map(([f, s]) => [f, { ...s, origin: origins.get(s.assertion_id) ?? null }])),
+    shown: Object.fromEntries(Object.entries(shown).map(([f, s]) => [f, { ...s, origin: origins.get(s.assertion_id) ?? null, by: by.get(s.assertion_id) ?? null }])),
     pending: pend.results.map((a) => ({
       assertion_id: a.assertion_id, field: a.field, value: JSON.parse(a.value), evidence: a.evidence ? JSON.parse(a.evidence) : [],
       current: shown[a.field] ? { value: shown[a.field].value, source: shown[a.field].source } : null, origin: origins.get(a.assertion_id) ?? null,

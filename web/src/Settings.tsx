@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, scans, useMe, type ImgInfo, type ListMeta, type Privacy } from "./api";
+import { api, scans, setAdminTools, useMe, type ImgInfo, type ListMeta, type Privacy } from "./api";
 import { PhotoGrid } from "./Details";
 import { StationKeys } from "./Station";
 import { FeedbackAdmin, FeedbackLink } from "./Feedback";
@@ -62,6 +62,11 @@ export function Settings() {
       <section className="card notify-list">
         <h3>Appearance</h3>
         <ThemeSetting />
+        {/* #22: from the real role, so the switch stays here while admin tools are off */}
+        {(admin || me?.masked) && <>
+          <label><input type="checkbox" checked={!me?.masked} onChange={(e) => setAdminTools(e.target.checked)} /> Show admin tools</label>
+          <p className="sub">Turn off to see Recollect the way family members do, on this device only.</p>
+        </>}
       </section>
       {scans(me) && <StationKeys />}
       <section className="card">
@@ -102,13 +107,14 @@ export function Hidden() {
   );
 }
 
-export function PrivacyBadges({ privacy }: { privacy?: Privacy }) {
+/** #12: a hidden or sensitive photo says so on the photo itself, not at the bottom of its details. */
+export function PrivacyBanner({ privacy }: { privacy?: Privacy }) {
   if (!privacy || (!privacy.hidden && !privacy.sensitive)) return null;
   return (
-    <div className="priv-badges">
-      {privacy.hidden && <span className="priv-badge">Hidden</span>}
-      {privacy.sensitive && <span className="priv-badge">Sensitive</span>}
-    </div>
+    <p className="pbanner">
+      {[privacy.hidden && `Hidden${privacy.hidden_by ? ` by ${privacy.hidden_by}` : ""}: only ${privacy.hidden_by ?? "whoever hid it"} and the admins can see it`,
+        privacy.sensitive && "Sensitive: never shared or downloaded"].filter(Boolean).join(" · ")}
+    </p>
   );
 }
 

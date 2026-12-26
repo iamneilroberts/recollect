@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ageLabel, api, basisText, setPhotoList, yearLabel, type FaceTile, type PersonRecord, type PersonRow } from "./api";
+import { ageLabel, api, basisText, displayNames, setPhotoList, useMe, yearLabel, type FaceTile, type PersonRecord, type PersonRow } from "./api";
 import { FaceCrop } from "./Faces";
 import { RecordTabs } from "./Records";
 import { RememberBox } from "./Remember";
@@ -15,6 +15,7 @@ export function People() {
   useEffect(() => {
     api<PersonRow[]>("GET", "/api/people").then(setRows).catch((e) => setError(`Could not load people (${e.message})`));
   }, []);
+  const label = displayNames(rows ?? []);
   return (
     <main className="page">
       <RecordTabs cur="people" />
@@ -32,7 +33,7 @@ export function People() {
             <a href={`#/people/${p.id}`}>
               {p.cover ? <FaceCrop crop={p.cover} className="med" /> : <span className="facecrop med" />}
               <span>
-                <strong>{p.display_name}</strong>
+                <strong>{label.get(p.id)}</strong>
                 {p.relation_to_me && <span className="sub">{p.relation_to_me}</span>}
                 <span className="sub">
                   {p.confirmed_count} photo{p.confirmed_count === 1 ? "" : "s"}
@@ -57,7 +58,7 @@ export function Person({ id }: { id: string }) {
   const [msg, setMsg] = useState("");
   const [f, setF] = useState({ display_name: "", full_name: "", nicknames: "", relation_to_me: "", birth_year: "", death_year: "", notes: "" });
   const [mine, setMine] = useState<string | null | undefined>(undefined); // account's person_id
-  const [admin, setAdmin] = useState(false);
+  const admin = useMe()?.role === "admin";
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [fromTree, setFromTree] = useState<string[]>([]);
@@ -87,7 +88,7 @@ export function Person({ id }: { id: string }) {
   );
   useEffect(() => {
     load(true);
-    api<{ person_id?: string | null; role?: string }>("GET", "/api/users/me").then((m) => { setMine(m.person_id ?? null); setAdmin(m.role === "admin"); }).catch(() => {});
+    api<{ person_id?: string | null }>("GET", "/api/users/me").then((m) => setMine(m.person_id ?? null)).catch(() => {}); // which person I am; the role comes from useMe
     api<{ badges: Badge[] }>("GET", `/api/people/${id}/badges?tz=${tz()}`).then((r) => setBadges(r.badges)).catch(() => {});
   }, [load, id]);
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, imgUrl, placeName, placeWhere, plural, recheck, setPhotoList, type Enrich, type Event, type ImgInfo, type Item, type ListMeta, type Origin, type Pending, type Place, type Shown } from "./api";
+import { api, imgUrl, placeName, placeWhere, plural, recheck, setPhotoList, useMe, type Enrich, type Event, type ImgInfo, type Item, type ListMeta, type Origin, type Pending, type Place, type Shown } from "./api";
 import { Blur } from "./Sensitive";
 import { appendText, MicButton } from "./Dictation";
 import { VisitorTag } from "./VisitorComments";
@@ -58,7 +58,7 @@ export function fmt(field: string, v: unknown): string {
   return String(v);
 }
 
-/** Badge text for where a value came from. A note's facts are `user` but not locked. */
+/** Where a value came from. A note's facts are `user` but not locked. */
 function src(s: { source: string; locked?: boolean }) {
   if (s.source === "user") return s.locked === false ? "note" : "you";
   if (s.source === "batch_context") return "batch";
@@ -66,10 +66,12 @@ function src(s: { source: string; locked?: boolean }) {
   return "AI";
 }
 const isAI = (s: { source: string }) => src(s) === "AI";
-export const Src = ({ s }: { s: { source: string; locked?: boolean; origin?: Origin | null } }) =>
-  s.origin ? <VisitorTag o={s.origin} short ok={s.locked} /> : (
-    <span className={"src " + src(s).toLowerCase()}>{src(s)}{s.locked && s.source !== "user" ? " ✓" : ""}</span>
-  );
+/** #5, the brand's pair: a person's confirmed value is ink, "✓ Kat"; the AI's is pencil, "AI guess"; a note's is plain text. */
+export const Src = ({ s }: { s: { source: string; locked?: boolean; origin?: Origin | null; by?: string | null } }) =>
+  s.origin ? <VisitorTag o={s.origin} short ok={s.locked} />
+    : s.locked ? <span className="src you">✓ {s.by ?? "Confirmed"}</span>
+    : src(s) === "note" ? <span className="sub">from a note</span>
+    : <span className={"src " + src(s).toLowerCase()}>{src(s) === "AI" ? "AI guess" : src(s)}</span>;
 
 /** Evidence may arrive as a JSON string from the database. */
 function ev(e: unknown): string[] {
@@ -210,6 +212,7 @@ export function DetailsCard({ id, shown, pending, enrich, note, noteDirty, onCha
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const checking = enrich?.status === "queued" || enrich?.status === "running";
+  const admin = useMe()?.role === "admin"; // the AI's check is an admin detail (#12)
 
   // the date row combines the two date fields
   const dateShown = shown.date_earliest ?? shown.date_latest;
@@ -255,10 +258,12 @@ export function DetailsCard({ id, shown, pending, enrich, note, noteDirty, onCha
     <section className="card details">
       <div className="dhead">
         <h3>Details</h3>
-        <span className="sub">{statusText(enrich)}</span>
-        <button className="big" disabled={checking || busy} onClick={async () => { setMsg(await recheck({ photo_ids: [id] })); await onChanged(); }}>
-          Re-check
-        </button>
+        {admin && <>
+          <span className="sub">{statusText(enrich)}</span>
+          <button className="big" disabled={checking || busy} onClick={async () => { setMsg(await recheck({ photo_ids: [id] })); await onChanged(); }}>
+            Re-check
+          </button>
+        </>}
       </div>
       {msg && <p className="sub">{msg}</p>}
       {err && <p className="error">{err}</p>}
@@ -289,7 +294,7 @@ export function DetailsCard({ id, shown, pending, enrich, note, noteDirty, onCha
             )}
             {s && text && <Src s={s} />}
             {s && text && isAI(s) && !s.locked && r.kind !== "read" && (
-              <button className="okbtn" disabled={busy} onClick={() => accept(r.key)} aria-label={`Accept ${r.label.toLowerCase()}`}>✓</button>
+              <button className="okbtn" disabled={busy} onClick={() => accept(r.key)} aria-label={`${r.label}: looks right`}>Looks right</button>
             )}
           </div>
         );

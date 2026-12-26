@@ -273,7 +273,7 @@ async function placeDetail(db: D1Database, id: string) {
   const photos = (await shownLinks(db, "place", [id])).get(id) ?? [];
   const { results: events } = await db.prepare("SELECT id, name, date_earliest, date_latest FROM events WHERE place_id = ? ORDER BY date_earliest, name COLLATE NOCASE")
     .bind(id).all();
-  return { ...placeOut(r, photos.length), events, photos: await photoItems(db, photos) };
+  return { ...placeOut(r, photos.length), lat: r.lat ?? null, lon: r.lon ?? null, events, photos: await photoItems(db, photos) }; // position: set on this page (#17)
 }
 
 async function eventDetail(db: D1Database, id: string) {

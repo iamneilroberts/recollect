@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AddPhotos } from "./AddPhotos";
-import { api, getMe, scans, useHash, useMe } from "./api";
+import { api, getMe, scans, setAdminTools, useHash, useMe } from "./api";
 import { Gallery } from "./Gallery";
 import { Batches } from "./Batches";
 import { Batch } from "./Batch";
@@ -92,6 +92,9 @@ export function App() {
 
   return (
     <>
+      {me?.masked && ( // #22: admin tools are off on this device; one tap brings them back
+        <div className="asmember" role="status">Viewing as a family member · <button className="linkish" onClick={() => setAdminTools(true)}>Show admin tools</button></div>
+      )}
       <header>
         <h1><a className="wordmark" href="#/">Recollect</a></h1>
         <nav className="tabbar">

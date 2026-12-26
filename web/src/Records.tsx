@@ -3,6 +3,7 @@ import { api, placeName, placeWhere, plural, useMe, type Event, type EventDetail
 import { dateText, isoDay, PhotoGrid, typed } from "./Details";
 import { RememberBox } from "./Remember";
 import { TidyLink } from "./Tidy";
+import { PositionEditor } from "./Timeline";
 
 /** People · Places · Events, at the top of each of the three lists (the nav has no room for more tabs). */
 export function RecordTabs({ cur }: { cur: "people" | "places" | "events" }) {
@@ -272,6 +273,11 @@ export function PlacePage({ id }: { id: string }) {
           </ul>
         </section>
       )}
+      <section className="card">
+        <h3>On the map</h3>
+        <p className="sub">{d.lat != null ? <><a href="#/map">Shown on the map</a>.</> : "Not on the map yet."} Typed in by hand, so the address stays private.</p>
+        <PositionEditor id={id} lat={d.lat ?? null} lon={d.lon ?? null} onSaved={() => load()} />
+      </section>
       <form className="card" onSubmit={save}>
         <h3>About {name}</h3>
         <label>Name<input value={f.name} onChange={set("name")} maxLength={200} placeholder="Grandma's house" /></label>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, imgUrl, plural, type Crop, type ImgInfo, type Pending, type PersonRow } from "./api";
+import { api, displayNames, imgUrl, plural, type Crop, type ImgInfo, type Pending, type PersonRow } from "./api";
 import { ChangeItem, groupChanges, isoDay, Picks } from "./Details";
 import { FaceCrop } from "./Faces";
 import { appendText, MicButton } from "./Dictation";
@@ -269,10 +269,13 @@ export function NamePicker({ draft, people, count, busy, focus, onSave }: { draf
   const [chosen, setChosen] = useState<PersonRow | null>(null);
   const typed = q.trim();
   const matches = typed ? people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(typed.toLowerCase())).slice(0, 5) : people.slice(0, 5);
-  const exact = typed ? people.find((p) => p.display_name.toLowerCase() === typed.toLowerCase()) ?? null : null;
+  // a typed name that two people share picks neither: tap the one you mean (#8)
+  const same = typed ? people.filter((p) => p.display_name.toLowerCase() === typed.toLowerCase()) : [];
+  const exact = same.length === 1 ? same[0] : null;
   const pick = chosen ?? exact ?? (typed && matches.length === 1 ? matches[0] : null);
-  const name = pick?.display_name ?? typed;
-  const canAdd = !!typed && !chosen && !exact;
+  const label = displayNames(people);
+  const name = (pick && label.get(pick.id)) ?? typed;
+  const canAdd = !!typed && !chosen && !same.length;
   return (
     <>
       <input value={q} onChange={(e) => { setQ(e.target.value); setChosen(null); }} placeholder="Type a name" autoFocus={focus}
@@ -284,14 +287,14 @@ export function NamePicker({ draft, people, count, busy, focus, onSave }: { draf
       {matches.length > 0 && (
         <div className="chips">
           {matches.map((p) => (
-            <button key={p.id} type="button" className={"chip" + (pick?.id === p.id ? " on" : "")} onClick={() => { setChosen(p); setQ(p.display_name); }}>{p.display_name}</button>
+            <button key={p.id} type="button" className={"chip" + (pick?.id === p.id ? " on" : "")} onClick={() => { setChosen(p); setQ(p.display_name); }}>{label.get(p.id)}</button>
           ))}
         </div>
       )}
       {typed && !count && <button className="big primary" disabled>Every face is marked as not this person</button>}
       {typed && count > 0 && pick && (
         <button className="big primary" disabled={busy} onClick={() => onSave({ person_id: pick.id }, pick.display_name)}>
-          {count === 1 ? `This is ${pick.display_name}` : `These ${count} are ${pick.display_name}`}<kbd>Enter</kbd>
+          {count === 1 ? `This is ${name}` : `These ${count} are ${name}`}<kbd>Enter</kbd>
         </button>
       )}
       {count > 0 && canAdd && (

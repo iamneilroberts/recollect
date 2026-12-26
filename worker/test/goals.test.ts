@@ -144,6 +144,16 @@ describe("credits", () => {
     expect((await get(`/api/photos/${p}`)).credits).toEqual([{ name: "Kat", did: ["date"] }, { name: "ella.r", did: ["place"] }]);
   });
 
+  it("names the member on a value they typed or accepted, for its ✓ chip; an AI value no one accepted has none (#5)", async () => {
+    const p = await mkPhoto();
+    await date(p); // AI
+    expect((await send("PATCH", `/api/photos/${p}/fields`, { field: "place", value: { name: "Lake Morton" } }, ELLA)).status).toBe(200);
+    const { id } = (await E.DB.prepare("SELECT id FROM assertions WHERE field = 'date_latest'").first()) as any;
+    expect((await send("PATCH", `/api/photos/${p}/fields`, { field: "date_latest", accept: id }, KAT)).status).toBe(200);
+    const s = (await get(`/api/photos/${p}`)).shown;
+    expect([s.place.by, s.date_latest.by, s.date_earliest.by]).toEqual(["ella.r", "Kat", null]);
+  });
+
   it("a value a member typed stays theirs when someone else accepts it", async () => {
     const p = await mkPhoto();
     await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, evidence, status, locked, created_by, created_at) VALUES ('photo', ?, 'place', ?, 'user', '[]', 'proposed', 0, ?, 0)")

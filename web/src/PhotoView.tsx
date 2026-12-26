@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackBox, CameraLine } from "./Ingest";
-import { api, basisText, imgUrl, photoList, setPhotoList, usePoll, type Enrich, type Face, type Fix, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
+import { api, basisText, displayNames, imgUrl, photoList, setPhotoList, usePeopleLabels, usePoll, type Enrich, type Face, type Fix, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
 import { FixedOvernight } from "./Overnight";
 import { DetailsCard } from "./Details";
 import { FaceCrop } from "./Faces";
@@ -9,7 +9,7 @@ import { AlbumBar, ShareSheet } from "./Albums";
 import { PhotoSharing } from "./Sharing";
 import { AskFamily } from "./Ask";
 import { CaptionBox, NoteBox } from "./Note";
-import { PrivacyBadges, PrivacyControls } from "./Settings";
+import { PrivacyBanner, PrivacyControls } from "./Settings";
 import { reviewQueue, setReviewQueue } from "./Review";
 import { useKeys } from "./keys";
 import { Blur } from "./Sensitive";
@@ -66,6 +66,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [photo, setPhoto] = useState<PhotoDetail | null>(() => loaded.get(id)?.photo ?? null);
   const [m3, setM3] = useState<M3>(() => loaded.get(id)?.m3 ?? { shown: {}, pending: [] });
   const [error, setError] = useState("");
+  const labels = usePeopleLabels(); // "Bea (b. 1990)" where two people share a name (#8)
   const [sheetId, setSheetId] = useState<string | null>(null);
   // a face placed by hand where none was detected: tap to place (tap again to move), resize, then name it
   const [placing, setPlacing] = useState(false);
@@ -266,8 +267,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "auto" ? "auto" : f.status === "ignored" ? "ign" : "unk");
   const zb = zoom.bind(area.w, area.h, dw * s, dh * s);
   const mk = 96 / Math.max(dw, dh); // mini-map scale
+  const nm = (f: Face) => (f.person_id && labels.get(f.person_id)) || f.person_name;
   const chipText = (f: Face) =>
-    f.status === "confirmed" ? `${f.person_name} ✓` : f.status === "suggested" ? `${f.person_name ?? "Someone"}?` : f.status === "auto" ? `${f.person_name} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
+    f.status === "confirmed" ? `${nm(f)} ✓` : f.status === "suggested" ? `${nm(f) ?? "Someone"}?` : f.status === "auto" ? `${nm(f)} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
 
   // Save one photo with its caption and date embedded. Phones and the home-screen app use the share sheet (iPhone: Save Image);
   // iOS drops the tap's permission while a big original downloads, so then the file waits behind a second "Save photo" tap.
@@ -336,6 +338,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         </button>
       </div>
       {error && <p className="error">{error}</p>}
+      {!fs && <PrivacyBanner privacy={photo.privacy} />}
       {review && unknown === 0 && (
         <div className="card">
           <p>All faces in this photo are handled.</p>
@@ -377,7 +380,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             {draft && <div className="fbox draft" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.w * 100}%`, height: `${draft.h * 100}%` }} />}
           </div>
           {boxes && visible.map((f) => {
-            const text = f.status === "confirmed" ? f.person_name : f.status === "suggested" ? `${f.person_name ?? ""}?` : f.status === "auto" ? `${f.person_name ?? ""} · auto` : f.status === "ignored" ? "ignored" : "";
+            const text = f.status === "confirmed" ? nm(f) : f.status === "suggested" ? `${nm(f) ?? ""}?` : f.status === "auto" ? `${nm(f) ?? ""} · auto` : f.status === "ignored" ? "ignored" : "";
             if (!text) return null;
             const b = shown(f, rot);
             return (
@@ -476,15 +479,15 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           </div>
         </div>
       )}
-      <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
-      {!!m3.fixes?.length && <FixedOvernight id={photo.id} fixes={m3.fixes} onDone={load} />}
-      <Comments photoId={photo.id} onNoted={load} />
-      <BackBox id={photo.id} suggestedFront={photo.suggested_front} autoBack={photo.back?.back_auto ? photo.back : null} onChanged={load} />
+      {/* #12: what people do, in order: who's in it, the details, then the note box and comments */}
       <DetailsCard id={photo.id} shown={m3.shown} pending={m3.pending} enrich={m3.enrich} note={photo.note} noteDirty={noteDirty} onChanged={load} />
       <CameraLine p={photo} />
       <Credits credits={m3.credits} />
-      <PrivacyBadges privacy={photo.privacy} />
+      {!!m3.fixes?.length && <FixedOvernight id={photo.id} fixes={m3.fixes} onDone={load} />}
+      <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
+      <Comments photoId={photo.id} onNoted={load} />
       <AskFamily id={photo.id} onAnswered={load} />
+      <BackBox id={photo.id} suggestedFront={photo.suggested_front} autoBack={photo.back?.back_auto ? photo.back : null} onChanged={load} />
       <details className="card more" ref={more}>
         <summary>More: rotate, adjust, restore, move, albums, sharing, hide</summary>
         <button
@@ -621,6 +624,7 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
   const crop = { photo_id: photo.id, copies_v: photo.copies_v, rotation: photo.rotation, x: face.x, y: face.y, w: face.w, h: face.h, sensitive: photo.privacy?.sensitive };
   const who = face.person_name ?? "this person";
   const list = people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(q.trim().toLowerCase()));
+  const label = displayNames(people);
 
   return (
     <div className="backdrop" onClick={onClose}>
@@ -677,7 +681,7 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
                   <button disabled={busy} onClick={() => act({ action: "confirm", person_id: p.id })}>
                     {p.cover ? <FaceCrop crop={p.cover} className="sm" /> : <span className="facecrop sm" />}
                     <span>
-                      <strong>{p.display_name}</strong>
+                      <strong>{label.get(p.id)}</strong>
                       <span className="sub">{[p.relation_to_me, `${p.confirmed_count} photo${p.confirmed_count === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}</span>
                     </span>
                   </button>

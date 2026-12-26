@@ -231,6 +231,7 @@ describe("#14 timeline and map", () => {
     expect((await send("PUT", `/api/places/${pl.id}/position`, { lat: 91, lon: 0 })).status).toBe(400);
     expect((await send("PUT", `/api/places/${pl.id}/position`, { lat: 30.55, lon: -88.17 })).status).toBe(200);
     expect((await getJ("/api/map")).places).toMatchObject([{ id: pl.id, lat: 30.55, lon: -88.17, photo_count: 0 }]);
+    expect(await getJ(`/api/places/${pl.id}`)).toMatchObject({ lat: 30.55, lon: -88.17 }); // the place page edits it (#17)
     expect((await send("PUT", `/api/places/${pl.id}/position`, { lat: null, lon: null })).status).toBe(200);
     expect((await getJ("/api/map")).places).toEqual([]);
   });
