@@ -5,7 +5,7 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import { forgetCounts } from "../src/help";
 import { weekStart } from "../src/kudos";
-import { buildDigest } from "../src/notify";
+import { buildWeekly } from "../src/notify";
 import { newId } from "../src/ulid";
 
 const TEAM = "https://test.cloudflareaccess.com";
@@ -267,18 +267,18 @@ describe("badges", () => {
 });
 
 describe("weekly recap email", () => {
-  it("is off by default; when on, the first digest after Monday tells last week's story, once", async () => {
-    const monday = weekStart(Date.now(), 0);
+  it("is off by default; when on, it tells the family's last 7 days", async () => {
+    const now = Date.now();
     const f = await mkFace(await mkPhoto());
     await post(`/api/faces/${f}`, { action: "new_person", person: { display_name: "Uncle Bob" } }, KAT);
-    await E.DB.prepare("UPDATE faces SET confirmed_at = ? WHERE id = ?").bind(monday - DAY, f).run();
-    expect(await buildDigest(E.DB, SAL, monday - 2 * DAY)).toBeNull();
+    await E.DB.prepare("UPDATE faces SET confirmed_at = ? WHERE id = ?").bind(now - DAY, f).run();
+    expect(await buildWeekly(E.DB, SAL, now)).toBeNull();
     expect((await send("PUT", "/api/notify", { family_week: true }, SAL)).status).toBe(200);
-    const d = await buildDigest(E.DB, SAL, monday - 2 * DAY);
-    expect(d?.subject).toBe("Recollect: the family's week");
-    expect(d?.text).toContain("Last week the family named 1 face.");
+    const d = await buildWeekly(E.DB, SAL, now);
+    expect(d?.subject).toBe("Recollect: your family's week");
+    expect(d?.text).toContain("This past week the family named 1 face.");
     expect(d?.text).toContain("Memory keeper: kat.");
     expect(d?.text).not.toContain("@example.com");
-    expect(await buildDigest(E.DB, SAL, monday + 1)).toBeNull(); // already sent this week
+    expect(await buildWeekly(E.DB, SAL, now + 9 * DAY)).toBeNull(); // nothing in that week
   });
 });

@@ -15,10 +15,10 @@ type Prefs = { share_request: boolean; question: boolean; family_week: boolean;
 const NOTIFY: [keyof Prefs, string][] = [
   ["share_request", "Someone wants to share a photo of you"],
   ["question", "The family has a question for you"],
-  ["family_week", "Each Monday, what the family added last week"],
 ];
-/** Activity by email, in one email a day at most (notify.ts); off until turned on. */
+/** The weekly recap first (the main email offer), then activity in one email a day at most (notify.ts); all off until turned on. */
 const EMAIL_ABOUT: [keyof Prefs, string][] = [
+  ["family_week", "A weekly family recap, Sunday mornings: new photos, photos of you, comments and reactions"],
   ["email_comment", "Comments and answers on photos of you"],
   ["email_reaction", "Reactions to photos of you"],
   ["email_new_photo_of_me", "New photos of you (someone tags you)"],
@@ -84,7 +84,7 @@ export function Settings() {
       </section>
       {n && <section className="card notify-list">
         <h3>Email me about…</h3>
-        <p className="sub">One email a day at most, only when there's something new.</p>
+        <p className="sub">Besides the weekly recap, one email a day at most, only when there's something new.</p>
         {EMAIL_ABOUT.map(([k, label]) => (
           <label key={k}><input type="checkbox" checked={n.prefs[k]} onChange={(e) => toggle(k, e.target.checked)} /> {label}</label>
         ))}

@@ -12,6 +12,7 @@ import { b64u, concat, contentKeys, encrypt } from "../src/webpush";
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
 const HOUR = 3_600_000;
+const NELL_U = "nell.u@example.com";
 const ELLA = "ella@example.com", KAT = "kat@example.com", SAL = "sal@example.com", OTTO = "otto@example.com", BEA = "bea@example.com";
 const pid: Record<string, string> = {};
 let key: CryptoKeyPair;
@@ -48,7 +49,7 @@ beforeEach(async () => {
   await E.DB.exec(
     "DELETE FROM join_requests; DELETE FROM activity; DELETE FROM comments; DELETE FROM reactions; DELETE FROM settings; DELETE FROM notify_prefs; DELETE FROM notify_outbox; DELETE FROM push_subs; DELETE FROM push_state; DELETE FROM audit_log; DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people;",
   );
-  for (const [email, role, name] of [[ELLA, "admin", null], [KAT, "member", "Kat"], [SAL, "member", "Sal"], [OTTO, "member", "Otto"], [BEA, "member", "Bea"]] as const) {
+  for (const [email, role, name] of [[ELLA, "admin", null], [KAT, "member", "Kat"], [SAL, "member", "Sal"], [OTTO, "member", "Otto"], [BEA, "member", "Bea"], [NELL_U, "member", "Nell"]] as const) {
     let p: string | null = null;
     if (name) {
       p = pid[email] = newId();
@@ -142,6 +143,31 @@ describe("email kinds", () => {
     expect(m).toHaveLength(2);
     expect(m[1].body).toContain("Otto commented");
     expect(m[1].body).not.toContain("Kat commented");
+  });
+
+  it("the weekly recap goes out Sunday morning in the user's time zone, once, with counts and no images", async () => {
+    await ok("PUT", "/api/notify", SAL, { family_week: true, tz: "UTC" });
+    let sun = next(9);
+    while (new Date(sun).getUTCDay() !== 0) sun += 24 * HOUR;
+    const a = await photo([SAL]), b = await photo();
+    await E.DB.prepare("UPDATE photos SET ready_at = ? WHERE id IN (?, ?)").bind(sun - 24 * HOUR, a, b).run();
+    await E.DB.prepare("INSERT INTO activity (at, actor_email, kind, photo_id, person_id, detail) VALUES (?, ?, 'face_confirmed', ?, ?, 'f')")
+      .bind(sun - 48 * HOUR, KAT, a, pid[SAL]).run();
+    await event(sun - 30 * HOUR, KAT, "comment", a);
+    await event(sun - 30 * HOUR, OTTO, "comment", a);
+    await event(sun - 30 * HOUR, BEA, "reaction", a, "❤️");
+    await runNotifications(E, sun - 24 * HOUR); // Saturday 9 am
+    await runNotifications(E, sun - 2 * HOUR); // Sunday 7 am
+    expect(await outbox()).toEqual([]);
+    await runNotifications(E, sun);
+    const m = await outbox();
+    expect(m.map((x) => [x.email, x.kind, x.subject])).toEqual([[SAL, "week", "Recollect: your family's week"]]);
+    expect(m[0].body).toContain("- 2 new photos in the family album");
+    expect(m[0].body).toContain("- 1 new photo of you");
+    expect(m[0].body).toContain("- 2 comments and 1 reaction on photos of you");
+    expect(m[0].body).not.toMatch(/\/img\/|thumb|\.png|\.jpe?g/);
+    await runNotifications(E, sun + HOUR);
+    expect(await outbox()).toHaveLength(1);
   });
 
   it("sends through Resend when its key is set; logs otherwise", async () => {
@@ -339,12 +365,13 @@ describe("push", () => {
     await runPush(V, t);
     expect(pushesTo(sal)).toHaveLength(1);
     await comment(a, "Two", OTTO);
-    await react(b, "😂", BEA);
+    await comment(b, "Three", BEA);
+    await react(b, "😂", NELL_U); // reactions wait for the evening roundup
     await runPush(V, t + 30 * 60_000);
     expect(pushesTo(sal)).toHaveLength(1);
     await runPush(V, t + 61 * 60_000);
     expect(pushesTo(sal)).toHaveLength(2);
-    expect(await open(sal, pushesTo(sal)[1].body)).toMatchObject({ body: "Bea and Otto: 2 new things on 2 photos of you", url: "https://recollect.family/#/activity" });
+    expect(await open(sal, pushesTo(sal)[1].body)).toMatchObject({ body: "Bea and Otto commented on 2 photos of you", url: "https://recollect.family/#/activity" });
     await runPush(V, t + 3 * HOUR); // nothing new
     expect(pushesTo(sal)).toHaveLength(2);
   });
@@ -371,6 +398,68 @@ describe("push", () => {
     await runPush(V, ten + 10 * HOUR); // 8 am
     expect(pushesTo(sal)).toHaveLength(1);
     expect((await open(sal, pushesTo(sal)[0].body)).body).toBe("Otto and Kat commented on a photo of you");
+  });
+
+  it("reactions come once a day, in the evening roundup", async () => {
+    const sal = await device(SAL);
+    const a = await photo([SAL]), b = await photo([SAL]);
+    await react(a, "❤️", KAT);
+    await react(a, "😂", OTTO);
+    await react(b, "❤️", BEA);
+    const six = next(18);
+    await runPush(V, six); // 6 pm: reactions never push on their own
+    expect(pushesTo(sal)).toEqual([]);
+    await runPush(V, six + HOUR); // 7 pm
+    expect(pushesTo(sal)).toHaveLength(1);
+    expect(await open(sal, pushesTo(sal)[0].body)).toMatchObject({ body: "3 people loved photos of you", url: "https://recollect.family/#/activity" });
+    await react(b, "👍", NELL_U);
+    await runPush(V, six + 2 * HOUR + 10 * 60_000); // 8:10 pm: one roundup a day
+    expect(pushesTo(sal)).toHaveLength(1);
+    await runPush(V, six + 25 * HOUR); // 7 pm the next day: only what came since
+    expect(pushesTo(sal)).toHaveLength(2);
+    expect((await open(sal, pushesTo(sal)[1].body)).body).toBe("Nell reacted to a photo of you");
+  });
+
+  it("no roundup without reactions, or with push_reaction off", async () => {
+    const sal = await device(SAL);
+    const a = await photo([SAL]), seven = next(19);
+    await runPush(V, seven);
+    expect(pushesTo(sal)).toEqual([]);
+    await ok("PUT", "/api/notify", SAL, { push_reaction: false });
+    await react(a, "❤️", KAT);
+    await runPush(V, seven + 24 * HOUR);
+    expect(pushesTo(sal)).toEqual([]);
+  });
+
+  it("at most 3 a day; the rest waits for the next day", async () => {
+    const sal = await device(SAL);
+    const a = await photo([SAL]), nine = next(9);
+    const who = [KAT, OTTO, BEA, NELL_U];
+    for (let i = 0; i < 4; i++) {
+      await comment(a, `c${i}`, who[i]);
+      await runPush(V, nine + i * HOUR);
+    }
+    expect(pushesTo(sal)).toHaveLength(3);
+    expect(await E.DB.prepare("SELECT day_count FROM push_state WHERE email = ?").bind(SAL).first()).toEqual({ day_count: 3 });
+    await runPush(V, nine + 10 * HOUR); // 7 pm, still that day
+    expect(pushesTo(sal)).toHaveLength(3);
+    await runPush(V, nine + 24 * HOUR); // the next morning
+    expect(pushesTo(sal)).toHaveLength(4);
+    expect((await open(sal, pushesTo(sal)[3].body)).body).toBe("Nell commented on a photo of you");
+    expect(await E.DB.prepare("SELECT day_count FROM push_state WHERE email = ?").bind(SAL).first()).toEqual({ day_count: 1 });
+  });
+
+  it("edits don't push unless turned on", async () => {
+    const sal = await device(SAL);
+    expect((await prefs(SAL)).push_edit).toBe(false);
+    const a = await photo([SAL]), t = next(14);
+    await ok("PATCH", `/api/photos/${a}`, KAT, { caption: "At the lake" });
+    await runPush(V, t);
+    expect(pushesTo(sal)).toEqual([]);
+    await ok("PUT", "/api/notify", SAL, { push_edit: true });
+    await runPush(V, t + 2 * HOUR);
+    expect(pushesTo(sal)).toHaveLength(1);
+    expect((await open(sal, pushesTo(sal)[0].body)).body).toBe("Kat updated the caption of a photo of you");
   });
 
   it("a 410 removes the subscription", async () => {

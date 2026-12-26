@@ -12,7 +12,7 @@ const BLOCKED = "Notifications are blocked for Recollect. Turn them on in your p
 
 const PUSH: [string, string][] = [
   ["push_comment", "Comments and answers on photos of you"],
-  ["push_reaction", "Reactions to photos of you"],
+  ["push_reaction", "Reactions to photos of you (one evening roundup)"],
   ["push_new_photo_of_me", "Someone tags you in a photo"],
   ["push_edit", "Captions, dates and places added to photos of you"],
 ];
@@ -78,7 +78,7 @@ export function PhoneNotifications({ prefs, toggle }: { prefs: Record<string, bo
         <p className="sub push-hint">Phone notifications aren't set up yet.</p>
       ) : sub ? (
         <>
-          <p className="sub">On for this device. At most one an hour, and none from 9 pm to 8 am.</p>
+          <p className="sub">On for this device. At most one an hour and three a day, none from 9 pm to 8 am; reactions come in one roundup around 7 pm.</p>
           {prefs && PUSH.map(([k, label]) => (
             <label key={k}><input type="checkbox" checked={!!prefs[k]} onChange={(e) => toggle(k, e.target.checked)} /> {label}</label>
           ))}
@@ -98,23 +98,27 @@ export function PhoneNotifications({ prefs, toggle }: { prefs: Record<string, bo
 }
 
 const PROMPT_DONE = "recollect.emailPromptDone";
+/** What each answer turns on: the weekly recap, or every kind the daily digest carries. */
+export const WEEKLY = { family_week: true };
+export const DAILY = { share_request: true, question: true, email_comment: true, email_reaction: true, email_new_photo_of_me: true, email_edit: true };
+const ANY_EMAIL = [...Object.keys(WEEKLY), ...Object.keys(DAILY)];
 
-/** Activity: asks once whether to email about comments on photos of you. Either answer, or having it on, ends it. */
+/** Activity: offers email once, the weekly recap first. Any answer, or having some email on already, ends it. */
 export function EmailPrompt() {
   const [show, setShow] = useState(false);
   const [msg, setMsg] = useState("");
   useEffect(() => {
     if (localStorage.getItem(PROMPT_DONE)) return;
     api<{ prefs: Record<string, boolean> }>("GET", "/api/notify")
-      .then((r) => { if (r.prefs.email_comment) localStorage.setItem(PROMPT_DONE, "1"); else setShow(true); })
+      .then((r) => { if (ANY_EMAIL.some((k) => r.prefs[k])) localStorage.setItem(PROMPT_DONE, "1"); else setShow(true); })
       .catch(() => {});
   }, []);
   const done = () => { localStorage.setItem(PROMPT_DONE, "1"); setShow(false); };
-  async function yes() {
+  async function choose(prefs: Record<string, boolean>, said: string) {
     try {
-      await api("PUT", "/api/notify", { email_comment: true, tz: zone() });
+      await api("PUT", "/api/notify", { ...prefs, tz: zone() });
       done();
-      setMsg("Done. You can change it any time in Settings.");
+      setMsg(`${said} You can change it any time in Settings.`);
     } catch (e) {
       setMsg(`Could not save that (${(e as Error).message})`);
     }
@@ -122,9 +126,10 @@ export function EmailPrompt() {
   if (!show) return msg ? <p className="sub emailprompt-msg" role="status">{msg}</p> : null;
   return (
     <div className="card emailprompt">
-      <p>Get an email when someone comments on photos of you?</p>
+      <p>Want an email about the family's photos? A Sunday recap: new photos, photos of you, and comments and reactions on them.</p>
       <div className="emailprompt-acts">
-        <button className="big primary" onClick={yes}>Yes, email me</button>
+        <button className="big primary" onClick={() => choose(WEEKLY, "Done. Your first recap comes Sunday morning.")}>Send me a weekly family recap</button>
+        <button className="linkish" onClick={() => choose(DAILY, "Done. One email a day at most, only when there's something new.")}>Every day instead</button>
         <button className="linkish" onClick={done}>No thanks</button>
       </div>
       {msg && <p className="error">{msg}</p>}

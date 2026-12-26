@@ -1106,5 +1106,5 @@ header .bellhead { align-self:center; }
 .push-hint { margin:.25rem 0; }
 .emailprompt { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem 1rem; margin:0 0 1rem; }
 .emailprompt p { margin:0; flex:1 1 14rem; }
-.emailprompt-acts { display:flex; align-items:center; gap:1rem; }
+.emailprompt-acts { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
 .emailprompt-msg { margin:0 0 1rem; }

@@ -14,12 +14,15 @@ CREATE TABLE push_subs (
 );
 CREATE INDEX push_subs_email ON push_subs (email);
 
--- Per user: activity up to `through` (an activity.at) has been pushed; last_at is when the last push went out
--- (at most one an hour).
+-- Per user (push.ts): what has been pushed, and how often.
 CREATE TABLE push_state (
-  email   TEXT PRIMARY KEY,
-  through INTEGER NOT NULL,
-  last_at INTEGER
+  email           TEXT PRIMARY KEY,
+  through         INTEGER NOT NULL,           -- activity (not reactions) up to this activity.at has been pushed
+  reacted_through INTEGER NOT NULL,           -- reactions up to here were in an evening roundup
+  last_at         INTEGER,                    -- the last push (at most one an hour)
+  day             TEXT,                       -- local day of day_count, e.g. 2026-12-26
+  day_count       INTEGER NOT NULL DEFAULT 0, -- pushes that day (at most 3)
+  roundup_day     TEXT                        -- local day the evening roundup was last looked at
 );
 
 -- A join-request email to an admin must not count as their daily digest.

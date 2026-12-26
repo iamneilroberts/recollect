@@ -357,7 +357,7 @@ export function mockApi(): Plugin {
   const notify = { share_request: false, question: false, family_week: false,
     activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true,
     email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: true,
-    push_reaction: true, push_comment: true, push_edit: true, push_new_photo_of_me: true };
+    push_reaction: true, push_comment: true, push_edit: false, push_new_photo_of_me: true };
   const privacyOf = (id: string) => {
     const h = hid.get(id), s = sens.get(id);
     return { hidden: !!h, hidden_by: h?.by ?? null, hidden_at: h?.at ?? null, can_hide: !h, can_unhide: !!h, sensitive: !!s, sensitive_by: s?.by ?? null, sensitive_at: s?.at ?? null, can_clear_sensitive: !!s };

@@ -1,6 +1,6 @@
 // Email notifications (#18). Each user picks which kinds they want. The scheduled run (every 10 minutes) builds at most
 // one digest email per user per day, between 8 am and 9 pm in their time zone, when something is new since their last
-// one; it puts it in notify_outbox, then hands waiting rows to the sender. A new request to join (join.ts) queues one
+// one, and the weekly family recap (family_week) on Sunday morning there; it puts them in notify_outbox, then hands waiting rows to the sender. A new request to join (join.ts) queues one
 // email to each admin who wants those, sent by the next run. The sender is Resend when RESEND_API_KEY is set, otherwise the
 // log sender, which writes the email to the Worker log and marks the row sent_via 'log'.
 // Emails are text only: no photos, no thumbnails, no image links (the bucket stays private). They link into the app.
@@ -9,14 +9,16 @@ import { groupActivity, visibleEvents, type ActivityKind } from "./activity";
 import type { HEnv } from "./batches";
 import type { Env } from "./env";
 import { questionsFor } from "./help";
-import { familyWeek, recapLines, weekStart } from "./kudos";
+import { familyWeek, recapLines } from "./kudos";
+import { notFlagged } from "./visibility";
 import { myRequests } from "./egress";
 
 // activity_*: which kinds of activity (activity.ts) show on the Activity page and the bell. In-app only.
 // share_request, question, family_week and email_*: every email kind is off until the user turns it on (a saved
 // choice, made before these defaults changed, still stands).
 // email_*: activity in the daily digest. email_join_request: admins only, on for them.
-// push_*: phone notifications (push.ts); on, because subscribing a device is itself the opt-in.
+// push_*: phone notifications (push.ts); on, because subscribing a device is itself the opt-in; except push_edit, which
+// would come too often to be welcome.
 // The old new_photo_of_me switch (0016) became email_new_photo_of_me: a saved new_photo_of_me row still counts until
 // the new switch is saved, and PUT still takes the old name.
 export const KINDS = ["share_request", "question", "family_week",
@@ -28,7 +30,7 @@ const DEFAULTS: Record<Kind, boolean> = {
   share_request: false, question: false, family_week: false,
   activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true,
   email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false,
-  push_reaction: true, push_comment: true, push_edit: true, push_new_photo_of_me: true,
+  push_reaction: true, push_comment: true, push_edit: false, push_new_photo_of_me: true,
 };
 const LEGACY: Record<string, Kind> = { new_photo_of_me: "email_new_photo_of_me" };
 /** The activity kinds each email_ or push_ switch covers (an answer is a comment; a face confirmed is a new photo of you). */
@@ -87,13 +89,16 @@ export const zoneOk = (tz: string) => {
   try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
 };
 
-/** The local day ("2026-12-26"), hour, and offset in getTimezoneOffset minutes (UTC minus local) at `at` in `tz`. */
+/**
+ * The local day ("2026-12-26"), weekday ("Sun"), hour, and offset in getTimezoneOffset minutes (UTC minus local) at
+ * `at` in `tz`.
+ */
 export function localTime(at: number, tz: string) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
-    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    timeZone: tz, hourCycle: "h23", weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
   }).formatToParts(at).map((p) => [p.type, p.value]));
   const wall = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
-  return { day: `${parts.year}-${parts.month}-${parts.day}`, hour: +parts.hour, offset: Math.round((at - (at % 1000) - wall) / 60_000) };
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, weekday: parts.weekday, hour: +parts.hour, offset: Math.round((at - (at % 1000) - wall) / 60_000) };
 }
 
 /** The time zone for this user's digest: the one Settings last saved, else their newest phone's, else the family's. */
@@ -138,17 +143,43 @@ export async function buildDigest(db: D1Database, email: string, since: number, 
       lines.push(`New on Recollect:\n${shown.join("\n")}${more > 0 ? `\n...and ${more} more` : ""}\nSee it all: ${APP_URL}/#/activity`);
     }
   }
-  // the family's last week (Monday to Monday, UTC: the server has no family time zone), in the first email after it ends
-  const monday = weekStart(now, 0);
-  let recap = false;
-  if (prefs.family_week && since < monday) {
-    const r = recapLines(await familyWeek(db, monday - WEEK, monday), "Last week");
-    if (r.length) { recap = true; items += 1; lines.push(`${r.join(" ")}\nLend a hand: ${APP_URL}/#/feed/all`); }
-  }
   if (!items) return null;
   const text = `${lines.join("\n\n")}\n\nChange what you get: ${APP_URL}/#/settings\n`;
-  const subject = recap && items === 1 ? "Recollect: the family's week" : items === 1 ? "Recollect: 1 new thing for you" : `Recollect: ${items} new things for you`;
+  const subject = items === 1 ? "Recollect: 1 new thing for you" : `Recollect: ${items} new things for you`;
   return { subject, text, items };
+}
+
+/**
+ * The weekly family recap (family_week) for the 7 days before `now`: new photos in the album, new photos of you,
+ * comments and reactions on photos of you, and what the family did (kudos.ts). Counts and words only. Null when off or
+ * when there is nothing to tell.
+ */
+export async function buildWeekly(db: D1Database, email: string, now = Date.now()): Promise<{ subject: string; text: string; items: number } | null> {
+  if (!(await prefsOf(db, email)).family_week) return null;
+  const from = now - WEEK;
+  const [photos, evs, week] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) AS n FROM photos p WHERE p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND ${notFlagged("p")}
+                AND p.ready_at > ? AND p.ready_at <= ?`).bind(from, now).first<{ n: number }>(),
+    visibleEvents(db, email, { after: from, before: { at: now, id: Number.MAX_SAFE_INTEGER }, limit: 2000, kinds: ["face_confirmed", "comment", "answer", "reaction"] }),
+    familyWeek(db, from, now),
+  ]);
+  const ofMe = evs.filter((e) => e.mine);
+  const tagged = new Set(ofMe.filter((e) => e.kind === "face_confirmed").map((e) => e.photo_id)).size;
+  const comments = ofMe.filter((e) => e.kind === "comment" || e.kind === "answer").length;
+  const reactions = ofMe.filter((e) => e.kind === "reaction").length;
+  const counts = [
+    photos?.n ? `- ${plural(photos.n, "new photo", "new photos")} in the family album` : "",
+    tagged ? `- ${plural(tagged, "new photo", "new photos")} of you` : "",
+    comments || reactions ? `- ${[comments && plural(comments, "comment", "comments"), reactions && plural(reactions, "reaction", "reactions")].filter(Boolean).join(" and ")} on photos of you` : "",
+  ].filter(Boolean);
+  const recap = recapLines(week, "This past week");
+  if (!counts.length && !recap.length) return null;
+  const text = [
+    counts.length ? `Your family's week on Recollect:\n${counts.join("\n")}` : "",
+    recap.join(" "),
+    `Have a look: ${APP_URL}/#/feed${tagged || comments || reactions ? `\nWhat happened on photos of you: ${APP_URL}/#/activity` : ""}`,
+  ].filter(Boolean).join("\n\n") + `\n\nChange what you get: ${APP_URL}/#/settings\n`;
+  return { subject: "Recollect: your family's week", text, items: counts.length + (recap.length ? 1 : 0) };
 }
 
 /** Since when a user's next digest counts: their last digest, at most a week back. */
@@ -158,8 +189,9 @@ async function sinceFor(db: D1Database, email: string, now: number) {
 }
 
 /**
- * Queue today's digest for each user who is between 8 am and 9 pm, has had none today, and has something new. Only on
- * the first run of each hour (the cron runs every 10 minutes, for push): building digests is the costly part.
+ * Queue today's digest for each user who is between 8 am and 9 pm, has had none today, and has something new; and on
+ * Sunday, the weekly recap for those who want it (at most one in 6 days). Only on the first run of each hour (the cron
+ * runs every 10 minutes, for push): building emails is the costly part.
  */
 async function queueDigests(env: Env, now: number) {
   if (new Date(now).getUTCMinutes() >= 10) return;
@@ -168,13 +200,19 @@ async function queueDigests(env: Env, now: number) {
     `SELECT u.email,
             COALESCE((SELECT value FROM settings WHERE key = 'notify_tz:' || u.email),
                      (SELECT tz FROM push_subs s WHERE s.email = u.email ORDER BY s.created_at DESC LIMIT 1)) AS tz,
-            (SELECT MAX(o.created_at) FROM notify_outbox o WHERE o.email = u.email AND o.kind = 'digest') AS last
+            (SELECT MAX(o.created_at) FROM notify_outbox o WHERE o.email = u.email AND o.kind = 'digest') AS last,
+            (SELECT MAX(o.created_at) FROM notify_outbox o WHERE o.email = u.email AND o.kind = 'week') AS last_week
      FROM users u ORDER BY u.email`,
-  ).all<{ email: string; tz: string | null; last: number | null }>();
+  ).all<{ email: string; tz: string | null; last: number | null; last_week: number | null }>();
   for (const u of users) {
     try { // one user's failure doesn't hold up everyone else's digest
       const tz = pickTz(u.tz, env), here = localTime(now, tz);
       if (here.hour < DIGEST_FROM || here.hour >= DIGEST_UNTIL) continue;
+      if (here.weekday === "Sun" && (u.last_week === null || now - u.last_week > 6 * DAY)) {
+        const w = await buildWeekly(db, u.email, now);
+        if (w) await db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at, kind) VALUES (?, ?, ?, ?, ?, 'week')")
+          .bind(u.email, w.subject, w.text, w.items, now).run();
+      }
       if (u.last !== null && localTime(u.last, tz).day === here.day) continue;
       const d = await buildDigest(db, u.email, Math.max(u.last ?? 0, now - WEEK), now, here.offset);
       if (d) await db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at) VALUES (?, ?, ?, ?, ?)")
