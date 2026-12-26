@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, day, useMe } from "./api";
 import type { VisitorComment } from "./api";
 import { VisitorCommentList } from "./VisitorComments";
+import { MentionText } from "./Mention";
 
 function ago(ms: number) {
   const m = Math.round((Date.now() - ms) / 60000);
@@ -55,7 +56,7 @@ export function Comments({ photoId, v, onNoted }: { photoId: string; v?: number;
       {d.comments.map((c) => (
         <div className="comment" key={c.id}>
           <p><strong>{c.author_name ?? c.author}</strong> <span className="sub">{ago(c.created_at)}</span></p>
-          <p>{c.text}</p>
+          <p><MentionText text={c.text} /></p>
           <div className="row">
             {c.noted ? <span className="sub">In the note</span> : <button className="linkish" disabled={busy} onClick={() => toNote(c)}>Turn into a note</button>}
             {(c.mine || admin) && <button className="linkish" disabled={busy} onClick={() => del(c)}>Delete</button>}

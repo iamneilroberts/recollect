@@ -10,6 +10,8 @@ import { Bell } from "./Activity";
 import { GearIcon } from "./Settings";
 import { NewsList, newsLines, type HomeData, type NewsLine } from "./Home";
 import { BoardCard, boardExtras, loadStrip, ScoreStrip, type BoardExtra } from "./Leaderboard";
+import { encodeMentions, MentionInput, MentionText, useMembers } from "./Mention";
+import { CaptionBox } from "./Note";
 
 // The scroll feed (#/feed, and Home for members): the family album as a feed, one photo per card, with reactions, the
 // newest comment and at most one quick question. The server ranks it (worker/src/scroll.ts). The one-at-a-time help feed
@@ -250,6 +252,7 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
   onChange: (patch: Partial<Post>) => void; onDone: (msg: string, kind?: "face" | "date") => void; onOpen: () => void;
 }) {
   const [err, setErr] = useState("");
+  const [editCap, setEditCap] = useState(false);
   const [burst, setBurst] = useState(0);
   const tap = useRef<{ at: number; timer?: number }>({ at: 0 });
   useEffect(() => () => clearTimeout(tap.current.timer), []);
@@ -325,8 +328,10 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
           );
         })}
       </div>
-      {(p.caption || p.date_label) && (
-        <p className="sc-cap">{p.caption}{p.caption && p.date_label ? " · " : ""}{p.date_label && <span className="sub">{p.date_label}</span>}</p>
+      {editCap ? <CaptionBox photoId={p.id} caption={p.caption} onClose={() => setEditCap(false)} onSaved={(c) => c && onChange({ caption: c })} />
+        : (p.caption || p.date_label) && (
+        <p className="sc-cap">{p.caption}{p.caption && p.date_label ? " · " : ""}{p.date_label && <span className="sub">{p.date_label}</span>}
+          {" "}<button className="linkish sc-capedit" onClick={() => setEditCap(true)}>{p.caption ? "Edit caption" : "Add a caption"}</button></p>
       )}
       {err && <p className="error">{err}</p>}
       {answered ? <p className="sc-thanks">{answered}</p> : p.question && <Ask p={p} q={p.question} near={near} labels={labels} onChange={onChange} onDone={onDone} />}
@@ -420,6 +425,7 @@ function Talk({ p, onChange, onOpen }: { p: Post; onChange: (patch: Partial<Post
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const members = useMembers();
   const c = p.comments;
   async function post(e: React.FormEvent) {
     e.preventDefault();
@@ -427,7 +433,7 @@ function Talk({ p, onChange, onOpen }: { p: Post; onChange: (patch: Partial<Post
     if (!t) return;
     setBusy(true);
     try {
-      const r = await api<{ author_name: string | null; text: string; created_at: number }>("POST", `/api/photos/${p.id}/comments`, { text: t });
+      const r = await api<{ author_name: string | null; text: string; created_at: number }>("POST", `/api/photos/${p.id}/comments`, { text: encodeMentions(t, members) });
       onChange({ comments: { count: c.count + 1, newest: { author_name: r.author_name ?? "You", text: r.text, created_at: r.created_at, mine: true } } });
       setText("");
       setErr("");
@@ -437,10 +443,12 @@ function Talk({ p, onChange, onOpen }: { p: Post; onChange: (patch: Partial<Post
   }
   return (
     <div className="sc-talk">
-      {c.newest && <p className="sc-com"><b>{c.newest.author_name}</b> {c.newest.text}</p>}
+      {c.newest && <p className="sc-com"><b>{c.newest.author_name}</b> <MentionText text={c.newest.text} /></p>}
       {c.count > 1 && <button className="linkish sc-all" onClick={onOpen}>View all {c.count} comments</button>}
       <form className="sc-add" onSubmit={post}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a comment…" maxLength={1000} aria-label="Add a comment" enterKeyHint="send" />
+        <MentionInput rows={1} value={text} onChange={setText} placeholder="Add a comment…" maxLength={1000} aria-label="Add a comment" enterKeyHint="send"
+          // one line, as before: Enter posts (when no name list is open)
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
         <button className="big" disabled={busy || !text.trim()}>Post</button>
       </form>
       {err && <p className="error">{err}</p>}

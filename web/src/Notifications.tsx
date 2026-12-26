@@ -12,6 +12,7 @@ const BLOCKED = "Notifications are blocked for Recollect. Turn them on in your p
 
 const PUSH: [string, string][] = [
   ["push_comment", "Comments and answers on photos of you"],
+  ["push_mention", "Someone mentions you"],
   ["push_reaction", "Reactions to photos of you (one evening roundup)"],
   ["push_new_photo_of_me", "Someone tags you in a photo"],
   ["push_edit", "Captions, dates and places added to photos of you"],

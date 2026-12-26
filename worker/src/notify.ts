@@ -22,19 +22,20 @@ import { myRequests } from "./egress";
 // The old new_photo_of_me switch (0016) became email_new_photo_of_me: a saved new_photo_of_me row still counts until
 // the new switch is saved, and PUT still takes the old name.
 export const KINDS = ["share_request", "question", "family_week",
-  "activity_reaction", "activity_comment", "activity_edit", "activity_face_confirmed",
-  "email_reaction", "email_comment", "email_edit", "email_new_photo_of_me", "email_join_request",
-  "push_reaction", "push_comment", "push_edit", "push_new_photo_of_me"] as const;
+  "activity_reaction", "activity_comment", "activity_edit", "activity_face_confirmed", "activity_mention",
+  "email_reaction", "email_comment", "email_edit", "email_new_photo_of_me", "email_join_request", "email_mention",
+  "push_reaction", "push_comment", "push_edit", "push_new_photo_of_me", "push_mention"] as const;
 type Kind = (typeof KINDS)[number];
 const DEFAULTS: Record<Kind, boolean> = {
   share_request: false, question: false, family_week: false,
-  activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true,
-  email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false,
-  push_reaction: true, push_comment: true, push_edit: false, push_new_photo_of_me: true,
+  activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true, activity_mention: true,
+  email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false, email_mention: false,
+  push_reaction: true, push_comment: true, push_edit: false, push_new_photo_of_me: true, push_mention: true,
 };
 const LEGACY: Record<string, Kind> = { new_photo_of_me: "email_new_photo_of_me" };
-/** The activity kinds each email_ or push_ switch covers (an answer is a comment; a face confirmed is a new photo of you). */
-const COVERS: [string, ActivityKind[]][] = [["reaction", ["reaction"]], ["comment", ["comment", "answer"]], ["edit", ["edit"]], ["new_photo_of_me", ["face_confirmed"]]];
+/** The activity kinds each email_ or push_ switch covers (an answer is a comment; a face confirmed is a new photo of you;
+ *  a mention is about you, like a comment, so it pushes by default). */
+const COVERS: [string, ActivityKind[]][] = [["reaction", ["reaction"]], ["comment", ["comment", "answer"]], ["edit", ["edit"]], ["new_photo_of_me", ["face_confirmed"]], ["mention", ["mention"]]];
 export const activityKinds = (prefs: Record<Kind, boolean>, via: "email" | "push") =>
   COVERS.flatMap(([k, ks]) => (prefs[`${via}_${k}` as Kind] ? ks : []));
 
