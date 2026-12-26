@@ -147,7 +147,10 @@ export function Person({ id }: { id: string }) {
         ) : (
           <>
             <p className="hint">Oldest to newest, so you can see {name} grow up.</p>
-            <div className="tools"><SlideshowButton source={{ person: id }} /></div>
+            <div className="tools">
+              <a className="chip" href={`#/explore?person=${encodeURIComponent(id)}`}>See all photos of {name}, with filters →</a>
+              <SlideshowButton source={{ person: id }} />
+            </div>
             <div className="timeline">
               {d.confirmed.map((t) => (
                 <a key={t.face_id} href={`#/photo/${t.photo_id}`} onClick={() => setPhotoList(d.confirmed.map((x) => x.photo_id))}>
