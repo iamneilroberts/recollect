@@ -12,11 +12,11 @@ import { notHidden } from "./visibility";
 
 // activity_*: which kinds of activity (activity.ts) show on the Activity page and the bell; no email uses them yet
 export const KINDS = ["share_request", "question", "new_photo_of_me", "family_week",
-  "activity_reaction", "activity_comment", "activity_edit", "activity_face_confirmed"] as const;
+  "activity_reaction", "activity_comment", "activity_edit", "activity_face_confirmed", "activity_mention"] as const;
 type Kind = (typeof KINDS)[number];
 const DEFAULTS: Record<Kind, boolean> = {
   share_request: true, question: true, new_photo_of_me: false, family_week: false,
-  activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true,
+  activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true, activity_mention: true,
 };
 const APP_URL = "https://recollect.family";
 const WEEK = 7 * 86_400_000;

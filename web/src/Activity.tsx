@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, day, imgUrl, setPhotoList } from "./api";
 import { tz } from "./Kudos";
+import { MentionText } from "./Mention";
 
 /** One line of GET /api/activity: what others did to photos of you (or photos you commented on), grouped by the server. */
 type Item = {
-  key: string; kind: "reaction" | "comment" | "edit" | "face_confirmed" | "answer"; at: number; unread: boolean; text: string;
+  key: string; kind: "reaction" | "comment" | "edit" | "face_confirmed" | "answer" | "mention"; at: number; unread: boolean; text: string;
   quote: string | null; emojis: string[]; actors: string[]; person_id: string | null;
   photos: { id: string; copies_v: number; rotation: number }[]; photo_count: number;
 };
@@ -115,7 +116,7 @@ export function Activity() {
                 </span>
                 <span className="acttext">
                   <span>{i.text}{i.emojis.length > 0 && <span className="actemoji"> {i.emojis.join(" ")}</span>}</span>
-                  {i.quote && <q>{i.quote}</q>}
+                  {i.quote && <q><MentionText text={i.quote} link={false} /></q>}
                   <span className="sub">{ago(i.at)}{i.photo_count > 3 && ` · ${i.photo_count} photos`}</span>
                 </span>
                 {i.unread && <span className="actdot" aria-label="new" />}

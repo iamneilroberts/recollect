@@ -14,11 +14,12 @@ import { tzOf } from "./help";
 import { prefsOf } from "./notify";
 import { notFlagged } from "./visibility";
 
-export const ACTIVITY_KINDS = ["reaction", "comment", "edit", "face_confirmed", "answer"] as const;
+export const ACTIVITY_KINDS = ["reaction", "comment", "edit", "face_confirmed", "answer", "mention"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 /** Which notify_prefs switch turns each kind on or off (Settings, "Show in Activity"). */
-const PREF: Record<ActivityKind, "activity_reaction" | "activity_comment" | "activity_edit" | "activity_face_confirmed"> = {
+const PREF: Record<ActivityKind, "activity_reaction" | "activity_comment" | "activity_edit" | "activity_face_confirmed" | "activity_mention"> = {
   reaction: "activity_reaction", comment: "activity_comment", answer: "activity_comment", edit: "activity_edit", face_confirmed: "activity_face_confirmed",
+  mention: "activity_mention",
 };
 /** The fields whose edit by a person is an event, and the word the page uses for each. */
 const EDIT_FIELD: Record<string, string> = { caption: "caption", date_earliest: "date", date_latest: "date", place: "place" };
@@ -53,6 +54,10 @@ export type Ev = {
 /** ?2 (the user's person) is confirmed in the event's photo. */
 const IN_PHOTO = "(?2 IS NOT NULL AND EXISTS (SELECT 1 FROM faces mf WHERE mf.photo_id = a.photo_id AND mf.person_id = ?2 AND mf.status = 'confirmed'))";
 
+/** A mention row (detail: the comment id) goes only to the members its comment mentions (comments.ts), whether or not
+ * they are in the photo or commented on it; the photo rules (ready, kept, not hidden or sensitive) still apply. */
+const MENTIONED = "EXISTS (SELECT 1 FROM comments mc WHERE mc.id = a.detail AND instr(mc.text, '](' || ?1 || ')') > 0)";
+
 /** A place in the newest-first order: events strictly older than it come next. Ties on `at` (one bulk action stamps
  * every row with the same time) are broken by id. */
 export type Cursor = { at: number; id: number };
@@ -67,11 +72,12 @@ export async function visibleEvents(db: D1Database, email: string, o: { before?:
   if (!me || !kinds.length) return [];
   const { results } = await db.prepare(
     `SELECT a.id, a.at, a.actor_email, ${NAME} AS actor_name, a.kind, a.photo_id, a.person_id, a.detail, p.copies_v, p.rotation, ${IN_PHOTO} AS mine,
-            CASE WHEN a.kind = 'comment' THEN (SELECT qc.text FROM comments qc WHERE qc.id = a.detail) END AS quote
+            CASE WHEN a.kind IN ('comment', 'mention') THEN (SELECT qc.text FROM comments qc WHERE qc.id = a.detail) END AS quote
      FROM activity a JOIN photos p ON p.id = a.photo_id ${MEMBER("a.actor_email")}
      WHERE a.actor_email != ?1 AND a.kind IN (SELECT value FROM json_each(?3)) AND (a.at < ?4 OR (a.at = ?4 AND a.id < ?7)) AND a.at > ?5
        AND p.status = 'ready' AND p.discarded = 0 AND ${notFlagged("p")}
        AND CASE WHEN a.kind = 'face_confirmed' THEN a.person_id IS ?2 AND ${IN_PHOTO}
+           WHEN a.kind = 'mention' THEN ${MENTIONED}
            ELSE ${IN_PHOTO} OR EXISTS (SELECT 1 FROM comments mc WHERE mc.photo_id = a.photo_id AND mc.author = ?1 AND mc.created_at <= a.at) END
      ORDER BY a.at DESC, a.id DESC LIMIT ?6`,
   ).bind(email, me.person_id, JSON.stringify(kinds), o.before?.at ?? Number.MAX_SAFE_INTEGER, o.after ?? -1, o.limit, o.before?.id ?? Number.MAX_SAFE_INTEGER).all<Ev>();
@@ -123,11 +129,12 @@ export function groupActivity(evs: Ev[], seen: number, tz = 0): Item[] {
       : kind === "comment" ? `${who(actors)} commented on ${of}`
       : kind === "edit" ? `${who(actors)} updated the ${and(fields)} of ${of}`
       : kind === "answer" ? `${who(actors)} answered a question about ${of}`
+      : kind === "mention" ? `${who(actors)} mentioned you on ${noun}`
       : ids.length === 1 ? `${who(actors)} tagged you in a photo` : `${ids.length} new photos of you, tagged by ${who(actors)}`;
     items.push({
       key: `${kind}:${g[0].id}`, // the group's newest event: unique across pages, and no email leaves the server
       kind, at: g[0].at, unread: g[0].at > seen, text,
-      quote: kind === "comment" && g.length === 1 && g[0].quote ? g[0].quote.slice(0, 200) : null,
+      quote: (kind === "comment" || kind === "mention") && g.length === 1 && g[0].quote ? g[0].quote.slice(0, 200) : null,
       emojis: kind === "reaction" ? uniq(g.map((e) => e.detail ?? "")).filter(Boolean) : [],
       actors, person_id: kind === "face_confirmed" ? g[0].person_id : null,
       photos: ids.slice(0, 12).map((id) => { const e = g.find((x) => x.photo_id === id)!; return { id, copies_v: e.copies_v, rotation: e.rotation }; }),

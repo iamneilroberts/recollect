@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Assertion, type NoteInfo } from "./api";
+import { api, useMe, type Assertion, type NoteInfo } from "./api";
 import { appendText, MicButton } from "./Dictation";
 
 /** One line from the facts read out of a note (source 'user', not locked). */
@@ -58,10 +58,13 @@ export function NoteBox({ photoId, note, status, facts, label = "Note about this
   );
 }
 
-/** The caption shown with a photo. Saved as typed and locked: the app never rewrites it. */
+/** The caption shown with a photo, for anyone to change. Saved as typed and locked: the app never rewrites it. Admins
+ *  also get its history, with each earlier version's writer and time, and can put one back (as a new version). */
 export function CaptionBox({ photoId, caption, ai, onSaved }: { photoId: string; caption: string | null; ai?: string | null; onSaved: () => void }) {
   const [text, setText] = useState(caption ?? ai ?? "");
   const [editing, setEditing] = useState(false);
+  const [history, setHistory] = useState(false);
+  const admin = useMe()?.role === "admin";
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -81,22 +84,77 @@ export function CaptionBox({ photoId, caption, ai, onSaved }: { photoId: string;
 
   if (!editing)
     return (
-      <p className="caption">
-        {caption ? <span>{caption} </span> : ai ? <span>{ai} <span className="src ai">AI</span> </span> : null}
-        <button className="linkish" onClick={() => setEditing(true)}>{caption || ai ? "Edit caption" : "+ Add a caption"}</button>
-      </p>
+      <>
+        <p className="caption">
+          {caption ? <span>{caption} </span> : ai ? <span>{ai} <span className="src ai">AI</span> </span> : null}
+          <button className="linkish" onClick={() => setEditing(true)}>{caption || ai ? "Edit caption" : "+ Add a caption"}</button>
+          {admin && <> <button className="linkish" aria-expanded={history} onClick={() => setHistory(!history)}>Caption history</button></>}
+        </p>
+        {admin && history && <CaptionHistory photoId={photoId} onRestored={onSaved} />}
+      </>
     );
   return (
     <div className="notebox">
       <label>
         Caption
         <textarea rows={2} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} autoFocus
+          // a caption is one line: Enter saves, Escape puts it back
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !busy) { e.preventDefault(); save(); }
+            if (e.key === "Escape") { e.stopPropagation(); setText(caption ?? ai ?? ""); setEditing(false); }
+          }}
           placeholder="“Grandma's 80th birthday, Monroe, 1994”" />
       </label>
       <div className="row">
         <button className="big primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save caption"}</button>
         <button className="big" onClick={() => { setText(caption ?? ai ?? ""); setEditing(false); }}>Cancel</button>
       </div>
+      {err && <p className="error">{err}</p>}
+    </div>
+  );
+}
+
+type CaptionVersion = { id: number; caption: string; by: string | null; created_at: number; current: boolean };
+
+/** Admins: every caption people typed for this photo, newest first, each with "Restore this one" (POST .../restore). */
+function CaptionHistory({ photoId, onRestored }: { photoId: string; onRestored: () => void }) {
+  const [list, setList] = useState<CaptionVersion[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const load = () => api<{ history: CaptionVersion[] }>("GET", `/api/photos/${photoId}/caption/history`)
+    .then((r) => setList(r.history), (e) => setErr(`Could not load the history (${e.message})`));
+  useEffect(() => { load(); }, [photoId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function restore(v: CaptionVersion) {
+    setBusy(true);
+    try {
+      await api("POST", `/api/photos/${photoId}/caption/restore`, { assertion_id: v.id });
+      setErr("");
+      await load();
+      onRestored();
+    } catch (e) {
+      setErr(`Could not restore it (${(e as Error).message})`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const when = (ms: number) => new Date(ms).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <div className="caphist">
+      {list?.length === 0 && <p className="sub">Nobody has typed a caption for this photo yet.</p>}
+      {list && list.length > 0 && (
+        <ul>
+          {list.map((v) => (
+            <li key={v.id}>
+              <span className="capv">{v.caption}</span>
+              <span className="sub">{v.by ?? "Someone"} · {when(v.created_at)}</span>
+              {v.current ? <span className="src">Showing now</span>
+                : <button className="linkish" disabled={busy} onClick={() => restore(v)}>Restore this one</button>}
+            </li>
+          ))}
+        </ul>
+      )}
       {err && <p className="error">{err}</p>}
     </div>
   );
