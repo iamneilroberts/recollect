@@ -4,7 +4,7 @@ import { ChangeItem, groupChanges, isoDay, Picks } from "./Details";
 import { FaceCrop } from "./Faces";
 import { appendText, MicButton } from "./Dictation";
 import { press, useKeys } from "./keys";
-import { FamilyWeek, type Badge, type Kudos } from "./Kudos";
+import { Badges, FamilyWeek, type Badge, type Kudos } from "./Kudos";
 
 // #33 the help feed: one photo and one quick question per card, swipe up for the next. Each answer uses the same
 // route as the rest of the app, so what a person enters here is confirmed and locked like anywhere else.
@@ -64,13 +64,15 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
     }
   }, [kind, batch]);
   useEffect(() => { load(); }, [load]);
-  // the family's week, and any badge I just earned: shown once, then marked seen
+  // the family's week, and badges I earned this round: shown on the end card, never over a card (#25), and marked seen
+  // only once the end card is on screen, so closing mid-round keeps them new for next time
   const loadKudos = useCallback(() => api<Kudos>("GET", `/api/kudos?tz=${tz()}`).then((k) => {
     setKudos(k);
     const fresh = k.badges.filter((b) => b.new);
-    if (fresh.length) { setEarned(fresh); api("POST", "/api/kudos/seen", { badges: fresh.map((b) => b.id) }).catch(() => {}); }
+    if (fresh.length) setEarned((e) => [...e, ...fresh.filter((b) => !e.some((x) => x.id === b.id))]);
   }).catch(() => {}), []);
-  useEffect(() => { if (!earned.length) return; const t = setTimeout(() => setEarned([]), 7000); return () => clearTimeout(t); }, [earned]);
+  const atEnd = !!cards && cur >= cards.length;
+  useEffect(() => { if (atEnd && earned.length) api("POST", "/api/kudos/seen", { badges: earned.map((b) => b.id) }).catch(() => {}); }, [atEnd, earned]);
   useEffect(() => {
     loadKudos();
     api<Stats>("GET", `/api/help/stats?tz=${tz()}`).then(setStats).catch(() => {});
@@ -156,11 +158,12 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
           <section className="fcard fend">
             <div className="fwrap"><div className="fdone">
               <p><strong>{cards.length ? "That's all for now." : "Nothing here needs help right now."}</strong></p>
+              {earned.length > 0 && <><p>You earned {earned.length === 1 ? "a badge" : `${earned.length} badges`}!</p><Badges list={earned} /></>}
               {stats && stats.today.total > 0 && <p>Today you helped with {plural(stats.today.total, "photo or face", "photos and faces")}. Thank you.</p>}
               {kudos ? <FamilyWeek w={kudos.week} />
                 : stats && stats.family_week > 0 && <p className="sub">The family helped with {plural(stats.family_week, "photo or face", "photos and faces")} this week.</p>}
               <div className="row">
-                {cards.length > 0 && <button className="big primary" onClick={load}>Load more</button>}
+                {cards.length > 0 && <button className="big primary" onClick={() => { setEarned([]); load(); }}>Load more</button>}
                 <button className="big" onClick={close}>Done</button>
               </div>
             </div></div>
@@ -173,14 +176,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
         <span><kbd>Y</kbd> yes</span><span><kbd>N</kbd> no</span><span><kbd>S</kbd> skip</span>
         <span><kbd>J</kbd><kbd>K</kbd> next / back</span><span><kbd>/</kbd> type a name</span><span><kbd>Esc</kbd> close</span>
       </div>
-      {toast && !earned.length && <div className="ftoast" role="status">{toast}</div>}
-      {earned.length > 0 && (
-        <div className="fbadge" role="status">
-          <span>You earned {earned.length === 1 ? "a badge" : `${earned.length} badges`}!</span>
-          {earned.map((b) => <span key={b.id}><b>{b.title}</b> · {b.about}</span>)}
-          <button onClick={() => setEarned([])} aria-label="Close">×</button>
-        </div>
-      )}
+      {toast && <div className="ftoast" role="status">{toast}</div>}
     </div>
   );
 }
