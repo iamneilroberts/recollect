@@ -3,6 +3,7 @@ import { api, type ImgInfo, type ListMeta, type Privacy } from "./api";
 import { PhotoGrid } from "./Details";
 import { StationKeys } from "./Station";
 import { FeedbackAdmin, FeedbackLink } from "./Feedback";
+import { ThemeSetting } from "./Theme";
 
 type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean; family_week: boolean };
 const NOTIFY: [keyof Prefs, string][] = [
@@ -54,6 +55,10 @@ export function Settings() {
         <button className="big" onClick={showPreview}>Preview my next email</button>
         {preview !== null && <pre className="notify-preview">{preview}</pre>}
         {error && <p className="error">{error}</p>}
+      </section>
+      <section className="card notify-list">
+        <h3>Appearance</h3>
+        <ThemeSetting />
       </section>
       <StationKeys />
       <section className="card">
