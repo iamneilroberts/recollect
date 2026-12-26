@@ -4,13 +4,22 @@ import { PhotoGrid } from "./Details";
 import { StationKeys } from "./Station";
 import { FeedbackAdmin, FeedbackLink } from "./Feedback";
 import { ThemeSetting } from "./Theme";
+import { refreshUnread } from "./Activity";
 
-type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean; family_week: boolean };
+type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean; family_week: boolean;
+  activity_reaction: boolean; activity_comment: boolean; activity_edit: boolean; activity_face_confirmed: boolean };
 const NOTIFY: [keyof Prefs, string][] = [
   ["share_request", "Someone wants to share a photo of you"],
   ["question", "The family has a question for you"],
   ["new_photo_of_me", "New photos of you"],
   ["family_week", "Each Monday, what the family added last week"],
+];
+/** What the Activity page and its bell show (activity.ts). */
+const ACTIVITY: [keyof Prefs, string][] = [
+  ["activity_reaction", "Reactions to photos of you"],
+  ["activity_comment", "Comments and answers on photos of you"],
+  ["activity_edit", "Captions, dates and places added to photos of you"],
+  ["activity_face_confirmed", "Someone tags you in a photo"],
 ];
 
 /** The home-screen app, where the sign-out page would be a dead end with no address bar to leave it. */
@@ -59,6 +68,12 @@ export function Settings() {
         {preview !== null && <pre className="notify-preview">{preview}</pre>}
         {error && <p className="error">{error}</p>}
       </section>
+      {n && <section className="card notify-list">
+        <h3>Show in Activity</h3>
+        {ACTIVITY.map(([k, label]) => (
+          <label key={k}><input type="checkbox" checked={n.prefs[k]} onChange={(e) => toggle(k, e.target.checked).then(refreshUnread)} /> {label}</label>
+        ))}
+      </section>}
       <section className="card notify-list">
         <h3>Appearance</h3>
         <ThemeSetting />

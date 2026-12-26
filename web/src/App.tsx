@@ -33,6 +33,7 @@ import { VoiceReview } from "./VoiceReview";
 import { Wall } from "./Wall";
 import { Connections } from "./Connections";
 import { Lifelines } from "./Lifelines";
+import { Activity, Bell } from "./Activity";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -109,6 +110,7 @@ export function App() {
           ))}
         </nav>
         <FeedbackLink className="fbhead" />
+        <Bell className="bellhead" cur={path === "#/activity"} />
         <ThemeToggle />
         <a className={"sethead" + (/^#\/(settings|admin|hidden)/.test(path) ? " cur" : "")} href="#/settings" aria-label="Settings" aria-current={path === "#/settings" ? "page" : undefined}>
           <GearIcon />
@@ -139,6 +141,8 @@ export function App() {
         <Lifelines />
       ) : path === "#/wall" ? (
         <Wall />
+      ) : path === "#/activity" ? (
+        <Activity />
       ) : path === "#/settings" ? (
         <Settings />
       ) : path === "#/hidden" ? (

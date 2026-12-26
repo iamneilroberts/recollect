@@ -1027,3 +1027,26 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
   .list.people .facecrop.med:empty { background:var(--line); } /* no cover photo yet */
   .list.people .sub { font-size:.85rem; }
 }
+
+/* Activity (0036): the bell (header on wider screens, Home's title row on phones) and the #/activity page */
+.bellhead, .homebell { position:relative; display:flex; align-items:center; justify-content:center; min-width:2.75rem; min-height:2.75rem; color:var(--muted); }
+.bellhead.cur { color:var(--primary); }
+header .bellhead { align-self:center; }
+.homebell { display:none; margin-left:auto; }
+.homebell + .homegear { margin-left:0; }
+@media (max-width:699px) { header .bellhead { display:none; } .homebell { display:flex; } }
+.bellbadge { position:absolute; top:4px; left:calc(50% + 2px); min-width:1.05rem; height:1.05rem; padding:0 .25rem; border-radius:999px; background:var(--primary); color:var(--on-primary); font-size:.65rem; font-weight:700; line-height:1.05rem; text-align:center; box-sizing:border-box; }
+.acttop { display:flex; align-items:baseline; justify-content:space-between; gap:1rem; }
+.actlist { list-style:none; margin:.5rem 0 1rem; padding:0; }
+.actlist li { border-top:1px solid var(--line); }
+.actlist li:first-child { border-top:0; }
+.actlist a { display:flex; align-items:center; gap:.75rem; min-height:3.5rem; padding:.6rem .25rem; color:inherit; text-decoration:none; }
+.actlist li.unread a { font-weight:600; }
+.actthumbs { display:flex; flex:none; width:4rem; height:4rem; position:relative; }
+.actthumbs img { width:3.25rem; height:3.25rem; object-fit:cover; border-radius:6px; background:var(--line); }
+.actthumbs img + img { position:absolute; left:.35rem; top:.35rem; box-shadow:0 0 0 2px var(--bg); }
+.actthumbs img + img + img { left:.7rem; top:.7rem; }
+.acttext { display:flex; flex-direction:column; gap:.15rem; min-width:0; flex:1; overflow-wrap:anywhere; }
+.acttext q { font-weight:400; color:var(--muted); font-style:italic; }
+.acttext .sub { font-weight:400; font-size:.8rem; margin:0; }
+.actdot { flex:none; width:.6rem; height:.6rem; border-radius:999px; background:var(--primary); }

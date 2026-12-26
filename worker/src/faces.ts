@@ -4,6 +4,7 @@ import { audit, canDecide, egressFields, myRequests, personEgress } from "./egre
 import { type AssertionRow, liveAssertions, markStale, resolve } from "./shown";
 import { newId } from "./ulid";
 import { forgetGedcom } from "./gedcom";
+import { logFaces } from "./activity";
 import { FACES_TO_NAME, isSensitive, notHidden, toNameFront } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -383,7 +384,7 @@ faceApi.post("/faces/bulk", async (c) => {
     ? (await db.prepare(`SELECT DISTINCT photo_id FROM faces WHERE ${pick} LIMIT 100`).bind(sel).all<{ photo_id: string }>()).results.map((r) => r.photo_id)
     : [];
   stmts.push(act, recountOfFaces(db, JSON.parse(sel)), ...(focus.length ? queueMatchFocus(db, focus) : [queueMatch(db)]));
-  if (b.action === "confirm") stmts.push(markStale(db, "id IN (SELECT photo_id FROM faces WHERE id IN (SELECT value FROM json_each(?)))", sel));
+  if (b.action === "confirm") stmts.push(markStale(db, "id IN (SELECT photo_id FROM faces WHERE id IN (SELECT value FROM json_each(?)))", sel), logFaces(db, c.get("email"), JSON.parse(sel), now));
   const res = await db.batch(stmts);
   return c.json({ changed: res[b.action === "reject" ? 1 : 0].meta.changes });
 });
@@ -457,6 +458,7 @@ faceApi.post("/faces/:id", async (c) => {
   const named = b.action === "confirm" || b.action === "new_person";
   stmts.push(recountPhotos(db, [face.photo_id]), ...(named ? queueMatchFocus(db, [face.photo_id]) : [queueMatch(db)]));
   if (["confirm", "new_person", "clear"].includes(b.action)) stmts.push(markStale(db, "id = ?", face.photo_id));
+  if (named) stmts.push(logFaces(db, email, [id], now)); // nothing when it was already this person
   await db.batch(stmts);
   const out = await db.prepare(
     "SELECT id, photo_id, status, person_id, match_score, match_basis FROM faces WHERE id = ?",
@@ -499,6 +501,7 @@ faceApi.post("/photos/:id/faces", async (c) => {
     ).bind(id, photoId, b.x, b.y, b.w, b.h, personId, email, now, now, now),
     recountPhotos(db, [photoId]),
     markStale(db, "id = ?", photoId),
+    logFaces(db, email, [id], now),
   );
   await db.batch(stmts);
   return c.json({ face: { id, photo_id: photoId, status: "confirmed", person_id: personId, manual: 1 } });

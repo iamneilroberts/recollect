@@ -4,6 +4,7 @@
 // conflict, unless the caller names it in `overwrite`.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { logEdits, logFaces } from "./activity";
 import { audit } from "./egress";
 import { FIELDS } from "./enrich";
 import { recountPhotos } from "./faces";
@@ -142,7 +143,7 @@ export async function bulkApply(db: D1Database, email: string, role: string, b: 
   }
 
   const stmts: D1PreparedStatement[] = [];
-  for (const g of groups.values()) stmts.push(...personWrites(db, g.field, g.ids, g.value, g.ref, email, now));
+  for (const g of groups.values()) stmts.push(...personWrites(db, g.field, g.ids, g.value, g.ref, email, now), ...logEdits(db, email, g.field, g.ids, now));
   // records are made or confirmed only when a value of theirs is written
   if (applied.place || applied.event) stmts.push(...link.stmts);
   if (applied.place && placeRec) stmts.push(db.prepare("UPDATE places SET status = 'confirmed' WHERE id = ?").bind(placeRec.id));
@@ -164,15 +165,17 @@ export async function bulkApply(db: D1Database, email: string, role: string, b: 
     if (confirm.length)
       stmts.push(db.prepare("UPDATE faces SET status = 'confirmed', unprompted = 0, confirmed_by = ?, confirmed_at = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?))")
         .bind(email, now, now, JSON.stringify(confirm)));
+    const added = add.map((id) => [newId(now), id]);
     if (add.length) {
       const { x, y, w, h } = WHOLE_PHOTO;
       stmts.push(
         db.prepare(
           `INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, manual, unprompted, confirmed_by, confirmed_at, created_at, updated_at)
            SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?2, ?3, ?4, ?5, 0, 'confirmed', ?6, 1, key = 0, ?7, ?8, ?8, ?8 FROM json_each(?1)`,
-        ).bind(JSON.stringify(add.map((id) => [newId(now), id])), x, y, w, h, personId, email, now),
+        ).bind(JSON.stringify(added), x, y, w, h, personId, email, now),
       );
     }
+    if (touched.length) stmts.push(logFaces(db, email, [...confirm, ...added.map(([f]) => f)], now));
     if (touched.length) stmts.push(recountPhotos(db, touched), markStale(db, "id IN (SELECT value FROM json_each(?))", JSON.stringify(touched)));
   }
   if (stmts.length) await db.batch(stmts);
@@ -235,6 +238,7 @@ bulkApi.post("/photos/shift-dates", async (c) => {
     db.prepare("INSERT INTO date_shifts (id, by_email, years, items, created_at) VALUES (?, ?, ?, ?, ?)")
       .bind(shiftId, email, years, JSON.stringify([...items.values()]), now),
     audit(db, email, "date_shift", "date_shift", shiftId, { years, shifted: moved.length, skipped }),
+    ...logEdits(db, email, "date_earliest", moved, now),
   ]);
   return c.json({ shifted: moved.length, skipped, shift_id: shiftId });
 });
