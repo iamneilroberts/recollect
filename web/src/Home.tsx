@@ -85,7 +85,7 @@ export function Home() {
         </p>
         <div className="row">
           <a className="big btnlink primary" href={active ? `#/batches/${active.id}` : "#/batches?new=1"}>{active ? "See scans" : "Start scanning"}</a>
-          <a className="big btnlink" href={last ? `#/batches/${last.id}` : "#/batches?new=1"}>Upload scans</a>
+          <a className="big btnlink" href={last ? `#/batches/${last.id}?tab=scan` : "#/batches?new=1"}>Upload scans</a>
         </div>
         {up && (reading > 0 || up.failed > 0) && (
           <p className="sub">

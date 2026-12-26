@@ -108,6 +108,13 @@ export function groupChanges(list: (Pending & { photo_id?: string; photo?: ImgIn
   return out;
 }
 
+/** "Keep 1996", "Keep Thornton": the first part of the current value, cut short. */
+export function keepLabel(c: ChangeRow) {
+  const cur = fmt(c.field, c.current);
+  const first = c.field === "place" ? cur.split(", ")[0] : cur;
+  return cur ? `Keep ${first.length > 16 ? first.slice(0, 15).trimEnd() + "…" : first}` : "Leave empty";
+}
+
 /** Old → new with the AI's reasons, and Accept / Keep. */
 export function ChangeItem({ c, onDone }: { c: ChangeRow; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -123,9 +130,7 @@ export function ChangeItem({ c, onDone }: { c: ChangeRow; onDone: () => void }) 
     }
   }
   const cur = fmt(c.field, c.current);
-  // "Keep 1996", "Keep Thornton": the first part of the value, cut short
-  const first = c.field === "place" ? cur.split(", ")[0] : cur;
-  const keep = cur ? `Keep ${first.length > 16 ? first.slice(0, 15).trimEnd() + "…" : first}` : "Leave empty";
+  const keep = keepLabel(c);
   return (
     <div className={"change" + (c.origin ? " visitor" : "")}>
       {c.photo && (

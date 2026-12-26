@@ -52,7 +52,7 @@ export function StationKeys() {
       </p>
       {target && (
         <p>
-          {target.batch_id ? <>Scans go into <a href={`#/batches/${target.batch_id}`}>{target.title}</a>.</> : <>No batch picked yet. Open a batch and turn on <strong>Scan into this batch</strong>.</>}
+          {target.batch_id ? <>Scans go into <a href={`#/batches/${target.batch_id}?tab=scan`}>{target.title}</a>.</> : <>No batch picked yet. Open a batch and turn on <strong>Scan into this batch</strong>.</>}
         </p>
       )}
       {error && <p className="error">{error}</p>}
