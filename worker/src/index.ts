@@ -19,6 +19,7 @@ import { hygieneApi } from "./hygiene";
 import { badHash, duplicatesAgent, duplicatesApi } from "./duplicates";
 import { badColours, colourStatements, coloursAgent } from "./colours";
 import { jobs } from "./jobs";
+import { inviteApi, joinAdmin, joinRoute } from "./join";
 import { memoriesAgent, memoriesApi } from "./memories";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { notifyApi, runNotifications } from "./notify";
@@ -44,6 +45,7 @@ import { keyUploads, madeByUpload, uploadsAgent, uploadsApi } from "./uploads";
 import { stationsApi } from "./stations";
 import { homeApi } from "./home";
 import { commentsApi } from "./comments";
+import { scrollApi } from "./scroll";
 import { familyApi } from "./family";
 import { petsApi } from "./pets";
 import { connectionsApi } from "./connections";
@@ -77,6 +79,10 @@ async function userAuth(c: any, next: () => Promise<void>) {
   const payload = await verifyAccessJwt(c.req.header("Cf-Access-Jwt-Assertion"), c.env);
   const email = typeof payload?.email === "string" ? payload.email.toLowerCase() : null;
   if (!email) return c.json({ error: "unauthorized" }, 401);
+  // The only routes open to someone signed in but not on the family list: asking to join (join.ts). Matched on the exact
+  // method and path before the members check, answered there, and never passed on to any other route.
+  const join = joinRoute(c.req.method, c.req.path);
+  if (join) return join(c, email);
   const user = await c.env.DB.prepare("SELECT role FROM users WHERE email = ?").bind(email).first();
   // signed in through Access but not on the family list: the app shows who they are signed in as (issue: add users in one place)
   if (!user) return c.json({ error: "not_a_member", email }, 403);
@@ -139,6 +145,8 @@ app.route("/api", homeApi);
 app.route("/api", privacyApi);
 app.route("/api/admin", adminApi);
 app.route("/api/admin", feedbackAdmin);
+app.route("/api/admin", joinAdmin);
+app.route("/api", inviteApi);
 app.route("/api", feedbackApi);
 app.route("/api/notify", notifyApi);
 app.route("/api/push", pushApi);
@@ -150,6 +158,7 @@ app.route("/api", connectionsApi);
 app.route("/api", lifelinesApi);
 app.route("/api", goalsApi);
 app.route("/api", commentsApi);
+app.route("/api", scrollApi);
 app.route("/api", shareCommentsApi);
 app.route("/api", restoreApi);
 app.route("/api", recopyApi);

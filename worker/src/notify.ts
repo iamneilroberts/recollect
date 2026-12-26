@@ -1,7 +1,7 @@
 // Email notifications (#18). Each user picks which kinds they want. The scheduled run (every 10 minutes) builds at most
 // one digest email per user per day, between 8 am and 9 pm in their time zone, when something is new since their last
-// one; it puts it in notify_outbox, then hands waiting rows to the sender. A new request to join (join_requests) gets
-// one email to each admin who wants those, right away. The sender is Resend when RESEND_API_KEY is set, otherwise the
+// one; it puts it in notify_outbox, then hands waiting rows to the sender. A new request to join (join.ts) queues one
+// email to each admin who wants those, sent by the next run. The sender is Resend when RESEND_API_KEY is set, otherwise the
 // log sender, which writes the email to the Worker log and marks the row sent_via 'log'.
 // Emails are text only: no photos, no thumbnails, no image links (the bucket stays private). They link into the app.
 import { Hono } from "hono";
@@ -174,40 +174,25 @@ async function queueDigests(env: Env, now: number) {
 }
 
 const clip = (s: unknown, n = 120) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
-const JOIN_MARK = "notify_join_at";
-
 /**
- * One email to each admin who wants them (email_join_request) about requests to join that came in since the last run.
- * join_requests comes from the join lane (0038); until that table exists this does nothing.
+ * A new request to join (join.ts, when one is made, not when a waiting one is edited): one email to each admin who wants
+ * them (email_join_request), queued now and sent by the next scheduled run. The requester's email is not in it.
  */
-export async function queueJoinRequests(db: D1Database, now: number) {
-  if (!(await db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'join_requests'").first())) return;
-  const mark = Number((await db.prepare("SELECT value FROM settings WHERE key = ?").bind(JOIN_MARK).first<{ value: string }>())?.value ?? now - DAY);
-  const { results: reqs } = await db.prepare(
-    `SELECT name, relation, relation_detail, created_at FROM join_requests
-     WHERE status = 'pending' AND created_at > ? AND email NOT IN (SELECT email FROM users) ORDER BY created_at LIMIT 50`,
-  ).bind(mark).all<{ name: string; relation: string; relation_detail: string | null; created_at: number }>();
-  if (!reqs.length) return;
+export async function queueJoinEmail(db: D1Database, r: { name: string; relation: string; detail: string | null }, now = Date.now()) {
   const { results: admins } = await db.prepare("SELECT email FROM users WHERE role = 'admin' ORDER BY email").all<{ email: string }>();
   const to: string[] = [];
   for (const a of admins) if ((await prefsOf(db, a.email)).email_join_request) to.push(a.email);
-  const subject = reqs.length === 1 ? `Recollect: ${clip(reqs[0].name, 60)} asked to join` : `Recollect: ${reqs.length} people asked to join`;
-  const text = `${reqs.length === 1 ? "Someone asked" : `${reqs.length} people asked`} to join Recollect:\n` +
-    reqs.map((r) => `- ${clip(r.name, 80)} (${clip(r.relation, 60)}${r.relation_detail ? `: ${clip(r.relation_detail)}` : ""})`).join("\n") +
-    `\n\nSay yes or no on the admin page: ${APP_URL}/#/admin\n\nChange what you get: ${APP_URL}/#/settings\n`;
-  const at = String(Math.max(...reqs.map((r) => r.created_at)));
-  await db.batch([
-    ...to.map((e) => db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at, kind) VALUES (?, ?, ?, ?, ?, 'join')").bind(e, subject, text, reqs.length, now)),
-    db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-      .bind(JOIN_MARK, at, now),
-  ]);
+  if (!to.length) return;
+  const subject = `Recollect: ${clip(r.name, 60)} asked to join`;
+  const text = `${clip(r.name, 80)} asked to join Recollect (${clip(r.relation, 60)}${r.detail ? `: ${clip(r.detail)}` : ""}).\n\n` +
+    `Say yes or no on the admin page: ${APP_URL}/#/admin\n\nChange what you get: ${APP_URL}/#/settings\n`;
+  await db.batch(to.map((e) => db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at, kind) VALUES (?, ?, ?, 1, ?, 'join')").bind(e, subject, text, now)));
 }
 
-/** The scheduled run: queue digests and join-request emails, then send what waits in the outbox (for up to two days). */
+/** The scheduled run: queue digests, then send what waits in the outbox (for up to two days), join emails included. */
 export async function runNotifications(env: Env, now: number, sender: Sender = senderFor(env)) {
   const db = env.DB;
   await queueDigests(env, now);
-  await queueJoinRequests(db, now).catch((e) => console.log(`[notify] join requests: ${e}`));
   const { results: waiting } = await db.prepare("SELECT id, email, subject, body FROM notify_outbox WHERE sent_at IS NULL AND created_at > ? ORDER BY id LIMIT 200")
     .bind(now - 2 * DAY).all<{ id: number; email: string; subject: string; body: string }>();
   for (const m of waiting) {

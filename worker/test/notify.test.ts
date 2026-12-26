@@ -46,7 +46,7 @@ beforeEach(async () => {
   status.clear();
   resendStatus = 200;
   await E.DB.exec(
-    "DELETE FROM activity; DELETE FROM comments; DELETE FROM reactions; DELETE FROM settings; DELETE FROM notify_prefs; DELETE FROM notify_outbox; DELETE FROM push_subs; DELETE FROM push_state; DELETE FROM audit_log; DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people;",
+    "DELETE FROM join_requests; DELETE FROM activity; DELETE FROM comments; DELETE FROM reactions; DELETE FROM settings; DELETE FROM notify_prefs; DELETE FROM notify_outbox; DELETE FROM push_subs; DELETE FROM push_state; DELETE FROM audit_log; DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people;",
   );
   for (const [email, role, name] of [[ELLA, "admin", null], [KAT, "member", "Kat"], [SAL, "member", "Sal"], [OTTO, "member", "Otto"], [BEA, "member", "Bea"]] as const) {
     let p: string | null = null;
@@ -171,6 +171,36 @@ describe("email kinds", () => {
     await event(noon - HOUR, KAT, "comment", a);
     await runNotifications({ ...E, RESEND_API_KEY: "re_test_key" }, noon);
     expect((await outbox())[0]).toMatchObject({ sent_via: null, error: expect.stringContaining("resend 422") });
+  });
+});
+
+describe("join request email", () => {
+  const NELL = "nell@example.com", NED = "ned@example.com";
+  const ask = (email: string, name: string, detail = "") => ok("POST", "/api/join/request", email, { name, relation: "Cousin", detail, message: "", ref: "" });
+
+  it("a new request queues one email to each admin who wants them, sent on the next run, without the requester's email", async () => {
+    await ask(NELL, "Nell", "Kat's cousin");
+    let m = await outbox();
+    expect(m.map((x) => [x.email, x.kind, x.subject])).toEqual([[ELLA, "join", "Recollect: Nell asked to join"]]);
+    expect(m[0].body).toContain("Nell asked to join Recollect (Cousin: Kat's cousin).");
+    expect(m[0].body).toContain("https://recollect.family/#/admin");
+    expect(m[0].body).not.toContain(NELL);
+    await ask(NELL, "Nell B", "edited"); // editing a waiting request: no second email
+    expect(await outbox()).toHaveLength(1);
+    await runNotifications(E, next(3)); // any hour; not a digest
+    expect((await outbox())[0].sent_via).toBe("log");
+    await ok("PUT", "/api/notify", ELLA, { email_join_request: false });
+    await ask(NED, "Ned");
+    expect(await outbox()).toHaveLength(1);
+    // a join email doesn't count as the day's digest
+    await ok("PUT", "/api/notify", ELLA, { email_comment: true, tz: "UTC" });
+    const p = await photo(), noon = next(12);
+    // Ella commented on the photo first, so later comments on it reach her
+    await E.DB.prepare("INSERT INTO comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, 'x', ?)").bind(newId(), p, ELLA, noon - 3 * HOUR).run();
+    await event(noon - HOUR, KAT, "comment", p);
+    await runNotifications(E, noon);
+    m = await outbox();
+    expect(m.map((x) => [x.email, x.kind])).toEqual([[ELLA, "join"], [ELLA, "digest"]]);
   });
 });
 
