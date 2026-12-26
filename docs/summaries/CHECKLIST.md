@@ -61,5 +61,5 @@ _Updated: 2026-12-26 — main; triage done, building #41 #40 #38_
 
 ## Lanes (2026-12-26)
 - [x] this-year: #41 This year — reviewed, fixed (broad guesses out, no age after death, Home card limit, chip spacing), merged aebe3d2, Worker 6e4866ca
-- [ ] map-slider: #40 Map timeline slider + person filter — build, opus review, fix, merge, deploy
+- [x] map-slider: #40 Map slider — reviewed, fixed (stale responses + debounce, single fetch, decade link, bad person id, years from placed photos), merged 8801023, Worker e945bd83
 - [ ] lifelines: #38 Lifelines — build, opus review, fix, merge, deploy
