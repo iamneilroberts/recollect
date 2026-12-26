@@ -1,6 +1,6 @@
 # Checklist: backlog
 
-_Updated: 2026-12-26 — main; #41 #40 #38 shipped; building #22 (download-exif)_
+_Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: Neil phone tests_
 
 ## Wave 1 (parallel lanes)
 - [x] A faces: #9 — deployed 0a637fc, migration 0011, Worker 72b01812, recollectd restarted (46 faces in 16 groups live)
@@ -64,4 +64,5 @@ _Updated: 2026-12-26 — main; #41 #40 #38 shipped; building #22 (download-exif)
 - [x] map-slider: #40 Map slider — reviewed, fixed (stale responses + debounce, single fetch, decade link, bad person id, years from placed photos), merged 8801023, Worker e945bd83
 - [x] lifelines: #38 Lifelines — reviewed, fixed (tap sets year, >100 without death year, photo people only, sticky axis, touch dots, opens at today), merged 6e18761, Worker 21945c23
 - [ ] Neil: try This year (#/year), Map slider (#/map) and Lifelines (#/lifelines) on desktop and phone
-- [ ] download-exif: #22 EXIF/IPTC caption + date in downloads — build, opus review, fix, merge, deploy; Neil phone test (Apple + Google Photos)
+- [x] download-exif: #22 Exif + IPTC caption and date in downloads — reviewed, fixed (2 GPS edge leaks closed, one text rule), merged 4f2650b, Worker 4bd451ce
+- [ ] Neil: #22 phone test — download a dated, captioned photo; import into Apple Photos and Google Photos; check caption + date show
