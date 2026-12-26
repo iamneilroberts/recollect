@@ -1885,6 +1885,47 @@ export function mockApi(): Plugin {
             });
           }
           if (path === "/api/kudos/seen" && m === "POST") { if ((body.badges ?? []).includes("first_face")) badgeSeen = true; return send({ ok: true }); }
+          // the leaderboard (fictional helpers): in faces, 11 people above me so my place shows under the top 10
+          if (path === "/api/leaderboard" && m === "GET") {
+            const period = url.searchParams.get("period") ?? "week", k = period === "week" ? 1 : period === "month" ? 4 : 20;
+            const rank = (rows: [string, number, string?][]) => {
+              const s = rows.map(([name, n, detail]) => ({ name, score: n * k, detail: detail ?? null, you: name === "You" })).sort((a, b) => b.score - a.score);
+              return s.map((e) => ({ ...e, person_id: null, rank: 1 + s.findIndex((x) => x.score === e.score), name: e.you ? "neil" : e.name }));
+            };
+            const cat = (id: string, title: string, about: string, rows: [string, number, string?][]) => {
+              const all = rank(rows);
+              return { id, title, about, people: all.length, top: all.filter((e) => e.rank <= 10), you: all.find((e) => e.you) ?? null };
+            };
+            return send({
+              period, from: 0,
+              categories: [
+                cat("faces", "Faces named", "Every face you name helps everyone find photos of that person. A face you name from memory counts 3 points; a yes to a suggestion counts 1.",
+                  [["Kat", 34, "20 faces · 7 from memory"], ["Sal", 30], ["Otto", 28], ["Nell", 25], ["Bea", 22], ["Ella", 20], ["Ivy", 18], ["Ada", 15], ["Max", 12], ["Leo", 12], ["Joy", 9], ["You", 3, "3 faces"]]),
+                cat("dates", "Dates and places", "Dates and places put photos on the family's timeline and map. One for a photo that had none counts 3 points; anything else you add or say yes to counts 1.",
+                  [["Sal", 14, "3 dates · 2 places"], ["You", 9, "3 dates"], ["Kat", 9]]),
+                cat("questions", "Questions answered", "Each answer settles something the family, or Recollect, wondered about a photo. One point per answer.", [["Kat", 2], ["You", 1]]),
+                cat("captions", "Captions", "A caption keeps the story behind a photo for everyone who sees it later. One point per photo you caption.", [["Otto", 4]]),
+                cat("talk", "Comments and reactions", "Comments and reactions keep the family talking about the photos. One point per comment, and per photo you react to.",
+                  [["Nell", 12, "4 comments · 8 reactions"], ["You", 6, "2 comments · 4 reactions"], ["Bea", 5]]),
+                cat("scans", "Photos added", "Every photo you upload or scan is one more the family can see and help with. One point per photo.", [["You", 40], ["Sal", 12]]),
+              ],
+              badges: {
+                earned: [{ ...BADGE.first_face, earned_at: earnedAt }],
+                next: [
+                  { id: "streak_7", title: "Seven days", about: "Helped out 7 days in a row", have: 4, need: 7 },
+                  { id: "time_traveller", ...BADGE.time_traveller, have: 2, need: 5 },
+                  { id: "faces_100", title: "100 faces", about: "Named or confirmed 100 faces", have: 3, need: 100 },
+                  { ...BADGE.detective, have: 0, need: 1 },
+                ],
+              },
+            });
+          }
+          if (path === "/api/leaderboard/strip" && m === "GET")
+            return send({
+              best: { id: "dates", title: "Dates and places", rank: 2, score: 9 }, ever: true, next: null,
+              card: { id: "faces", title: "Faces named", top: [{ rank: 1, name: "Kat", person_id: null, score: 34, detail: null, you: false }, { rank: 2, name: "Sal", person_id: null, score: 30, detail: null, you: false }, { rank: 3, name: "Otto", person_id: null, score: 28, detail: null, you: false }, { rank: 12, name: "neil", person_id: null, score: 3, detail: null, you: true }] },
+              moved: { id: "dates", title: "Dates and places", rank: 2, was: 4 },
+            });
           if ((r = path.match(/^\/api\/people\/(\w+)\/badges$/))) {
             const list = r[1] === "kat" ? [BADGE.first_face, BADGE.detective, BADGE.time_traveller] : r[1] === "sal" ? [BADGE.first_face] : [];
             return send({ badges: list.map((b) => ({ ...b, earned_at: earnedAt })) });

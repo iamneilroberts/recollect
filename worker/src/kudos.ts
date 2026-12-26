@@ -10,11 +10,12 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { stats, tzOf } from "./help";
+import { notFlagged } from "./visibility";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 /** A face named, or a photo dated or placed, from memory counts this many times a yes to a suggestion. */
-const KNOW = 3;
+export const KNOW = 3;
 const DETECTIVE_WAIT = 30 * DAY;
 
 /** Monday 00:00 of the week holding `now`, `tz` minutes behind UTC (the browser's getTimezoneOffset, as help.ts uses). */
@@ -24,7 +25,7 @@ export function weekStart(now: number, tz: number) {
   return (today - ((today + 3) % 7)) * DAY + shift;
 }
 
-type Tally = { faces: number; fresh_faces: number; dates: number; fresh_dates: number; places: number; fresh_places: number; questions: number; wait: number };
+export type Tally = { faces: number; fresh_faces: number; dates: number; fresh_dates: number; places: number; fresh_places: number; questions: number; wait: number };
 const ZERO: Tally = { faces: 0, fresh_faces: 0, dates: 0, fresh_dates: 0, places: 0, fresh_places: 0, questions: 0, wait: 0 };
 
 /** A typed date or place for a photo that had none before (no earlier live value from anyone, AI included). */
@@ -33,7 +34,7 @@ const FIRST = `NOT EXISTS (SELECT 1 FROM assertions b WHERE b.subject_type = 'ph
 /** A date or place a person typed or picked: not a look-alike photo's value copied with a yes, nor a date shift (both
  * carry evidence). */
 // "+" keeps the planner off assertions_subject, so it uses 0031's typed-row indexes (D1 has no ANALYZE statistics)
-const TYPED = "+a.subject_type = 'photo' AND a.source = 'user' AND a.locked = 1 AND a.evidence = '[]'";
+export const TYPED = "+a.subject_type = 'photo' AND a.source = 'user' AND a.locked = 1 AND a.evidence = '[]'";
 /** A suggested date or place a member said yes to (0033): a yes, not knowledge. Not one they typed, counted above. */
 const ACCEPTED = `a.accepted_by IS NOT NULL AND a.field IN ('date_earliest','date_latest','place') AND a.accepted_at >= ?1 AND a.accepted_at < ?2
   AND NOT (a.source = 'user' AND a.evidence = '[]')`;
@@ -46,11 +47,16 @@ async function namesOf(db: D1Database) {
   return (email: string) => m.get(email) || email.split("@")[0];
 }
 
-async function tallies(db: D1Database, from: number, to: number) {
+/** SQL: photo id `col` is kept and neither hidden nor sensitive (the leaderboard counts only work on those). */
+export const shownPhoto = (col: string) => `EXISTS (SELECT 1 FROM photos sp WHERE sp.id = ${col} AND sp.discarded = 0 AND ${notFlagged("sp")})`;
+
+/** Per person, what they did in [from, to). onlyShown: leave out work on discarded, hidden and sensitive photos. */
+export async function tallies(db: D1Database, from: number, to: number, onlyShown = false) {
+  const v = (col: string) => (onlyShown ? ` AND ${shownPhoto(col)}` : "");
   const [faces, typed, photos, asked, ai] = await Promise.all([
     db.prepare(
       `SELECT confirmed_by AS email, COUNT(*) AS n, SUM(unprompted) AS fresh FROM faces
-       WHERE likely(status = 'confirmed') AND confirmed_at >= ?1 AND confirmed_at < ?2 AND confirmed_by IS NOT NULL GROUP BY confirmed_by`, // likely(): faces_confirmed_at, not faces_status
+       WHERE likely(status = 'confirmed') AND confirmed_at >= ?1 AND confirmed_at < ?2 AND confirmed_by IS NOT NULL${v("faces.photo_id")} GROUP BY confirmed_by`, // likely(): faces_confirmed_at, not faces_status
     ).bind(from, to).all<{ email: string; n: number; fresh: number }>(),
     // one action is one item, however many photos it covered: the rows of one bulk apply (or one "Accept all shown")
     // share who and when, and stand for one photo of theirs (rep), so later edits of that photo, typed or accepted
@@ -59,10 +65,10 @@ async function tallies(db: D1Database, from: number, to: number) {
       `SELECT email, place, COUNT(DISTINCT rep) AS n, COUNT(DISTINCT CASE WHEN fresh THEN rep END) AS fresh FROM (
          SELECT a.created_by AS email, a.field = 'place' AS place, MIN(a.subject_id) AS rep, MAX(${FIRST}) AS fresh
          FROM assertions a WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place')
-           AND a.created_at >= ?1 AND a.created_at < ?2 AND a.created_by IS NOT NULL
+           AND a.created_at >= ?1 AND a.created_at < ?2 AND a.created_by IS NOT NULL${v("a.subject_id")}
          GROUP BY a.created_by, a.field = 'place', a.created_at
          UNION ALL
-         SELECT a.accepted_by, a.field = 'place', MIN(a.subject_id), 0 FROM assertions a WHERE ${ACCEPTED}
+         SELECT a.accepted_by, a.field = 'place', MIN(a.subject_id), 0 FROM assertions a WHERE ${ACCEPTED}${v("a.subject_id")}
          GROUP BY a.accepted_by, a.field = 'place', a.accepted_at)
        GROUP BY email, place`,
     ).bind(from, to).all<{ email: string; place: number; n: number; fresh: number }>(),
@@ -70,18 +76,18 @@ async function tallies(db: D1Database, from: number, to: number) {
     db.prepare(
       `SELECT place, COUNT(DISTINCT photo) AS n FROM (
          SELECT a.field = 'place' AS place, a.subject_id AS photo FROM assertions a
-         WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place') AND a.created_at >= ?1 AND a.created_at < ?2
+         WHERE ${TYPED} AND a.field IN ('date_earliest','date_latest','place') AND a.created_at >= ?1 AND a.created_at < ?2${v("a.subject_id")}
          UNION ALL
-         SELECT a.field = 'place', a.subject_id FROM assertions a WHERE ${ACCEPTED})
+         SELECT a.field = 'place', a.subject_id FROM assertions a WHERE ${ACCEPTED}${v("a.subject_id")})
        GROUP BY place`,
     ).bind(from, to).all<{ place: number; n: number }>(),
     db.prepare(
       `SELECT answered_by AS email, COUNT(*) AS n, MAX(answered_at - created_at) AS wait FROM questions
-       WHERE status = 'answered' AND answered_at >= ?1 AND answered_at < ?2 AND answered_by IS NOT NULL GROUP BY answered_by`,
+       WHERE status = 'answered' AND answered_at >= ?1 AND answered_at < ?2 AND answered_by IS NOT NULL${v("questions.photo_id")} GROUP BY answered_by`,
     ).bind(from, to).all<{ email: string; n: number; wait: number }>(),
     db.prepare(
       `SELECT answered_by AS email, COUNT(*) AS n, MAX(COALESCE(answered_at - asked_at, 0)) AS wait FROM ai_answers
-       WHERE answered_at >= ?1 AND answered_at < ?2 GROUP BY answered_by`,
+       WHERE answered_at >= ?1 AND answered_at < ?2${v("ai_answers.photo_id")} GROUP BY answered_by`,
     ).bind(from, to).all<{ email: string; n: number; wait: number }>(),
   ]);
   const by = new Map<string, Tally>();
@@ -156,8 +162,8 @@ export const BADGES = [
   { id: "time_traveller", title: "Time traveler", about: "Dated photos from 5 different decades" },
 ] as const;
 
-/** Give this person any badge they have reached, then list theirs. A badge, once earned, stays. tz: for the streak. */
-export async function award(db: D1Database, email: string, tz: number) {
+/** How far this person is toward each badge. tz: for the streak. */
+export async function progress(db: D1Database, email: string, tz: number) {
   const [faces, decades, detective, st] = await Promise.all([
     db.prepare("SELECT COUNT(*) AS n FROM faces WHERE status = 'confirmed' AND confirmed_by = ?").bind(email).first<{ n: number }>(),
     // a date is stored as a JSON string, "1962-07-04": characters 2 to 4 are the decade
@@ -170,11 +176,17 @@ export async function award(db: D1Database, email: string, tz: number) {
     stats(db, email, tz), // the streak the help feed shows
   ]);
   const n = faces?.n ?? 0;
-  const reached = {
-    first_face: n >= 1, faces_100: n >= 100, streak_7: st.streak >= 7, detective: !!detective?.yes, time_traveller: (decades?.n ?? 0) >= 5,
-  };
+  return { first_face: n, faces_100: n, streak_7: st.streak, detective: detective?.yes ? 1 : 0, time_traveller: decades?.n ?? 0 };
+}
+
+/** What each badge needs, in progress()'s units. */
+export const NEED = { first_face: 1, faces_100: 100, streak_7: 7, detective: 1, time_traveller: 5 } as const;
+
+/** Give this person any badge they have reached, then list theirs. A badge, once earned, stays. tz: for the streak. */
+export async function award(db: D1Database, email: string, tz: number, known?: Awaited<ReturnType<typeof progress>>) {
+  const have = known ?? (await progress(db, email, tz));
   const now = Date.now();
-  const won = BADGES.filter((b) => reached[b.id]);
+  const won = BADGES.filter((b) => have[b.id] >= NEED[b.id]);
   if (won.length) await db.batch(won.map((b) => db.prepare("INSERT OR IGNORE INTO badges (email, badge, earned_at) VALUES (?, ?, ?)").bind(email, b.id, now)));
   const { results } = await db.prepare("SELECT badge, earned_at, seen_at FROM badges WHERE email = ?").bind(email).all<{ badge: string; earned_at: number; seen_at: number | null }>();
   return BADGES.flatMap((b) => {
