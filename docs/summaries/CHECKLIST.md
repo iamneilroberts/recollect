@@ -1,6 +1,6 @@
 # Checklist: backlog
 
-_Updated: 2026-12-26 — main; triage done, building #41 #40 #38_
+_Updated: 2026-12-26 — main; #41 #40 #38 shipped (Worker 21945c23); next: Neil tries them, then next triage_
 
 ## Wave 1 (parallel lanes)
 - [x] A faces: #9 — deployed 0a637fc, migration 0011, Worker 72b01812, recollectd restarted (46 faces in 16 groups live)
@@ -62,4 +62,5 @@ _Updated: 2026-12-26 — main; triage done, building #41 #40 #38_
 ## Lanes (2026-12-26)
 - [x] this-year: #41 This year — reviewed, fixed (broad guesses out, no age after death, Home card limit, chip spacing), merged aebe3d2, Worker 6e4866ca
 - [x] map-slider: #40 Map slider — reviewed, fixed (stale responses + debounce, single fetch, decade link, bad person id, years from placed photos), merged 8801023, Worker e945bd83
-- [ ] lifelines: #38 Lifelines — build, opus review, fix, merge, deploy
+- [x] lifelines: #38 Lifelines — reviewed, fixed (tap sets year, >100 without death year, photo people only, sticky axis, touch dots, opens at today), merged 6e18761, Worker 21945c23
+- [ ] Neil: try This year (#/year), Map slider (#/map) and Lifelines (#/lifelines) on desktop and phone
