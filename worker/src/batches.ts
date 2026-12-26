@@ -203,7 +203,7 @@ batches.post("/:id/start", async (c) => {
   const now = Date.now();
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE batch_activations SET stopped_at = ? WHERE stopped_at IS NULL").bind(now),
-    c.env.DB.prepare("INSERT INTO batch_activations (batch_id, started_at) VALUES (?, ?)").bind(id, now),
+    c.env.DB.prepare("INSERT INTO batch_activations (batch_id, started_at, started_by) VALUES (?, ?, ?)").bind(id, now, c.get("email")),
   ]);
   return c.json(await loadBatch(c.env.DB, id));
 });

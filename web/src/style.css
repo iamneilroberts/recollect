@@ -1128,6 +1128,25 @@ a.chip.sc-qlink, .invite.compact .invitebtn, .sc-who a.chip { font-size:.85rem; 
 .emailprompt p { margin:0; flex:1 1 14rem; }
 .emailprompt-acts { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
 .emailprompt-msg { margin:0 0 1rem; }
+/* feed-games: the feed's one-line score, and the leaderboard (#/leaderboard) */
+.sc-score { display:flex; align-items:center; gap:.3rem; min-height:2.75rem; font-size:.9rem; white-space:nowrap; overflow:hidden; text-decoration:none; color:var(--fg); }
+.sc-score-t { overflow:hidden; text-overflow:ellipsis; text-decoration:underline; text-decoration-color:var(--line); text-underline-offset:3px; }
+.board .seg a { display:flex; align-items:center; justify-content:center; }
+.lb-tabs { margin:.5rem 0 0; }
+.lb-tabs a.chip { min-height:2.75rem; }
+.lb-cat h3 { margin-top:0; }
+.lb-about { margin:0 0 .75rem; }
+.lb-list { list-style:none; margin:0 0 .75rem; padding:0; }
+.lb-list li { display:flex; align-items:center; gap:.75rem; min-height:2.75rem; padding:.3rem .25rem; border-top:1px solid var(--line); }
+.lb-list li:first-child { border-top:0; }
+.lb-list li.you { background:color-mix(in srgb, var(--primary) 14%, transparent); border-radius:6px; font-weight:600; }
+.lb-mine { border-top:2px dashed var(--line); padding-top:.3rem; }
+.lb-rank { flex:none; width:2.5rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+.lb-name { flex:1; min-width:0; display:flex; flex-direction:column; overflow-wrap:anywhere; }
+.lb-name .sub { margin:0; font-size:.8rem; font-weight:400; }
+.lb-score { flex:none; font-variant-numeric:tabular-nums; }
+.lb-raise { display:inline-flex; align-items:center; min-height:2.75rem; }
+.lb-badges h4 { margin-top:1.25rem; }
 /* photo-tags lane: compact people line and naming (photo view), face-box toggle, @mentions, caption history */
 .ppeople { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .7rem; }
 .ppeople .pnames .sub { font-size:.9rem; margin:0; }

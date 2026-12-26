@@ -9,6 +9,7 @@ import { InviteButton } from "./Join";
 import { Bell } from "./Activity";
 import { GearIcon } from "./Settings";
 import { NewsList, newsLines, type HomeData, type NewsLine } from "./Home";
+import { BoardCard, boardExtras, loadStrip, ScoreStrip, type BoardExtra } from "./Leaderboard";
 import { encodeMentions, MentionInput, MentionText, useMembers } from "./Mention";
 import { CaptionBox } from "./Note";
 
@@ -28,7 +29,7 @@ type Post = {
   question: Question | null;
 };
 type Page = { photos: Post[]; next: string | null; emojis: string[] };
-type Extra = { kind: "new"; photos: ImgInfo[]; added: number } | { kind: "year"; year: number; total: number; photos: ImgInfo[] } | { kind: "week"; line: string } | { kind: "goals"; goals: Goal[] } | { kind: "news"; lines: NewsLine[] };
+type Extra = { kind: "new"; photos: ImgInfo[]; added: number } | { kind: "year"; year: number; total: number; photos: ImgInfo[] } | { kind: "week"; line: string } | { kind: "goals"; goals: Goal[] } | { kind: "news"; lines: NewsLine[] } | BoardExtra;
 type Stats = { today: { total: number } };
 
 /** The feed as it was when a photo or person was opened from it, so Back lands on the same card. One per page load,
@@ -132,11 +133,13 @@ export function Scroll({ home = false }: { home?: boolean }) {
       api<{ year: number; total: number; photos: ImgInfo[] }>("GET", "/api/year?pick=random&limit=8").catch(() => null),
       api<Kudos>("GET", `/api/kudos?tz=${tz()}`).catch(() => null),
       api<{ goals: Goal[] }>("GET", "/api/goals").catch(() => null),
-    ]).then(([home, year, kudos, goals]) => {
+      loadStrip().catch(() => null),
+    ]).then(([home, year, kudos, goals, strip]) => {
       const line = kudos ? weekLine(kudos.week) : "";
       setExtras([
         ...(home?.recent.length ? [{ kind: "new" as const, photos: home.recent, added: home.added }] : []),
         ...(goals?.goals.length ? [{ kind: "goals" as const, goals: goals.goals }] : []),
+        ...boardExtras(strip),
         ...(home && newsLines(home).length ? [{ kind: "news" as const, lines: newsLines(home).slice(0, 5) }] : []),
         ...(year?.photos.length ? [{ kind: "year" as const, year: year.year, total: year.total, photos: year.photos }] : []),
         ...(line ? [{ kind: "week" as const, line }] : []),
@@ -214,6 +217,7 @@ export function Scroll({ home = false }: { home?: boolean }) {
             {helped > 0 && <span className="sub">You helped with {plural(helped, "photo")} today</span>}
           </div>
         )}
+        <ScoreStrip />
       </div>
       {posts.map((p, i) => {
         const x = extras[extraAfter(i)];
@@ -463,6 +467,7 @@ function ExtraCard({ x }: { x: Extra }) {
       ))}
     </div>
   );
+  if (x.kind === "board" || x.kind === "moved") return <BoardCard x={x} />;
   if (x.kind === "new")
     return <section className="card sc-extra"><h3>New scans this week</h3>{strip(x.photos)}{x.added > x.photos.length && <a href="#/photos">See all {x.added}</a>}</section>;
   if (x.kind === "news")
