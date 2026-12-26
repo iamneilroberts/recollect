@@ -23,6 +23,7 @@ import { inviteApi, joinAdmin, joinRoute } from "./join";
 import { memoriesAgent, memoriesApi } from "./memories";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { notifyApi, runNotifications } from "./notify";
+import { activityApi, logEdits } from "./activity";
 import { canSee, frontFlags, photoGuard, privacyApi, privacyOf } from "./privacy";
 import { shareCommentsApi } from "./sharecomments";
 import { notHidden, unseenIds } from "./visibility";
@@ -146,6 +147,7 @@ app.route("/api/admin", joinAdmin);
 app.route("/api", inviteApi);
 app.route("/api", feedbackApi);
 app.route("/api/notify", notifyApi);
+app.route("/api/activity", activityApi);
 app.route("/agent", backupAgent);
 app.route("/api", familyApi);
 app.route("/api", petsApi);
@@ -495,7 +497,7 @@ app.patch("/api/photos/:id", async (c) => {
     if (caption) stmts.push(c.env.DB.prepare(
       `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at)
        VALUES ('photo', ?, 'caption', ?, 'user', NULL, '[]', 'accepted', 1, ?, ?)`,
-    ).bind(id, JSON.stringify(caption), c.get("email"), Date.now()));
+    ).bind(id, JSON.stringify(caption), c.get("email"), Date.now()), ...logEdits(c.env.DB, c.get("email"), "caption", [id]));
   }
   if (stmts.length) await c.env.DB.batch(stmts);
   return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());

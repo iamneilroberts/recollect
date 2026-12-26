@@ -114,6 +114,8 @@ adminApi.delete("/users/:email", async (c) => {
     db.prepare("DELETE FROM settings WHERE key = ?").bind(`home_seen:${email}`), // Home's notices (home.ts)
     db.prepare("DELETE FROM invite_codes WHERE email = ?").bind(email), // their invite link stops working (join.ts)
     db.prepare("DELETE FROM join_requests WHERE email = ?").bind(email), // they may ask to join again
+    db.prepare("DELETE FROM settings WHERE key = ?").bind(`activity_seen:${email}`), // the bell (activity.ts)
+    db.prepare("DELETE FROM activity WHERE actor_email = ?").bind(email),
     audit(db, c.get("email"), "user_remove", "user", email, { role: cur.role }),
   ]);
   return c.json({ ok: true });

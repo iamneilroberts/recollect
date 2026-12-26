@@ -179,6 +179,7 @@ A person picks fixes on one photo (More, Restore); the Worker queues a `restore`
 | `pets`, `photo_pets` | pets and the photos they are tagged on (0021, #13) |
 | `pet_dismissed` | photos marked "Not a pet": no pet suggestion again (0026) |
 | `comments`, `reactions` | per-photo comments and emoji reactions (0021, #16), in the vault only |
+| `activity` | one row per person action on a photo: reaction, comment, caption/date/place edit, face confirmed, question answered (0036). No per-recipient rows; `worker/src/activity.ts` decides who sees each at read time (confirmed in the photo or commented before it, never the actor, never a hidden or sensitive photo). Feeds the Activity page and the bell; `activity_seen:<email>` in `settings` is the read mark; `activity_*` kinds in `notify_prefs` switch kinds off |
 | `shares.allow_comments`, `share_comments`, `share_comment_facts` | comments visitors leave on a share page (0025, lane Q), and which proposed facts each one produced (provenance; how a removal withdrew them, for Undo) |
 | `restorations` | restoration requests (0020, #7): photo, fixes asked for, status (working, ready, failed, keeping, kept, dropped), settings for making it again, size, job. `photos.restoration_id` is the kept one; `photos.view_copy` marks a viewable copy of a TIFF original |
 | `batches.media` | what a batch holds (0019, #5 #6): print, digital, negative, negative_bw, slide, document |

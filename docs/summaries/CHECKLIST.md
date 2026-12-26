@@ -79,5 +79,6 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] ui-desktop: UI review 24 (two-column Home, People face grid on desktop; phone identical) — merged 0be8121, Worker ae69199d
 - [x] color-filter: color search moved from the search popover to a Color ▾ filter — merged 5b0572e
 - [ ] feed-scroll lane: social-style scroll feed replaces Help feed (option C); Help feed stays as questions-only focus mode
-- [ ] activity lane: activity log + Activity page + bell/unread count (migration 0036)
+- [x] activity: activity log + Activity page + bell (0036 applied after backup pre-0036-2026-12-26.sql) — reviewed, fixed (paging must-fix), merged
 - [ ] notify lane (after activity): Resend email digest + Web Push, gated on secrets; Neil sets RESEND_API_KEY, verifies domain, sets VAPID key
+- [ ] join lane: request-access form on the not-a-member page (verified email, name, relation) → Admin approve/decline; Invite family & friends link with referral code (migration 0038)
