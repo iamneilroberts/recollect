@@ -107,6 +107,21 @@ groupApi.get("/face-groups", async (c) => {
   return c.json({ groups, totals: t });
 });
 
+const LIST_SINGLES = 300;
+
+/** Unknown faces in no look-alike group of 2 or more, newest first, as crops: the wall shows each as one face to name. */
+groupApi.get("/face-groups/singles", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `WITH live AS (${LIVE}), big AS (SELECT group_id FROM live GROUP BY group_id HAVING COUNT(*) >= 2)
+     SELECT f.id AS face_id, f.photo_id, p.copies_v, p.rotation, f.x, f.y, f.w, f.h, ${isSensitive("p")} AS sensitive
+     FROM faces f JOIN photos p ON p.id = f.photo_id
+     WHERE f.status = 'unknown' AND f.manual = 0 AND ${SHOWN}
+       AND f.id NOT IN (SELECT face_id FROM live WHERE group_id IN (SELECT group_id FROM big))
+     ORDER BY f.id DESC LIMIT ?`,
+  ).bind(LIST_SINGLES).all<any>();
+  return c.json({ faces: results.map((f) => ({ ...f, sensitive: !!f.sensitive })) });
+});
+
 const idList = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && ID_RE.test(x));
 
