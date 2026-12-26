@@ -951,3 +951,15 @@ button.chip.ec:hover { background:var(--card); }
 .faceshots { display:grid; grid-template-columns:repeat(auto-fill, minmax(5rem, 1fr)); gap:.4rem; max-height:60vh; overflow-y:auto; margin:.5rem 0; }
 .faceshots button { padding:0; border:3px solid transparent; border-radius:10px; overflow:hidden; background:none; cursor:pointer; min-height:44px; }
 .faceshots button[aria-pressed="true"] { border-color:var(--primary); }
+.placemap .pin.dim { opacity:.25; }
+.mapfilter { display:flex; flex-direction:column; gap:.4rem; margin:.6rem 0; }
+.mapfilter label { display:flex; align-items:center; gap:.6rem; white-space:nowrap; }
+.mapfilter input[type=range] { flex:1; min-width:0; accent-color:var(--primary); }
+
+/* This year in the family */
+.yearnav { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin:.5rem 0; }
+.yearnav h2 { margin:0; }
+.yearnav button.chip:disabled { opacity:.4; cursor:default; }
+.yearpage section { margin-top:1rem; }
+.yearpage a.chip { gap:.35rem; }
+.yearpage a.chip .n { color:var(--muted); font-size:.8rem; }

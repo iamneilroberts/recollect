@@ -23,6 +23,7 @@ import { GalleryPage } from "./Galleries";
 import { Layouts } from "./Layouts";
 import { PlaceMap, Timeline } from "./Timeline";
 import { Explore } from "./Explore";
+import { YearPage } from "./Year";
 import { Overnight, Scenes } from "./Overnight";
 import { SamePrint } from "./SamePrint";
 import { PetPage, PetsList } from "./Pets";
@@ -69,6 +70,7 @@ export function App() {
   const allay = path.match(/^#\/album\/([^/]+)\/layouts$/);
   const pt = path.match(/^#\/pets\/([^/]+)$/);
   const gal = path.match(/^#\/galleries\/([^/]+)$/);
+  const yr = path.match(/^#\/year(?:\/(\d{4}))?$/);
   const feed = path.match(/^#\/feed\/(\w+)$/);
   const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree|wall|connections|lifelines)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map|explore)/.test(path) ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
@@ -152,6 +154,8 @@ export function App() {
         <PlaceMap />
       ) : path.startsWith("#/explore") ? (
         <Explore query={query} />
+      ) : yr ? (
+        <YearPage key={yr[1] ?? ""} year={yr[1] ? Number(yr[1]) : null} />
       ) : gal ? (
         <GalleryPage key={gal[1]} id={decodeURIComponent(gal[1])} />
       ) : allay ? (
