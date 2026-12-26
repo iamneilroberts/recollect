@@ -60,6 +60,6 @@ _Updated: 2026-12-26 — main; triage done, building #41 #40 #38_
 - [x] Triage (Neil picked #41, #40, #38); 11 stale worktrees removed
 
 ## Lanes (2026-12-26)
-- [ ] this-year: #41 This year in the family — build, opus review, fix, merge, deploy
+- [x] this-year: #41 This year — reviewed, fixed (broad guesses out, no age after death, Home card limit, chip spacing), merged aebe3d2, Worker 6e4866ca
 - [ ] map-slider: #40 Map timeline slider + person filter — build, opus review, fix, merge, deploy
 - [ ] lifelines: #38 Lifelines — build, opus review, fix, merge, deploy
