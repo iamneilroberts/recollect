@@ -9,6 +9,7 @@ import { HomeGoals } from "./Goals";
 import { YearCard } from "./Year";
 import { HomeNotices } from "./Notices";
 import { GearIcon } from "./Settings";
+import { InviteButton } from "./Join";
 import { Bell } from "./Activity";
 
 type Named = { id: string; name: string; photos: number };
@@ -78,6 +79,7 @@ export function Home() {
       <h2>{d?.name ? `${greeting()}, ${d.name}` : "Welcome back"}</h2>
       {sub && <p className="sub">{sub}</p>}
       {error && <p className="error">{error}</p>}
+      <p className="homeinvite"><InviteButton /></p>
 
       {/* #24: two columns at desktop width (style.css); on a phone these wrappers are display:contents */}
       <div className="homecols">

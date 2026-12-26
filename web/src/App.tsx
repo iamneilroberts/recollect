@@ -33,6 +33,7 @@ import { VoiceReview } from "./VoiceReview";
 import { Wall } from "./Wall";
 import { Connections } from "./Connections";
 import { Lifelines } from "./Lifelines";
+import { JoinRequest } from "./Join";
 import { Activity, Bell } from "./Activity";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
@@ -45,17 +46,6 @@ const ICONS: Record<string, string> = {
   review: "M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9",
 };
 const TABS: [string, string, string][] = [["home", "#/", "Home"], ["gallery", "#/photos", "Photos"], ["albums", "#/albums", "Albums"], ["batches", "#/batches", "Batches"], ["people", "#/wall", "People"], ["review", "#/review", "Review"]];
-
-function NotMember({ email }: { email: string }) {
-  return (
-    <main className="page notmember">
-      <h1 className="wordmark">Recollect</h1>
-      <h2>You're not on the family list yet</h2>
-      <p>{email && <>You're signed in as <strong>{email}</strong>. </>}Ask whoever looks after Recollect in your family to add this email on the admin page, then reload this page.</p>
-      <p><a href="/cdn-cgi/access/logout">Sign in with a different email</a></p>
-    </main>
-  );
-}
 
 export function App() {
   const hash = useHash();
@@ -89,7 +79,7 @@ export function App() {
   useEffect(() => {
     getMe().catch((e) => { if (e.message === "not_a_member") setOutsider(typeof e.email === "string" ? e.email : ""); });
   }, []);
-  if (outsider !== null) return <NotMember email={outsider} />;
+  if (outsider !== null) return <JoinRequest email={outsider} />;
 
   return (
     <>
