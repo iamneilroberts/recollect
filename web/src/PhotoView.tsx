@@ -17,6 +17,7 @@ import { Blur } from "./Sensitive";
 import { Comments } from "./Comments";
 import { PhotoPets } from "./Pets";
 import { RestoreCard } from "./Restore";
+import { AdjustEditor, cropFaces, EditedImage, shownCrop, useEdit } from "./Adjust";
 import { MiniMap, useZoom, ZoomPill } from "./Zoom";
 import { Credits, type Credit } from "./Goals";
 import { NamePicker } from "./Feed";
@@ -122,6 +123,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     }
   }, [id]);
   useEffect(() => { load(); }, [load]);
+  const ed = useEdit(id, load); // "Adjust photo": the edited picture, and face boxes moved into its crop
   usePoll(load, 3000, photo?.note_status === "parsing");
   usePoll(load, 5000, m3.enrich?.status === "queued" || m3.enrich?.status === "running");
 
@@ -245,7 +247,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const unknown = faces.filter((f) => f.status === "unknown" || f.status === "suggested").length;
   const named = faces.filter((f) => (f.status === "suggested" || f.status === "auto") && f.person_id).length;
   const ignored = faces.filter((f) => f.status === "ignored").length;
-  const visible = faces.filter((f) => showIgnored || f.status !== "ignored");
+  const visible = cropFaces(faces.filter((f) => showIgnored || f.status !== "ignored"), shownCrop(ed, placing));
   const sheetFace = faces.find((f) => f.id === sheetId) ?? null;
   const boxAt = (cx: number, cy: number, w: number, h: number): Box =>
     ({ w, h, x: Math.min(Math.max(cx - w / 2, 0), 1 - w), y: Math.min(Math.max(cy - h / 2, 0), 1 - h) });
@@ -287,7 +289,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     setSaving(true);
     setError("");
     try {
-      const r = await fetch(`/img/original/${photo.id}`);
+      const r = await fetch(ed.st?.edited ? `/img/edit/${photo.id}/full` : `/img/original/${photo.id}`);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         throw new Error(r.status === 404 ? "This photo isn't available." : j.state === "pending" || /waiting/.test(j.error ?? "") ? "Asked the people in this photo; you can download it once they allow it." : j.error ?? `HTTP ${r.status}`);
@@ -371,7 +373,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
             {showOrig && origUrl ? (
               <img src={origUrl} alt="" style={{ objectFit: "contain" }} onError={() => { setShowOrig(false); setOrigMsg("This browser can't show the original file. Showing the enhanced copy."); }} />
             ) : (
-              <img src={imgUrl("web", photo)} alt="" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+              <EditedImage photo={photo} ed={ed} plain={placing} onSize={setNat} />
             )}
             {boxes && !showOrig && visible.map((f) => (
               <button
@@ -522,6 +524,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
                 >
                   ↻ Rotate
                 </button>
+                {ed.st?.can_edit && <button className="big" onClick={() => { setPanel(null); ed.setOpen(true); }}>Adjust photo…</button>}
                 <button className="big" onClick={() => setPanel("edit")}>Edit picture…</button>
                 <button className="big" onClick={() => setPanel("privacy")}>Privacy…</button>
                 <button className="big" onClick={() => setPanel("sharing")}>Sharing…</button>
@@ -574,6 +577,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           }}
         />
       )}
+      {ed.open && <AdjustEditor photo={photo} ed={ed} onClose={() => ed.setOpen(false)} onSaved={load} />}
     </main>
   );
 }

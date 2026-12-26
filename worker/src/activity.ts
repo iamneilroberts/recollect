@@ -118,10 +118,11 @@ export function groupActivity(evs: Ev[], seen: number, tz = 0): Item[] {
     const noun = ids.length === 1 ? "a photo" : `${ids.length} photos`;
     const of = mine === ids.length ? `${noun} of you` : mine === 0 ? `${noun} you commented on` : `${noun} you're in or commented on`;
     const fields = ["caption", "date", "place"].filter((f) => g.some((e) => e.detail === f));
+    const looks = ([["adjust", "adjusted"], ["crop", "cropped"], ["revert", "undid edits to"]] as const).filter(([d]) => g.some((e) => e.detail === d)).map(([, w]) => w);
     const text =
       kind === "reaction" ? `${who(actors)} reacted to ${of}`
       : kind === "comment" ? `${who(actors)} commented on ${of}`
-      : kind === "edit" ? `${who(actors)} updated the ${and(fields)} of ${of}`
+      : kind === "edit" ? (fields.length ? `${who(actors)} updated the ${and(fields)} of ${of}${looks.length ? ` and ${and(looks)} it` : ""}` : `${who(actors)} ${and(looks)} ${of}`)
       : kind === "answer" ? `${who(actors)} answered a question about ${of}`
       : ids.length === 1 ? `${who(actors)} tagged you in a photo` : `${ids.length} new photos of you, tagged by ${who(actors)}`;
     items.push({

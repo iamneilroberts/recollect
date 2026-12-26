@@ -13,13 +13,14 @@ import { backfillStatements, nightOf } from "./backfill";
 import { checkProposals, markNoteFailed as markRecordNoteFailed, storeProposals, validateProposals } from "./remember";
 import { recopyResult, recopyStatements } from "./recopy";
 import { checkRestoreResult, markRestoreFailed, restoreApplied, restoreStatements } from "./restore";
+import { checkEditResult, editStatements } from "./adjust";
 import { applyVisitorFacts, markVisitorFailed, purgeRemoved } from "./sharecomments";
 import { checkIngestResult, dropStaging, ingestedStatement, markUploadFailed } from "./uploads";
 import { saveStatus, scannerResult } from "./scanner";
 
 const STALE_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
-export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "scanner", "recopy"];
+export const KINDS = ["parse_priors", "faces", "match", "enrich", "parse_note", "group", "ingest_upload", "scenes", "memories", "restore", "view_copy", "scanner", "recopy", "edit"];
 
 type JobRow = { id: string; kind: string; payload: string; attempts: number };
 
@@ -35,6 +36,7 @@ async function markJobFailed(db: D1Database, payload: string) {
     if (p.upload_id) return void await markUploadFailed(db, p.upload_id);
     if (p.restoration_id) return void await markRestoreFailed(db, p.restoration_id);
     if (p.view_of) return; // a viewable copy: asked for again the next time someone opens the original
+    if (p.edit_id) return; // edited copies: the photo shows the plain copies, and the photo view asks again after an hour
     if (p.recopy_of) return; // redone copies: the batch page offers them again (the photo still shows the other kind)
     if (p.note_id) return void await markRecordNoteFailed(db, p.note_id);
     if (Array.isArray(p.photo_ids))
@@ -213,6 +215,15 @@ jobs.post("/:id/result", async (c) => {
     const [done] = await db.batch([finish("done", made, null), ...restoreStatements(db, job.kind, pl, b.result)]);
     if (!done.meta.changes) return conflict(c);
     return c.json({ ok: true, applied: await restoreApplied(c.env, job.kind, pl) });
+  }
+  if (job.kind === "edit") {
+    const error = await checkEditResult(c.env, pl, b.result);
+    if (error !== null) {
+      const r = await finish("failed", null, `invalid edit result: ${error}`).run();
+      return r.meta.changes ? c.json({ error }, 422) : conflict(c);
+    }
+    const [done, shown] = await db.batch([finish("done", { width: b.result.width, height: b.result.height }, null), ...editStatements(db, pl)]);
+    return done.meta.changes ? c.json({ ok: true, applied: shown.meta.changes > 0 }) : conflict(c);
   }
   if (job.kind === "recopy") {
     const v = recopyResult(b.result, pl.media);

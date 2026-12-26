@@ -1,4 +1,5 @@
-"""The "Adjust" sliders for a restoration: brightness, contrast, warmth, color strength, shadows, highlights.
+"""The "Adjust" sliders for a restoration (brightness, contrast, warmth, color strength, shadows, highlights) and for
+a photo edit (edit.py), which also has tint.
 
 The same math runs in the browser for the live preview: web/src/adjust.ts. Change both together; the test checks
 pixel values computed with the browser version.
@@ -6,9 +7,10 @@ pixel values computed with the browser version.
 import numpy as np
 
 VERSION = 1
-SLIDERS = ("brightness", "contrast", "warmth", "saturation", "shadows", "highlights")
+SLIDERS = ("brightness", "contrast", "warmth", "saturation", "shadows", "highlights", "tint")
 GAMMA = 2.2
 WARM_R, WARM_B = 0.25, 0.25   # warmth 100: red x1.25, blue x0.75 in linear light (a white balance shift)
+TINT = 1.0                    # tint 100 (magenta): green x0.5; -100 (green): green x2, in linear light
 LUM = np.array([0.2126, 0.7152, 0.0722])
 ROWS = 512                    # rows at a time, so a full-size scan never needs a whole float64 copy
 
@@ -27,7 +29,8 @@ def adjust(a: np.ndarray, p: dict) -> np.ndarray:
     """a: an RGB uint8 picture. p: slider values (see clean). Returns a new uint8 picture.
 
     1. Per channel, in linear light (values to the power 2.2): brightness multiplies by 2^(b/100), warmth multiplies
-       red by 1 + 0.25w and blue by 1 - 0.25w; clipped at white, back to 2.2 gamma (a 256-entry table per channel).
+       red by 1 + 0.25w and blue by 1 - 0.25w, tint multiplies green by 2^-t; clipped at white, back to 2.2 gamma
+       (a 256-entry table per channel).
     2. On the lightness Y (Rec. 709 weights), each curve keeps 0 and 1 fixed and never reverses (s, h, c are value/100):
        shadows    Y += s * k * Y(1-Y)^2   (k 1.5 lifting, 0.9 deepening)
        highlights Y += h * k * Y^2(1-Y)   (k 1.5 toning down, 0.9 brightening)
@@ -39,7 +42,7 @@ def adjust(a: np.ndarray, p: dict) -> np.ndarray:
     p = clean(p)
     t = {k: p.get(k, 0) / 100 for k in SLIDERS}
     ex, w = 2 ** t["brightness"], t["warmth"]
-    gains = np.array([ex * (1 + WARM_R * w), ex, ex * (1 - WARM_B * w)])
+    gains = np.array([ex * (1 + WARM_R * w), ex * 2 ** (-TINT * t["tint"]), ex * (1 - WARM_B * w)])
     lut = np.minimum(1, (np.arange(256)[:, None] / 255) ** GAMMA * gains) ** (1 / GAMMA)  # 256 x 3
     s, h, c, sat = t["shadows"], t["highlights"], t["contrast"], 1 + t["saturation"]
     ks, kh = s * (1.5 if s > 0 else 0.9), h * (1.5 if h < 0 else 0.9)

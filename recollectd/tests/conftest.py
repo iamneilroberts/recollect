@@ -92,7 +92,7 @@ def fake():
                 out = {"id": "01TEST", "status": "ready" if st.existing_ready else st.photo_status}
             elif re.fullmatch(r"/agent/photos/01TEST/(original|web|thumb)", self.path):
                 out = {}
-            elif self.command == "PUT" and re.fullmatch(r"/agent/(restorations/[^/]+/(full|web|thumb)|photos/[^/]+/(view|web|thumb))", self.path):
+            elif self.command == "PUT" and re.fullmatch(r"/agent/(restorations/[^/]+/(full|web|thumb)|photos/[^/]+/(view|web|thumb)|edits/[^/]+/[^/]+/(full|web|thumb))", self.path):
                 out, code = {"ok": True}, st.restore_put_status if "/restorations/" in self.path else 200
             elif self.path == "/agent/photos/01TEST/complete":
                 code = st.complete_status

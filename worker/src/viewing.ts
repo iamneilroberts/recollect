@@ -11,6 +11,7 @@ import { photoYears } from "./faces";
 import { shownLinks } from "./records";
 import { shownValues, withListFields } from "./shown";
 import { buildXmp, withXmp, type XmpMeta } from "./xmp";
+import { editedKey } from "./adjust";
 import { isSensitive, notFlagged } from "./visibility";
 import { toStream, zipChunks, type ZipFile } from "./zip";
 
@@ -207,10 +208,10 @@ viewingApi.post("/exports", async (c) => {
 export const exportImg = new Hono<HEnv>();
 
 /** The front photo for an id, after the download egress check; an error response when it may not leave. */
-async function mayLeave(c: any): Promise<{ id: string; ext: string } | Response> {
+async function mayLeave(c: any): Promise<{ id: string; ext: string; edit_key: string | null } | Response> {
   const id = c.req.param("id");
   const row = ID_RE.test(id)
-    ? await c.env.DB.prepare(`SELECT id, ext FROM photos p WHERE id = ? AND status = 'ready' AND back_of IS NULL AND ${notFlagged("p")}`).bind(id).first()
+    ? await c.env.DB.prepare(`SELECT id, ext, edit_key FROM photos p WHERE id = ? AND status = 'ready' AND back_of IS NULL AND ${notFlagged("p")}`).bind(id).first()
     : null;
   if (!row) return c.json({ error: "not found" }, 404);
   const state = (await checkEgress(c.env.DB, [id], "download", { requested_by: c.get("email") })).get(id);
@@ -223,7 +224,7 @@ async function mayLeave(c: any): Promise<{ id: string; ext: string } | Response>
 exportImg.get("/export/:id", async (c) => {
   const r = await mayLeave(c);
   if (r instanceof Response) return r;
-  const obj = await c.env.BUCKET.get(`web/${r.id}.webp`);
+  const obj = await c.env.BUCKET.get(editedKey(r.id, "web", r.edit_key));
   if (!obj) return c.json({ error: "not found" }, 404);
   return new Response(obj.body, { headers: { "Content-Type": "image/webp", "Content-Length": String(obj.size), "Cache-Control": "private, no-store" } });
 });

@@ -51,6 +51,7 @@ import { connectionsApi } from "./connections";
 import { lifelinesApi } from "./lifelines";
 import { recopyApi } from "./recopy";
 import { queueViewCopy, restoreAgent, restoreApi, restoreImg } from "./restore";
+import { adjustAgent, adjustApi, adjustImg, editedKey } from "./adjust";
 import { badCameraFields, cameraDateStatements, ingestAgent, FRONT_RE, pairStatements } from "./ingest";
 import { scannerAgent, scannerApi } from "./scanner";
 
@@ -162,6 +163,9 @@ app.route("/api", restoreApi);
 app.route("/api", recopyApi);
 app.route("/img", restoreImg);
 app.route("/agent", restoreAgent);
+app.route("/api", adjustApi);
+app.route("/img", adjustImg);
+app.route("/agent", adjustAgent);
 app.route("/agent", ingestAgent);
 app.route("/api", scannerApi);
 app.route("/agent", scannerAgent);
@@ -207,9 +211,9 @@ app.get("/api/photos", async (c) => {
 app.get("/img/:kind/:id", async (c) => {
   const { kind, id } = c.req.param();
   if (!["thumb", "web", "original"].includes(kind) || !ID_RE.test(id)) return c.notFound();
-  const row = await c.env.DB.prepare("SELECT ext, back_of, view_copy FROM photos WHERE id = ? AND status = 'ready'")
+  const row = await c.env.DB.prepare("SELECT ext, back_of, view_copy, edit_key FROM photos WHERE id = ? AND status = 'ready'")
     .bind(id)
-    .first<{ ext: string; back_of: string | null; view_copy: number }>();
+    .first<{ ext: string; back_of: string | null; view_copy: number; edit_key: string | null }>();
   if (!row) return c.notFound();
   const flags = await frontFlags(c.env.DB, id);
   if (!flags || !canSee(flags, c.get("email"), c.get("role"))) return c.notFound();
@@ -240,7 +244,8 @@ app.get("/img/:kind/:id", async (c) => {
     await queueViewCopy(c.env.DB, id).run();
     return c.json({ error: "this scan is a TIFF file, which browsers can't show. A viewable copy is being made on the home computer; try again in a few minutes", state: "preparing" }, 409);
   }
-  const key = tiffView ? `view/${id}.jpg` : kind === "original" ? `originals/${id}.${row.ext}` : `${kind}/${id}.webp`;
+  // web and thumb show the photo's current edit (adjust.ts); ?base=1 is the plain copy, for face crops
+  const key = tiffView ? `view/${id}.jpg` : kind === "original" ? `originals/${id}.${row.ext}` : editedKey(id, kind, row.edit_key, c.req.query("base") === "1");
   const obj = await c.env.BUCKET.get(key);
   if (!obj) return c.notFound();
   if (kind === "original") await audit(c.env.DB, c.get("email"), "view_original", "photo", id).run();
