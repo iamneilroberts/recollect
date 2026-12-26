@@ -165,7 +165,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     catch (e) { setError(`Could not confirm the faces (${(e as Error).message})`); }
     finally { yesBusy.current = false; }
   };
-  useKeys({ y: yesAll, ArrowRight: () => go(1), ArrowLeft: () => go(-1), "+": () => zoom.zoomBy(1.5), "=": () => zoom.zoomBy(1.5), "-": () => zoom.zoomBy(1 / 1.5), "0": zoom.reset, ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
+  useKeys(panel ? { Escape: () => setPanel(null) } // the More sheet: Esc closes it, other keys do nothing behind it
+    : { y: yesAll, ArrowRight: () => go(1), ArrowLeft: () => go(-1), "+": () => zoom.zoomBy(1.5), "=": () => zoom.zoomBy(1.5), "-": () => zoom.zoomBy(1 / 1.5), "0": zoom.reset, ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
 
   useEffect(() => {
     const el = stage.current;
@@ -341,7 +342,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
         </button>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && !panel && <p className="error">{error}</p>}
       {!fs && <PrivacyBanner privacy={photo.privacy} />}
       {review && unknown === 0 && (
         <div className="card">

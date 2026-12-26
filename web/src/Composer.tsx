@@ -80,7 +80,8 @@ export function Composer({ photoId, note, status, facts, onDirty, onSaved, onPos
         </label>
       )}
       <div className="row">
-        <MicButton onText={(t) => set(mode, (c) => appendText(c, t))} />
+        {/* keyed by mode: switching mode stops the mic, so words never land in the other mode */}
+        <MicButton key={mode} onText={(t) => set(mode, (c) => appendText(c, t))} />
         <button className="big primary" disabled={busy || (mode === "note" ? !dirty : !text.trim())} onClick={send}>
           {busy ? "Saving…" : mode === "note" ? "Save" : mode === "chat" ? "Post" : "Ask"}
         </button>
