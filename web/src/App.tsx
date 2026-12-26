@@ -109,7 +109,7 @@ export function App() {
         </a>
       </header>
       {path === "#/feed" ? (
-        <Scroll />
+        <Scroll key="feed" />
       ) : feed ? (
         <Feed key={hash} kind={feed[1]} batch={new URLSearchParams(query).get("batch")} />
       ) : ph ? (
@@ -192,8 +192,12 @@ export function App() {
         <Review />
       ) : sec === "gallery" ? (
         <Gallery />
-      ) : (
+      ) : me?.role === "admin" ? (
         <Home />
+      ) : me ? ( // members (and admins with admin tools off) land on the scroll feed
+        <Scroll key="home" home />
+      ) : (
+        <main className="page" />
       )}
     </>
   );

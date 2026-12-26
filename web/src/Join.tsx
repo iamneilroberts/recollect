@@ -107,8 +107,8 @@ export function JoinRequest({ email }: { email: string }) {
 }
 
 /** "Invite family & friends": the share sheet where there is one, else the link is copied. The link carries this
- * member's invite code, so a request to join says who invited them. */
-export function InviteButton({ className = "" }: { className?: string }) {
+ * member's invite code, so a request to join says who invited them. compact: just "Invite" (the members' Home). */
+export function InviteButton({ className = "", compact = false }: { className?: string; compact?: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
   const [note, setNote] = useState("");
   // fetched ahead: iOS only opens the share sheet straight from a tap, not after waiting on the network
@@ -129,12 +129,12 @@ export function InviteButton({ className = "" }: { className?: string }) {
     }
   }
   return (
-    <span className={`invite ${className}`}>
+    <span className={`invite ${compact ? "compact " : ""}${className}`}>
       <button className="invitebtn" onClick={invite}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M19 8v6M16 11h6" />
         </svg>
-        Invite family &amp; friends
+        {compact ? "Invite" : "Invite family & friends"}
       </button>
       {note && <span className="sub" role="status"> {note}</span>}
     </span>

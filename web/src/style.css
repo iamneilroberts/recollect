@@ -1035,7 +1035,6 @@ a.sccard { display:flex; align-items:center; gap:.5rem; min-height:3rem; margin:
 .sc-top { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
 .sc-card { margin:1rem -1rem 1.75rem; padding-bottom:1rem; border-bottom:1px solid var(--line); }
 .sc-card > :not(.sc-photo) { margin-left:1rem; margin-right:1rem; }
-.sc-people { margin-bottom:.5rem; }
 .sc-photo { position:relative; margin:0 auto; overflow:hidden; background:var(--card); cursor:pointer; touch-action:manipulation; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 .sc-photo img { position:absolute; top:50%; left:50%; object-fit:contain; display:block; }
 .sc-photo .sens-label { font-size:.95rem; inset:auto 1rem 1rem 1rem; padding:.4rem; }
@@ -1101,3 +1100,24 @@ header .bellhead { align-self:center; }
 .acttext q { font-weight:400; color:var(--muted); font-style:italic; }
 .acttext .sub { font-weight:400; font-size:.8rem; margin:0; }
 .actdot { flex:none; width:.6rem; height:.6rem; border-radius:999px; background:var(--primary); }
+
+/* home-feed: the scroll feed as the members' Home (a slim top line), and who is in a feed photo on one line */
+.sc-top { flex-wrap:wrap; row-gap:.25rem; }
+.sc-top h2 { margin:.3rem 0; }
+.sc-home .sc-top { justify-content:flex-start; padding-top:.35rem; }
+a.chip.sc-qlink { font-size:.85rem; min-height:2.25rem; padding:.2rem .75rem; }
+.sc-tools { display:flex; align-items:center; gap:.15rem; margin-left:auto; }
+.sc-tools .homebell { margin-left:0; }
+.invite.compact .invitebtn { font-size:.9rem; min-height:2.25rem; padding:.2rem .7rem; }
+.sc-line { display:flex; flex-wrap:wrap; align-items:center; gap:0 .9rem; font-size:.9rem; margin-top:.15rem; }
+.sc-line .sub { margin:0; font-size:.85rem; }
+.sc-line .notices-line { margin:0; }
+.sc-line .notices-line .linkish, .sc-line > a { font-size:.9rem; min-height:2.25rem; display:inline-flex; align-items:center; }
+.sc-line .notices { flex-basis:100%; order:9; margin:.4rem 0 0; padding:.6rem .75rem; }
+.sc-line .notices h3 { margin:0 0 .25rem; font-size:1rem; }
+.sc-line .notices .row { margin:.25rem 0 0; }
+.scroll .sc-card { margin-top:.5rem; } /* between cards the 1.75rem bottom margin still wins (margins collapse) */
+.sc-who { margin-top:.35rem; }
+.sc-who > .linkish { padding:0; min-height:2.25rem; text-align:left; text-decoration:none; color:var(--fg); }
+.sc-who .chips { margin:.2rem 0 .1rem; }
+.sc-who a.chip { font-size:.85rem; min-height:2.25rem; padding:.2rem .7rem; }

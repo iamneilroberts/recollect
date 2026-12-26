@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, imgUrl, plural, setPhotoList, usePeopleLabels, type Crop, type ImgInfo } from "./api";
+import { api, imgUrl, plural, scans, setPhotoList, useMe, usePeopleLabels, type Crop, type ImgInfo } from "./api";
 import { FaceCrop } from "./Faces";
 import { Blur } from "./Sensitive";
 import { tz, weekLine, type Kudos } from "./Kudos";
+import { GoalRow, names, type Goal } from "./Goals";
+import { HomeNotices } from "./Notices";
+import { InviteButton } from "./Join";
+import { Bell } from "./Activity";
+import { GearIcon } from "./Settings";
 
-// The scroll feed (#/feed): the family album as a feed, one photo per card, with reactions, the newest comment and at
-// most one quick question. The server ranks it (worker/src/scroll.ts). The one-at-a-time help feed (#/feed/:kind) stays
-// as "Just questions". Every answer here uses the same route as the rest of the app.
+// The scroll feed (#/feed, and Home for members): the family album as a feed, one photo per card, with reactions, the
+// newest comment and at most one quick question. The server ranks it (worker/src/scroll.ts). The one-at-a-time help feed
+// (#/feed/:kind) stays as "Just questions". Every answer here uses the same route as the rest of the app.
 
 type Tile = Crop & { face_id: string };
 type Reaction = { emoji: string; count: number; mine: boolean };
@@ -20,7 +25,7 @@ type Post = {
   question: Question | null;
 };
 type Page = { photos: Post[]; next: string | null; emojis: string[] };
-type Extra = { kind: "new"; photos: ImgInfo[]; added: number } | { kind: "year"; year: number; total: number; photos: ImgInfo[] } | { kind: "week"; line: string };
+type Extra = { kind: "new"; photos: ImgInfo[]; added: number } | { kind: "year"; year: number; total: number; photos: ImgInfo[] } | { kind: "week"; line: string } | { kind: "goals"; goals: Goal[] };
 type Stats = { today: { total: number } };
 
 /** The feed as it was when a photo or person was opened from it, so Back lands on the same card. One per page load,
@@ -49,7 +54,8 @@ const DECADES = [1930, 1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010];
 /** Which posts an extra card follows: the 4th, 12th and 20th, so at most one in every 8 photos. */
 const extraAfter = (i: number) => (i >= 3 && (i - 3) % 8 === 0 ? (i - 3) / 8 : -1);
 
-export function Scroll() {
+/** home: the members' Home (#/), with a slim line of notices, Invite, the bell and settings above the cards. */
+export function Scroll({ home = false }: { home?: boolean }) {
   const fresh = !kept || Date.now() - kept.at > KEEP_MS || !/^#\/(photo|people)\//.test(kept.left ?? "");
   const start = fresh ? null : kept;
   const [posts, setPosts] = useState<Post[]>(start?.posts ?? []);
@@ -63,6 +69,11 @@ export function Scroll() {
   const busy = useRef(false);
   const end = useRef<HTMLDivElement>(null);
   const labels = usePeopleLabels(posts.length);
+  const me = useMe();
+  const [active, setActive] = useState<{ id: string } | null>(null); // a scanner's batch in progress, for the top line
+  useEffect(() => {
+    if (home && scans(me)) api<{ batches: { id: string; active: boolean }[] }>("GET", "/api/batches").then((r) => setActive(r.batches.find((b) => b.active) ?? null)).catch(() => {});
+  }, [home, me]);
 
   const load = useCallback(async (cursor: string | null | undefined) => {
     if (busy.current || cursor === null) return;
@@ -93,10 +104,12 @@ export function Scroll() {
       api<{ recent: ImgInfo[]; added: number }>("GET", "/api/home").catch(() => null),
       api<{ year: number; total: number; photos: ImgInfo[] }>("GET", "/api/year?pick=random&limit=8").catch(() => null),
       api<Kudos>("GET", `/api/kudos?tz=${tz()}`).catch(() => null),
-    ]).then(([home, year, kudos]) => {
+      api<{ goals: Goal[] }>("GET", "/api/goals").catch(() => null),
+    ]).then(([home, year, kudos, goals]) => {
       const line = kudos ? weekLine(kudos.week) : "";
       setExtras([
         ...(home?.recent.length ? [{ kind: "new" as const, photos: home.recent, added: home.added }] : []),
+        ...(goals?.goals.length ? [{ kind: "goals" as const, goals: goals.goals }] : []),
         ...(year?.photos.length ? [{ kind: "year" as const, year: year.year, total: year.total, photos: year.photos }] : []),
         ...(line ? [{ kind: "week" as const, line }] : []),
       ]);
@@ -107,7 +120,8 @@ export function Scroll() {
   // keep the feed for Back; remember the scroll position while this page is the one showing
   useEffect(() => { kept = { posts, next: next ?? null, emojis, answered, extras, helped, y: kept?.y ?? 0, at: Date.now() }; }, [posts, next, emojis, answered, extras, helped]);
   useEffect(() => {
-    const f = () => { if (kept && location.hash.split("?")[0] === "#/feed") kept.y = scrollY; };
+    const here = (location.hash || "#/").split("?")[0]; // #/feed, or #/ when this is Home
+    const f = () => { if (kept && (location.hash || "#/").split("?")[0] === here) kept.y = scrollY; };
     addEventListener("scroll", f, { passive: true });
     return () => { removeEventListener("scroll", f); if (kept) kept.left = location.hash; };
   }, []);
@@ -145,12 +159,27 @@ export function Scroll() {
   const open = (id: string) => { setPhotoList(posts.map((p) => p.id)); location.hash = `#/photo/${id}`; };
 
   return (
-    <main className="page scroll">
+    <main className={"page scroll" + (home ? " sc-home" : "")}>
       <div className="sc-top">
-        <h2>Family album</h2>
-        <a className="chip" href="#/feed/all">Just questions</a>
+        {!home && <h2>Family album</h2>}
+        <a className="chip sc-qlink" href="#/feed/all">Just questions</a>
+        {home && (
+          <span className="sc-tools">
+            <InviteButton compact />
+            <Bell className="homebell" />
+            <a className="homegear" href="#/settings" aria-label="Settings"><GearIcon /></a>
+          </span>
+        )}
       </div>
-      <p className="sub">{helped > 0 ? `You helped with ${plural(helped, "photo")} today. Thank you!` : "Scroll through the family's photos. React, comment, and help with a quick question now and then."}</p>
+      {(home || helped > 0) && (
+        <div className="sc-line">
+          {home && <HomeNotices compact />}
+          {home && me && (scans(me)
+            ? <a href={active ? `#/batches/${active.id}` : "#/batches?new=1"}>{active ? "See scans" : "Start scanning"}</a>
+            : <a href="#/batches?new=1">Add photos</a>)}
+          {helped > 0 && <span className="sub">You helped with {plural(helped, "photo")} today</span>}
+        </div>
+      )}
       {posts.map((p, i) => {
         const x = extras[extraAfter(i)];
         return (
@@ -239,11 +268,6 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
 
   return (
     <article className="sc-card" data-id={p.id} ref={(el) => { box.current = el; watch(el); }} aria-label="Photo">
-      {p.people.length > 0 && (
-        <div className="chips sc-people">
-          {p.people.map((x) => <a key={x.id} className="chip" href={`#/people/${x.id}`}>{labels.get(x.id) ?? x.name}</a>)}
-        </div>
-      )}
       <div className="sc-photo" style={{ width: `min(100%, calc(70vh * ${w / h}))`, aspectRatio: `${w} / ${h}` }}
         role="button" tabIndex={0} aria-label="Open photo. Double-tap to love it." onClick={onTap} onKeyDown={(e) => { if (e.key === "Enter") onOpen(); }}>
         {near && <Blur on={p.sensitive}>
@@ -252,6 +276,7 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
         </Blur>}
         {burst > 0 && <span key={burst} className="sc-burst" aria-hidden="true">❤️</span>}
       </div>
+      {p.people.length > 0 && <Who people={p.people} labels={labels} />}
       <div className="sc-emojis" aria-label="Reactions">
         {emojis.map((e) => {
           const r = p.reactions.find((x) => x.emoji === e);
@@ -269,6 +294,24 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
       {answered ? <p className="sc-thanks">{answered}</p> : p.question && <Ask p={p} q={p.question} near={near} labels={labels} onChange={onChange} onDone={onDone} />}
       <Talk p={p} onChange={onChange} onOpen={onOpen} />
     </article>
+  );
+}
+
+/** Who is in the photo, on one line: first names ("Ella, Kat, Sal and 6 others"); a first name two people on the card
+ *  share gets the full label. A tap lists everyone as links to their pages. */
+function Who({ people, labels }: { people: Post["people"]; labels: Map<string, string> }) {
+  const [open, setOpen] = useState(false);
+  const full = (x: Post["people"][number]) => labels.get(x.id) ?? x.name;
+  const first = (x: Post["people"][number]) => x.name.trim().split(/\s+/)[0];
+  const n = new Map<string, number>();
+  for (const x of people) n.set(first(x), (n.get(first(x)) ?? 0) + 1);
+  const short = people.map((x) => (n.get(first(x))! > 1 ? full(x) : first(x)));
+  const line = short.length <= 3 ? names(short) : `${short.slice(0, 3).join(", ")} and ${plural(short.length - 3, "other")}`;
+  return (
+    <div className="sc-who">
+      <button className="linkish" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{line}</button>
+      {open && <div className="chips">{people.map((x) => <a key={x.id} className="chip" href={`#/people/${x.id}`}>{full(x)}</a>)}</div>}
+    </div>
   );
 }
 
@@ -367,7 +410,7 @@ function Talk({ p, onChange, onOpen }: { p: Post; onChange: (patch: Partial<Post
   );
 }
 
-/** Now and then between photos: new scans, a year in the family, or the family's week. */
+/** Now and then between photos: new scans, the family's goals, a year in the family, or the family's week. */
 function ExtraCard({ x }: { x: Extra }) {
   const strip = (photos: ImgInfo[]) => (
     <div className="hstrip">
@@ -380,6 +423,8 @@ function ExtraCard({ x }: { x: Extra }) {
   );
   if (x.kind === "new")
     return <section className="card sc-extra"><h3>New scans this week</h3>{strip(x.photos)}{x.added > x.photos.length && <a href="#/photos">See all {x.added}</a>}</section>;
+  if (x.kind === "goals")
+    return <section className="card sc-extra"><h3>Family goals</h3><ul className="goals">{x.goals.map((g) => <GoalRow key={g.id} g={g} />)}</ul></section>;
   if (x.kind === "year")
     return <section className="card sc-extra"><h3>{x.year} in the family</h3>{strip(x.photos)}<a href={`#/year/${x.year}`}>See all {plural(x.total, "photo")} from {x.year}</a></section>;
   return <section className="card sc-extra"><h3>The family's week</h3><p>{x.line}</p></section>;

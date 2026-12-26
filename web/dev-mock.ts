@@ -940,6 +940,10 @@ export function mockApi(): Plugin {
     sens.set(s6, { by: "kat@example.com", at: ago(30) });
     const s7 = add(1979, [["kat", "confirmed"], ["ruby", "confirmed"]], "Kat and Ruby at the county fair");
     for (let i = 0; i < 8; i++) add(i % 3 ? 1956 + i * 4 : null, i % 2 ? [[null, "unknown"]] : []);
+    // a crowded reunion photo: ten named people, two of them called Kat (the feed's one-line people summary)
+    for (const [id, name] of [["sc-katm", "Kat Marsh"], ["sc-theo", "Theo Marsh-Whitfield"], ["sc-mae", "Mae Whitfield"], ["sc-ida", "Ida Rollins"]])
+      people.push({ id, display_name: name, full_name: null, nicknames: [], relation_to_me: null, birth_year: null, death_year: null, notes: null });
+    add(1998, (["kat", "sc-katm", "otto", "sal", "ruby", "nell", "cn-ella", "sc-theo", "sc-mae", "sc-ida"] as const).map((x): [string, string] => [x, "confirmed"]), "The whole family at the lake reunion");
     comments.push(
       { id: "c90", photo: s1, author: "milo@example.com", author_name: "Milo", text: "That old dock is still there!", created_at: ago(50), noted: false },
       { id: "c91", photo: s1, author: "kat@example.com", author_name: "Kat", text: "Sal was so little here.", created_at: ago(26), noted: false },
