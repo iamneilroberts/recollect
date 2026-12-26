@@ -36,6 +36,7 @@ import { Connections } from "./Connections";
 import { Lifelines } from "./Lifelines";
 import { JoinRequest } from "./Join";
 import { Activity, Bell } from "./Activity";
+import { Leaderboard } from "./Leaderboard";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -135,6 +136,8 @@ export function App() {
         <Lifelines />
       ) : path === "#/wall" ? (
         <Wall />
+      ) : path === "#/leaderboard" ? (
+        <Leaderboard query={query} />
       ) : path === "#/activity" ? (
         <Activity />
       ) : path === "#/settings" ? (
