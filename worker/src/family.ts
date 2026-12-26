@@ -85,6 +85,58 @@ async function familyOf(db: D1Database, id: string) {
     parents: list(parents), spouses: list(spouses), children: list(children),
     siblings: derived(siblings), grandparents: derived(grandparents), grandchildren: derived(grandchildren),
     gedcom_fields: me ? fromGedcom(me) : [],
+    ...(await described(db, id, mine)),
+  };
+}
+
+// ---- what "Who are they to you?" says ----
+
+type Relation = "parent" | "child" | "spouse";
+/** The words that name one family link without doubt (what the person is to "you"). Nothing else maps. */
+const IMPLIED: Record<string, Relation> = Object.fromEntries([
+  ...["daughter", "son", "child"].map((w) => [w, "child"]),
+  ...["mother", "father", "mom", "dad", "mum", "mama", "papa"].map((w) => [w, "parent"]),
+  ...["wife", "husband", "spouse"].map((w) => [w, "spouse"]),
+]);
+/** "Niece (Ann's daughter)" → "niece". */
+const bare = (s: string) => s.trim().replace(/\s*\([^)]*\)$/, "").trim().toLowerCase();
+const FLIP: Record<Relation, Relation> = { parent: "child", child: "parent", spouse: "spouse" };
+
+/**
+ * "You" is the one person whose relation_to_me is "self" (none, or more than one, and nothing here shows). Returns what
+ * the family typed about this person (or, on your own page, about everyone), and the parent/child/spouse links that
+ * text implies without doubt and that are not stored yet. `suggest[].relation` is what `other` is to this person, the
+ * body the add-a-relative POST takes.
+ */
+async function described(db: D1Database, id: string, mine: { person_a: string; person_b: string }[]) {
+  type Said = { id: string; display_name: string; relation: string };
+  const none = { anchor: null, said: null, suggest: [] };
+  const { results: selves } = await db.prepare("SELECT id, display_name FROM people WHERE lower(trim(relation_to_me)) = 'self' LIMIT 2")
+    .all<{ id: string; display_name: string }>();
+  if (selves.length !== 1) return none;
+  const anchor = selves[0], isAnchor = id === anchor.id;
+  const { results: said } = await db.prepare(
+    `SELECT id, display_name, trim(relation_to_me) AS relation FROM people
+     WHERE trim(COALESCE(relation_to_me, '')) != '' AND lower(trim(relation_to_me)) != 'self' AND (?1 OR id = ?2)`,
+  ).bind(isAnchor ? 1 : 0, id).all<Said>();
+  said.sort((a, b) => a.relation.toLowerCase().localeCompare(b.relation.toLowerCase()) || a.display_name.localeCompare(b.display_name));
+  const linked = (x: string) => mine.some((r) => (r.person_a === anchor.id && r.person_b === x) || (r.person_a === x && r.person_b === anchor.id));
+  const todo = said.filter((p) => IMPLIED[bare(p.relation)] && !linked(p.id));
+  const g = todo.length ? await parentGraph(db) : new Map<string, Set<string>>();
+  // a link the family removed on purpose is not suggested again
+  const removed = new Set(todo.length ? (await db.prepare("SELECT person_a, person_b, type FROM relationships_removed WHERE ?1 IN (person_a, person_b)")
+    .bind(anchor.id).all<{ person_a: string; person_b: string; type: string }>()).results.map((r) => `${r.person_a} ${r.person_b} ${r.type}`) : []);
+  const suggest = todo.flatMap((p) => {
+    const rel = IMPLIED[bare(p.relation)];
+    if (removed.has(rowOf(anchor.id, rel, p.id)!.join(" "))) return [];
+    if (rel === "child" ? makesLoop(g, anchor.id, p.id) : rel === "parent" && makesLoop(g, p.id, anchor.id)) return [];
+    const other = isAnchor ? { id: p.id, display_name: p.display_name } : anchor;
+    return [{ relation: isAnchor ? rel : FLIP[rel], other, because: bare(p.relation) }];
+  });
+  return {
+    anchor,
+    said: isAnchor ? { others: said } : said[0] ? { relation: said[0].relation } : null,
+    suggest,
   };
 }
 

@@ -45,6 +45,8 @@ export function mockApi(): Plugin {
   people.push({ id: "kat", display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife", birth_year: 1968, death_year: null, notes: "She grew up on Lake Morton" });
   people.push({ id: "sal", display_name: "Sal", full_name: null, nicknames: [], relation_to_me: "son", birth_year: 1992, death_year: null, notes: null });
   people.push({ id: "ruby", display_name: "Ruby", full_name: null, nicknames: [], relation_to_me: "grandmother", birth_year: 1931, death_year: null, notes: null, egress_pref: "never" });
+  people.push({ id: "otto", display_name: "Otto", full_name: null, nicknames: [], relation_to_me: "self", birth_year: 1966, death_year: null, notes: null });
+  people.push({ id: "nell", display_name: "Nell", full_name: null, nicknames: [], relation_to_me: "Daughter", birth_year: 1995, death_year: null, notes: null });
   addPhoto("unsorted", 800, 1100, false, 0, 1994); // portrait
   addPhoto("unsorted", 1100, 800, false, 0, 1996); // landscape
   addPhoto("unsorted", 800, 1100, true, 90, 1998); // stored sideways, rotation fixes it
@@ -101,7 +103,23 @@ export function mockApi(): Plugin {
     const c = ts.length ? photos.find((p) => p.id === ts[0].photo)! : null;
     return { ...x, photo_count: ts.length, cover: c ? { id: c.id, copies_v: c.copies_v, rotation: c.rotation, sensitive: sens.has(c.id) } : null };
   };
-  const links: { kind: "parent" | "spouse"; a: string; b: string; source: "user" | "gedcom" }[] = [{ kind: "parent", a: "kat", b: "sal", source: "user" }, { kind: "parent", a: "ruby", b: "kat", source: "gedcom" }];
+  const links: { kind: "parent" | "spouse"; a: string; b: string; source: "user" | "gedcom" }[] = [{ kind: "parent", a: "kat", b: "sal", source: "user" }, { kind: "parent", a: "ruby", b: "kat", source: "gedcom" }, { kind: "parent", a: "otto", b: "sal", source: "user" }];
+  // "Who are they to you?": the worker's anchor/said/suggest (family.ts), without its loop check
+  const IMPLIED: Record<string, "parent" | "child" | "spouse"> = { daughter: "child", son: "child", child: "child", mother: "parent", father: "parent", mom: "parent", dad: "parent", wife: "spouse", husband: "spouse", spouse: "spouse" };
+  const described = (id: string) => {
+    const selves = people.filter((q) => q.relation_to_me?.trim().toLowerCase() === "self");
+    if (selves.length !== 1) return { anchor: null, said: null, suggest: [] };
+    const anchor = { id: selves[0].id, display_name: selves[0].display_name }, isAnchor = id === anchor.id;
+    const said = people.filter((q) => q.relation_to_me?.trim() && q !== selves[0] && (isAnchor || q.id === id))
+      .map((q) => ({ id: q.id, display_name: q.display_name, relation: q.relation_to_me!.trim() }))
+      .sort((a, b) => a.relation.toLowerCase().localeCompare(b.relation.toLowerCase()) || a.display_name.localeCompare(b.display_name));
+    const bare = (t: string) => t.replace(/\s*\([^)]*\)$/, "").trim().toLowerCase();
+    const suggest = said.filter((q) => IMPLIED[bare(q.relation)] && !links.some((l) => (l.a === anchor.id && l.b === q.id) || (l.a === q.id && l.b === anchor.id))).map((q) => {
+      const rel = IMPLIED[bare(q.relation)];
+      return { relation: isAnchor ? rel : rel === "child" ? "parent" : rel === "parent" ? "child" : rel, other: isAnchor ? { id: q.id, display_name: q.display_name } : anchor, because: bare(q.relation) };
+    });
+    return { anchor, said: isAnchor ? { others: said } : said[0] ? { relation: said[0].relation } : null, suggest };
+  };
   const familyOf = (id: string) => {
     const rel = (pid: string, source: "user" | "gedcom" | null) => { const x = people.find((q) => q.id === pid)!; return { id: x.id, display_name: x.display_name, birth_year: x.birth_year, death_year: x.death_year, source }; };
     const parentsOf = (x: string) => links.filter((l) => l.kind === "parent" && l.b === x);
@@ -117,6 +135,7 @@ export function mockApi(): Plugin {
       grandparents: ps.flatMap((l) => parentsOf(l.a)).map((l) => rel(l.a, null)),
       grandchildren: childrenOf(id).flatMap((l) => childrenOf(l.b)).map((l) => rel(l.b, null)),
       gedcom_fields: id === "kat" ? ["birth_year"] : [],
+      ...described(id),
     };
   };
   type Cm = { id: string; photo: string; author: string; author_name: string | null; text: string; created_at: number; noted: boolean };
