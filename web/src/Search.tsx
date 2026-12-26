@@ -5,7 +5,7 @@ import { saveGallery } from "./Galleries";
 export type Hit = ImgInfo & ListMeta & { ready_at: number; unidentified_count?: number };
 
 const DECADES = Array.from({ length: 11 }, (_, i) => 1920 + i * 10);
-/** Search by main colour (issue #1, mockup search): the colour filter's names, labels and circles. */
+/** Search by main colour (issue #1, mockup search): the Color filter's names, labels and swatch colors (now a Filters choice, not circles under the box). */
 const COLOURS: [string, string, string][] = [
   ["red", "Red", "#b8463a"], ["orange", "Orange", "#d9822b"], ["yellow", "Yellow", "#e3c14d"], ["green", "Green", "#5f8a4e"], ["blue", "Blue", "#4f86a8"],
   ["purple", "Purple", "#7b5c93"], ["pink", "Pink", "#d78fa6"], ["brown", "Brown", "#7a573b"], ["sepia", "Sepia", "#c49a6c"],
@@ -33,8 +33,7 @@ const bold = (text: string, q: string) => {
  * and no chip is on, else the photos matching every word and every chip (newest first).
  */
 /** `browse`: the main Gallery, which also offers saving a search as a gallery (#30) and,
- * while typing, suggested places, events, people and tags with their photo counts (issue #1 step 4), and while the box
- * has focus, main colour circles under them (issue #1). */
+ * while typing, suggested places, events, people and tags with their photo counts (issue #1 step 4). */
 export function useSearch({ browse = false } = {}) {
   const [q, setQ] = useState("");
   const [starred, setStarred] = useState(false);
@@ -92,13 +91,7 @@ export function useSearch({ browse = false } = {}) {
   }, [browse, typed]);
   const rows: (Omit<Sug, "kind"> & { kind: keyof typeof KIND })[] = sugs ? [...sugs, { kind: "all", label: `Search every photo for “${typed}”`, count: 0 }] : [];
   const closeList = () => { setSugs(null); setHi(-1); };
-  const [pop, setPop] = useState(false); // the colour circles: shown while the box has focus
-  const [nColour, setNColour] = useState<Record<string, number> | null>(null); // photos per main colour; null until known
-  useEffect(() => {
-    if (pop && !nColour) api<{ counts: Record<string, number> }>("GET", "/api/colours/counts").then((r) => setNColour(r.counts)).catch(() => {});
-  }, [pop, nColour]);
-  const closePop = () => { closeList(); setPop(false); };
-  const pickColour = (c: string) => { setColour(colour === c ? "" : c); closePop(); (document.activeElement as HTMLElement | null)?.blur(); };
+  const closePop = closeList;
   const pick = (r: (typeof rows)[number]) => {
     if (r.kind !== "all") {
       const set = { place: setPlace, event: setEvent, person: setPerson, tag: setTag }[r.kind];
@@ -109,7 +102,7 @@ export function useSearch({ browse = false } = {}) {
     closePop();
   };
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape" && (rows.length || pop)) { e.preventDefault(); closePop(); return; }
+    if (e.key === "Escape" && rows.length) { e.preventDefault(); closePop(); return; }
     if (!rows.length) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -117,6 +110,10 @@ export function useSearch({ browse = false } = {}) {
     } else if (e.key === "Enter") { e.preventDefault(); pick(rows[hi] ?? rows[rows.length - 1]); }
   };
   const [open, setOpen] = useState(false);
+  const [nColour, setNColour] = useState<Record<string, number> | null>(null); // photos per main colour, fetched when Filters opens
+  useEffect(() => {
+    if (open && !nColour) api<{ counts: Record<string, number> }>("GET", "/api/colours/counts").then((r) => setNColour(r.counts)).catch(() => {});
+  }, [open, nColour]);
   const label = displayNames(people);
   const personName = label.get(person) ?? named[person] ?? "Person";
   // the filters that are on, each with a way to turn it off (shown as a summary while the filter row is closed)
@@ -128,7 +125,7 @@ export function useSearch({ browse = false } = {}) {
     place && { label: named[place] ?? "Place", off: () => setPlace(""), picked: true },
     event && { label: named[event] ?? "Event", off: () => setEvent(""), picked: true },
     tag && { label: tag, off: () => setTag(""), picked: true },
-    colour && { label: COLOURS.find((c) => c[0] === colour)![1], off: () => setColour(""), picked: true },
+    colour && { label: COLOURS.find((c) => c[0] === colour)![1], off: () => setColour("") },
   ].filter((a): a is { label: string; off: () => void; picked?: boolean } => !!a);
   /** One row: the search field (with an optional small match count), a Filters button, then `extra` (e.g. Select).
    * Below it, the filter chips in one scrolling row while open, or the filters that are on while closed. */
@@ -141,14 +138,14 @@ export function useSearch({ browse = false } = {}) {
             aria-label="Search photos"
             placeholder="Search: kids at the lake in the 70s"
             value={q}
-            onChange={(e) => { setQ(e.target.value); setHi(-1); if (browse) setPop(true); if (browse && e.target.value.trim().length >= 2) setSugs((s) => s ?? []); }}
+            onChange={(e) => { setQ(e.target.value); setHi(-1); if (browse && e.target.value.trim().length >= 2) setSugs((s) => s ?? []); }}
             enterKeyHint="search"
             {...(browse && {
               role: "combobox", "aria-autocomplete": "list" as const, "aria-expanded": rows.length > 0, "aria-controls": listId,
-              "aria-activedescendant": rows[hi] ? `${listId}-${hi}` : undefined, onKeyDown: onKey, onFocus: () => setPop(true),
+              "aria-activedescendant": rows[hi] ? `${listId}-${hi}` : undefined, onKeyDown: onKey,
             })}
           />
-          {(rows.length > 0 || pop) && <div className="spop" onMouseDown={(e) => e.preventDefault()}>
+          {rows.length > 0 && <div className="spop" onMouseDown={(e) => e.preventDefault()}>
           {rows.length > 0 && (
             <ul className="sugs" id={listId} role="listbox" aria-label="Suggestions">
               {rows.map((r, i) => (
@@ -163,18 +160,6 @@ export function useSearch({ browse = false } = {}) {
                 </li>
               ))}
             </ul>
-          )}
-          {pop && (
-            <section className="scolours" aria-labelledby={`${listId}-c`}>
-              <h2 id={`${listId}-c`}>Or search by main color</h2>
-              <div className="sw">
-                {COLOURS.map(([c, label, bg]) => (
-                  <button key={c} type="button" aria-pressed={colour === c} disabled={nColour?.[c] === 0 && colour !== c} onClick={() => pickColour(c)}>
-                    <i style={{ background: bg }} />{label}{nColour && <small>{nColour[c] ?? 0}</small>}
-                  </button>
-                ))}
-              </div>
-            </section>
           )}
           </div>}
           {count && <span className="hitcount" aria-live="polite">{count}</span>}
@@ -202,6 +187,10 @@ export function useSearch({ browse = false } = {}) {
           <select className={"chip" + (decade ? " on" : "")} aria-label="Only photos from" value={decade} onChange={(e) => setDecade(e.target.value)}>
             <option value="">Decade ▾</option>
             {DECADES.map((d) => <option key={d} value={d}>{d}s</option>)}
+          </select>
+          <select className={"chip" + (colour ? " on" : "")} aria-label="Only photos mostly this color" value={colour} onChange={(e) => setColour(e.target.value)}>
+            <option value="">Color ▾</option>
+            {COLOURS.map(([c, name]) => <option key={c} value={c} disabled={nColour?.[c] === 0 && colour !== c}>{name}{nColour ? ` (${nColour[c] ?? 0})` : ""}</option>)}
           </select>
           {browse && hits !== null && (
             <button className="chip" onClick={() => saveGallery({ q: q.trim() || undefined, starred: starred || undefined, unnamed: unnamed || undefined, person: person || undefined, decade: decade || undefined,
