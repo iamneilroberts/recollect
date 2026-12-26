@@ -56,7 +56,7 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] Auto re-read of out-of-date photos after 10 quiet min (migration 0034, Worker d5be64fb)
 - [x] Family section uses "Who are they to you?" + one-tap links (Worker b2abbc65)
 - [x] Choose a person's face shot (migration 0035, Worker 743734e1); Neil confirmed it works
-- [ ] DEFERRED (Neil, 2026-12-26): GitHub token for "File as GitHub issue" — fine-grained, Issues read/write on recollect, then `wrangler secret put GITHUB_TOKEN`
+- [x] GitHub token for "File as GitHub issue" — set by Neil 2026-12-26; test feedback filed as issue #43
 - [x] Triage (Neil picked #41, #40, #38); 11 stale worktrees removed
 
 ## Lanes (2026-12-26)
