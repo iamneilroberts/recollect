@@ -4,7 +4,7 @@ import { ChangeItem, groupChanges, isoDay, Picks } from "./Details";
 import { FaceCrop } from "./Faces";
 import { appendText, MicButton } from "./Dictation";
 import { press, useKeys } from "./keys";
-import { FamilyWeek, type Badge, type Kudos } from "./Kudos";
+import { Badges, FamilyWeek, type Badge, type Kudos } from "./Kudos";
 
 // #33 the help feed: one photo and one quick question per card, swipe up for the next. Each answer uses the same
 // route as the rest of the app, so what a person enters here is confirmed and locked like anywhere else.
@@ -26,13 +26,6 @@ type Done = (kind: LogKind | null, n: number, msg: string) => void;
 /** With a mouse there is no swipe: J (or the › button) moves on. */
 const NEXT = matchMedia("(pointer:fine)").matches ? "Press J for the next one" : "Swipe up for the next one";
 const TITLE: Record<string, string> = { all: "Help out", faces: "Faces to name", changes: "AI changes to check", questions: "Questions", basics: "Missing dates and places" };
-const VERB: Record<LogKind, (n: number) => string> = {
-  face: (n) => `named or checked ${plural(n, "face")}`,
-  change: (n) => `checked ${plural(n, "AI change")}`,
-  question: (n) => `answered ${plural(n, "question")}`,
-  date: (n) => `dated ${plural(n, "photo")}`,
-  place: (n) => `added a place to ${plural(n, "photo")}`,
-};
 const tz = () => new Date().getTimezoneOffset();
 const GONE = "Someone just answered this one.";
 
@@ -50,7 +43,8 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
   const [session, setSession] = useState(0);
   const [stats, setStats] = useState<Stats | null>(null);
   const [cur, setCur] = useState(0);
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState(""); // skips and errors only; a saved answer pulses the "N today" pill instead
+  const [pulse, setPulse] = useState(0);
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [error, setError] = useState("");
   const [kudos, setKudos] = useState<Kudos | null>(null);
@@ -70,13 +64,15 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
     }
   }, [kind, batch]);
   useEffect(() => { load(); }, [load]);
-  // the family's week, and any badge I just earned: shown once, then marked seen
+  // the family's week, and badges I earned this round: shown on the end card, never over a card (#25), and marked seen
+  // only once the end card is on screen, so closing mid-round keeps them new for next time
   const loadKudos = useCallback(() => api<Kudos>("GET", `/api/kudos?tz=${tz()}`).then((k) => {
     setKudos(k);
     const fresh = k.badges.filter((b) => b.new);
-    if (fresh.length) { setEarned(fresh); api("POST", "/api/kudos/seen", { badges: fresh.map((b) => b.id) }).catch(() => {}); }
+    if (fresh.length) setEarned((e) => [...e, ...fresh.filter((b) => !e.some((x) => x.id === b.id))]);
   }).catch(() => {}), []);
-  useEffect(() => { if (!earned.length) return; const t = setTimeout(() => setEarned([]), 7000); return () => clearTimeout(t); }, [earned]);
+  const atEnd = !!cards && cur >= cards.length;
+  useEffect(() => { if (atEnd && earned.length) api("POST", "/api/kudos/seen", { badges: earned.map((b) => b.id) }).catch(() => {}); }, [atEnd, earned]);
   useEffect(() => {
     loadKudos();
     api<Stats>("GET", `/api/help/stats?tz=${tz()}`).then(setStats).catch(() => {});
@@ -84,7 +80,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
       .then((r) => setPeople([...r].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name))))
       .catch(() => {});
   }, [loadKudos]);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3500); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 2000); return () => clearTimeout(t); }, [toast]);
 
   const next = (i: number) => (box.current?.children[i + 1] as HTMLElement | undefined)?.scrollIntoView({ behavior: "smooth" });
   const finish = (i: number, c: Card): Done => (logKind, n, msg) => {
@@ -94,7 +90,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
     if (!logKind) return;
     setSession((s) => s + 1);
     api<Stats>("POST", "/api/help/log", { kind: logKind, n: Math.max(1, Math.min(n, 500)), tz: tz() })
-      .then((s) => { setStats(s); setToast(`You've ${VERB[logKind](s.today[logKind])} today.`); })
+      .then((s) => { setStats(s); setPulse((p) => p + 1); })
       .catch(() => {})
       .then(loadKudos);
   };
@@ -133,7 +129,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
           <span className="sub keyhint">Keys: Y yes · N no · S skip · J/K next/back · / type a name, Enter saves it · Esc close</span>
         </div>
         {pos > 0 && <span className="fprog"><b>{pos} of {cards!.length} in this round</b><span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span></span>}
-        {stats && stats.today.total > 0 && <span className="ftoday"><b>{stats.today.total}</b> today</span>}
+        {stats && stats.today.total > 0 && <span key={pulse} className={"ftoday" + (pulse ? " bump" : "")}><b>{stats.today.total}</b> today</span>}
       </div>
       {pos > 0 && <span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span>}
       {error && <p className="error">{error}</p>}
@@ -162,11 +158,12 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
           <section className="fcard fend">
             <div className="fwrap"><div className="fdone">
               <p><strong>{cards.length ? "That's all for now." : "Nothing here needs help right now."}</strong></p>
+              {earned.length > 0 && <><p>You earned {earned.length === 1 ? "a badge" : `${earned.length} badges`}!</p><Badges list={earned} /></>}
               {stats && stats.today.total > 0 && <p>Today you helped with {plural(stats.today.total, "photo or face", "photos and faces")}. Thank you.</p>}
               {kudos ? <FamilyWeek w={kudos.week} />
                 : stats && stats.family_week > 0 && <p className="sub">The family helped with {plural(stats.family_week, "photo or face", "photos and faces")} this week.</p>}
               <div className="row">
-                {cards.length > 0 && <button className="big primary" onClick={load}>Load more</button>}
+                {cards.length > 0 && <button className="big primary" onClick={() => { setEarned([]); load(); }}>Load more</button>}
                 <button className="big" onClick={close}>Done</button>
               </div>
             </div></div>
@@ -179,14 +176,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
         <span><kbd>Y</kbd> yes</span><span><kbd>N</kbd> no</span><span><kbd>S</kbd> skip</span>
         <span><kbd>J</kbd><kbd>K</kbd> next / back</span><span><kbd>/</kbd> type a name</span><span><kbd>Esc</kbd> close</span>
       </div>
-      {toast && !earned.length && <div className="ftoast" role="status">{toast}</div>}
-      {earned.length > 0 && (
-        <div className="fbadge" role="status">
-          <span>You earned {earned.length === 1 ? "a badge" : `${earned.length} badges`}!</span>
-          {earned.map((b) => <span key={b.id}><b>{b.title}</b> · {b.about}</span>)}
-          <button onClick={() => setEarned([])} aria-label="Close">×</button>
-        </div>
-      )}
+      {toast && <div className="ftoast" role="status">{toast}</div>}
     </div>
   );
 }

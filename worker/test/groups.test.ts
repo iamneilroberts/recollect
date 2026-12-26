@@ -106,6 +106,22 @@ describe("group jobs", () => {
     expect(await get("/api/face-groups/count")).toEqual({ groups: 2, grouped_faces: 5, to_name: 7 });
   });
 
+  it("preview lists each group's first face and its size; group= lists one group's faces; hidden photos stay out", async () => {
+    const f = await unknownFaces(5);
+    await runGroupJob([[f[0], f[1], f[2]], [f[3], f[4]]]);
+    const big = [f[0], f[1], f[2]].sort();
+    const p = await get("/api/face-groups?preview=1");
+    expect(p.groups.map((g: any) => [g.id, g.size, g.faces.length])).toEqual([[big[0], 3, 1], [[f[3], f[4]].sort()[0], 2, 1]]);
+    expect(p.groups[0].faces[0].face_id).toBe(big[0]);
+    expect(p.totals).toEqual({ groups: 2, grouped_faces: 5, to_name: 5 });
+    const one = await get(`/api/face-groups?group=${big[0]}`);
+    expect(one.groups.map((g: any) => g.faces.map((x: any) => x.face_id))).toEqual([big]);
+    const hiddenPhoto = (await E.DB.prepare("SELECT photo_id FROM faces WHERE id = ?").bind(big[1]).first() as any).photo_id;
+    await E.DB.prepare("UPDATE photos SET hidden_at = 1, hidden_by = 'kat@example.com' WHERE id = ?").bind(hiddenPhoto).run();
+    expect((await get(`/api/face-groups?group=${big[0]}`)).groups[0]).toMatchObject({ size: 2, faces: [{ face_id: big[0] }, { face_id: big[2] }] });
+    expect((await call("/api/face-groups?group=nope", { headers: await asUser() })).status).toBe(400);
+  });
+
   it("faces that are no longer unknown drop out, and a group left with one face is not shown", async () => {
     const f = await unknownFaces(3);
     const kat = await mkPerson("Kat");

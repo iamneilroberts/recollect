@@ -94,16 +94,20 @@ const totals = (db: D1Database) => db.prepare(
 
 groupApi.get("/face-groups/count", async (c) => c.json(await totals(c.env.DB)));
 
-/** Groups, largest first, each with its faces as crops. */
+/** Groups, largest first, each with its faces as crops. ?preview=1: only each group's first face (the Faces wall's
+ *  tiles); ?group=id: just that group, with all its faces (the wall's sheet, when it opens). */
 groupApi.get("/face-groups", async (c) => {
   const db = c.env.DB;
-  const [{ results }, t] = await Promise.all([db.prepare(`${LIVE} ORDER BY g.group_id, f.id`).all<any>(), totals(db)]);
+  const one = c.req.query("group"), preview = c.req.query("preview") === "1";
+  if (one !== undefined && !ID_RE.test(one)) return c.json({ error: "bad group id" }, 400);
+  const q = one ? db.prepare(`${LIVE} AND g.group_id = ? ORDER BY g.group_id, f.id`).bind(one) : db.prepare(`${LIVE} ORDER BY g.group_id, f.id`);
+  const [{ results }, t] = await Promise.all([q.all<any>(), totals(db)]);
   const byGroup = new Map<string, any[]>();
   for (const { group_id, ...face } of results) byGroup.set(group_id, [...(byGroup.get(group_id) ?? []), { ...face, sensitive: !!face.sensitive }]);
   const groups = [...byGroup].filter(([, fs]) => fs.length >= 2)
     .sort(([a, fa], [b, fb]) => fb.length - fa.length || (a < b ? -1 : 1))
     .slice(0, LIST_GROUPS)
-    .map(([id, fs]) => ({ id, size: fs.length, faces: fs.slice(0, LIST_FACES) }));
+    .map(([id, fs]) => ({ id, size: fs.length, faces: fs.slice(0, preview ? 1 : LIST_FACES) }));
   return c.json({ groups, totals: t });
 });
 

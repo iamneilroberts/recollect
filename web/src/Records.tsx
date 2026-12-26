@@ -5,13 +5,13 @@ import { RememberBox } from "./Remember";
 import { TidyLink } from "./Tidy";
 import { PositionEditor } from "./Timeline";
 
-/** People · Places · Events, at the top of each of the three lists (the nav has no room for more tabs). */
-export function RecordTabs({ cur }: { cur: "people" | "places" | "events" }) {
+/** People · Places · Events · Pets, at the top of each list (the nav has no room for more tabs). People opens on Faces (#13). */
+export function RecordTabs({ cur }: { cur: "people" | "places" | "events" | "pets" }) {
   return (
     <>
-      <nav className="seg" aria-label="People, places and events">
-        {(["people", "places", "events"] as const).map((k) => (
-          <a key={k} href={`#/${k}`} className={k === cur ? "on" : ""} aria-current={k === cur ? "page" : undefined}>
+      <nav className="seg" aria-label="People, places, events and pets">
+        {(["people", "places", "events", "pets"] as const).map((k) => (
+          <a key={k} href={k === "people" ? "#/wall" : `#/${k}`} className={k === cur ? "on" : ""} aria-current={k === cur ? "page" : undefined}>
             {k[0].toUpperCase() + k.slice(1)}
           </a>
         ))}

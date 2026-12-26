@@ -20,10 +20,13 @@ export function TodoRow({ c, children }: { c: Card; children?: React.ReactNode }
   return <li className={`todo${ai}`}>{children ? <div>{body}{children}</div> : <a href={c.href}>{body}<span className="chev" aria-hidden="true">›</span></a>}</li>;
 }
 
+/** #25: for members these rows open the one-at-a-time help feed; the queue pages are for admins (their links still work). */
+const FEED: Record<string, string> = { faces: "#/feed/faces", changes: "#/feed/changes" };
+
 /** Home's and Review's to-do rows: everyone's first, then admin tidying in a closed group, for admins only. */
 export function TodoList({ cards, admin, extra }: { cards: Card[]; admin: boolean; extra?: (c: Card) => React.ReactNode }) {
   const mine = cards.filter((c) => MEMBER_TODOS.has(c.kind)), tidy = cards.filter((c) => !MEMBER_TODOS.has(c.kind));
-  const row = (c: Card) => <TodoRow key={c.kind} c={c}>{extra?.(c)}</TodoRow>;
+  const row = (c: Card) => <TodoRow key={c.kind} c={!admin && FEED[c.kind] ? { ...c, href: FEED[c.kind], count: c.feed ?? c.count } : c}>{extra?.(c)}</TodoRow>;
   return (
     <>
       {mine.length > 0 && <ul className="todos">{mine.map(row)}</ul>}
