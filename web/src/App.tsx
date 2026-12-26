@@ -27,6 +27,7 @@ import { SamePrint } from "./SamePrint";
 import { PetPage, PetsList } from "./Pets";
 import { GedcomImport } from "./Family";
 import { VoiceReview } from "./VoiceReview";
+import { Connections } from "./Connections";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -66,7 +67,7 @@ export function App() {
   const pt = path.match(/^#\/pets\/([^/]+)$/);
   const gal = path.match(/^#\/galleries\/([^/]+)$/);
   const feed = path.match(/^#\/feed\/(\w+)$/);
-  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map)/.test(path) ? "gallery" : "home";
+  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree|wall|connections)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map)/.test(path) ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   // faces still to name, for the badge on Review (refreshed when you change tabs)
@@ -118,6 +119,8 @@ export function App() {
         <EventPage key={ev[1]} id={decodeURIComponent(ev[1])} />
       ) : pt ? (
         <PetPage key={pt[1]} id={decodeURIComponent(pt[1])} />
+      ) : path === "#/connections" ? (
+        <Connections query={query} />
       ) : path === "#/pets" ? (
         <PetsList />
       ) : path === "#/family-tree/import" ? (

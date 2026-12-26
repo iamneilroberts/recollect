@@ -849,6 +849,16 @@ export function mockApi(): Plugin {
   // a shoebox of loose prints with no date or place yet (#28)
   batches.push({ id: "b2", title: "Shoebox from the attic", context: "", physical_source: "shoebox", priors: null, priors_status: "none", created_at: 2 });
   for (let i = 0; i < 5; i++) addPhoto("b2", i % 2 ? 1100 : 800, i % 2 ? 800 : 1100);
+  // Connections: two family lines that mostly stay apart, joined by a wedding photo and one other (fictional people)
+  for (const [id, name, rel] of [["cn-ella", "Ella", "daughter"], ["cn-june", "June", "sister-in-law"], ["cn-otis", "Otis", null], ["cn-rollins", "Rollins", "father-in-law"],
+    ["cn-nora", "Nora", null], ["cn-hal", "Hal", null], ["cn-ivy", "Ivy", null], ["cn-bea", "Bea", null]] as const)
+    people.push({ id, display_name: name, full_name: null, nicknames: [], relation_to_me: rel, birth_year: null, death_year: null, notes: null });
+  for (const who of [["kat", "cn-ella", "cn-june"], ["kat", "cn-ella"], ["kat", "cn-ella", "sal"], ["cn-june", "cn-otis"], ["cn-june", "cn-otis", "cn-ella"], ["ruby", "kat", "cn-june"],
+    ["kat", "cn-ella", "sal", "cn-june"], ["cn-rollins", "cn-nora"], ["cn-rollins", "cn-nora", "cn-hal"], ["cn-hal", "cn-ivy"], ["cn-nora", "cn-ivy", "cn-bea"],
+    ["cn-rollins", "cn-nora", "cn-bea"], ["cn-hal", "cn-ivy", "cn-bea"], ["kat", "cn-rollins", "cn-nora"], ["sal", "cn-hal"], ["cn-ella", "kat"]]) {
+    addPhoto("unsorted", 1100, 800, false, 0, 1980 + photos.length);
+    who.forEach((pid, i) => addFace(photos[photos.length - 1].id, (i + 1) / (who.length + 1), 0.4, 0.22, "confirmed", pid));
+  }
 
   return {
     name: "recollect-dev-mock",
@@ -1728,6 +1738,26 @@ export function mockApi(): Plugin {
           if (egress(p.id) !== "allowed") return send({ error: "someone in this photo does not allow it to leave" }, 403);
           res.setHeader("content-type", "image/svg+xml");
           return res.end(svg(p, "web"));
+        }
+        // Connections: who appears with whom (confirmed faces on listed photos)
+        if (path === "/api/connections" || path === "/api/connections/photos") {
+          const seen = new Set(fronts().map((p) => p.id));
+          const onPhoto = new Map<string, Set<string>>();
+          for (const f of faces) if (f.status === "confirmed" && f.person_id && seen.has(f.photo_id)) onPhoto.set(f.photo_id, (onPhoto.get(f.photo_id) ?? new Set()).add(f.person_id));
+          if (path === "/api/connections/photos") {
+            const a = url.searchParams.get("a") ?? "", b = url.searchParams.get("b") ?? "";
+            const ids = [...onPhoto].filter(([, s]) => s.has(a) && s.has(b)).map(([id]) => id);
+            return send({ photos: fronts().filter((p) => ids.includes(p.id)).map(pub) });
+          }
+          const cnt = new Map<string, number>(), pairs = new Map<string, number>();
+          for (const s of onPhoto.values()) {
+            const ids = [...s].sort();
+            ids.forEach((x, i) => { cnt.set(x, (cnt.get(x) ?? 0) + 1); for (const y of ids.slice(i + 1)) pairs.set(`${x}|${y}`, (pairs.get(`${x}|${y}`) ?? 0) + 1); });
+          }
+          return send({
+            people: people.filter((x) => cnt.has(x.id)).map((x) => ({ id: x.id, name: x.display_name, n: cnt.get(x.id)!, cover: prow(x).cover })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
+            pairs: [...pairs].map(([k, c]) => ({ a: k.split("|")[0], b: k.split("|")[1], n: c })).sort((a, b) => b.n - a.n),
+          });
         }
         if (path === "/api/timeline") {
           const all = fronts();
