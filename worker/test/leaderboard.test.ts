@@ -7,6 +7,7 @@ import { forgetCounts } from "../src/help";
 import { weekStart } from "../src/kudos";
 import { forgetBoards, monthStart } from "../src/leaderboard";
 import { newId } from "../src/ulid";
+import m0042 from "../migrations/0042_added_by.sql?raw";
 
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
@@ -28,7 +29,7 @@ beforeEach(async () => {
   forgetCounts();
   forgetBoards();
   await E.DB.exec(
-    "DELETE FROM questions; DELETE FROM ai_answers; DELETE FROM badges; DELETE FROM help_log; DELETE FROM comments; DELETE FROM reactions; DELETE FROM uploads; DELETE FROM face_groups; DELETE FROM face_rejections; DELETE FROM faces; DELETE FROM assertions; DELETE FROM photos; DELETE FROM users; DELETE FROM people;",
+    "DELETE FROM questions; DELETE FROM ai_answers; DELETE FROM badges; DELETE FROM help_log; DELETE FROM comments; DELETE FROM reactions; DELETE FROM uploads; DELETE FROM batch_activations; DELETE FROM batches WHERE id != 'unsorted'; DELETE FROM face_groups; DELETE FROM face_rejections; DELETE FROM faces; DELETE FROM assertions; DELETE FROM photos; DELETE FROM users; DELETE FROM people;",
   );
   for (const [email, role] of [[NEIL, "admin"], [KAT, "member"], [SAL, "member"], [OTTO, "member"]])
     await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES (?, ?, 0)").bind(email, role).run();
@@ -36,19 +37,19 @@ beforeEach(async () => {
 
 const jwt = (email: string) =>
   new SignJWT({ email }).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(TEAM).setAudience("test-aud").setIssuedAt().setExpirationTime("5m").sign(key.privateKey);
-const call = async (path: string, email: string | null = NEIL) =>
-  app.fetch(new Request(`https://x.test${path}`, { headers: email ? { "Cf-Access-Jwt-Assertion": await jwt(email) } : {} }), E);
+const call = async (path: string, email: string | null = NEIL, method = "GET") =>
+  app.fetch(new Request(`https://x.test${path}`, { method, headers: email ? { "Cf-Access-Jwt-Assertion": await jwt(email) } : {} }), E);
 const board = async (period = "week", email = NEIL) => (await (await call(`/api/leaderboard?period=${period}&tz=0`, email)).json()) as any;
 const strip = async (email = NEIL) => (await (await call("/api/leaderboard/strip?tz=0", email)).json()) as any;
 const cat = (b: any, id: string) => b.categories.find((c: any) => c.id === id);
 const scores = (b: any, id: string) => cat(b, id).top.map((e: any) => [e.name, e.score, e.rank]);
 
 let person: string;
-async function mkPhoto(o: { hidden?: boolean; discarded?: boolean; sensitive?: boolean } = {}) {
+async function mkPhoto(o: { hidden?: boolean; discarded?: boolean; sensitive?: boolean; by?: string } = {}) {
   const id = newId();
   await E.DB.prepare(
-    "INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, hidden_at, discarded, sensitive_at) VALUES (?, ?, 'ready', 'png', 1, 1, 1, 0, 0, ?, ?, ?)",
-  ).bind(id, id, o.hidden ? 1 : null, o.discarded ? 1 : 0, o.sensitive ? 1 : null).run();
+    "INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, hidden_at, discarded, sensitive_at, added_by) VALUES (?, ?, 'ready', 'png', 1, 1, 1, ?, 0, ?, ?, ?, ?)",
+  ).bind(id, id, Date.now(), o.hidden ? 1 : null, o.discarded ? 1 : 0, o.sensitive ? 1 : null, o.by ?? null).run();
   return id;
 }
 /** A face `by` confirmed at `at`; fresh: named from memory (no suggestion). */
@@ -104,25 +105,41 @@ describe("leaderboard", () => {
   });
 
   it("leaves out work on hidden, discarded and sensitive photos", async () => {
-    const shown = await mkPhoto(), hidden = await mkPhoto({ hidden: true }), gone = await mkPhoto({ discarded: true }), sens = await mkPhoto({ sensitive: true });
+    const by = NEIL;
+    const shown = await mkPhoto({ by }), hidden = await mkPhoto({ hidden: true, by }), gone = await mkPhoto({ discarded: true, by }), sens = await mkPhoto({ sensitive: true, by });
     for (const p of [shown, hidden, gone, sens]) {
       await named(KAT, { photo: p });
       await E.DB.prepare("INSERT INTO comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, 'Lovely', ?)").bind(newId(), p, SAL, Date.now()).run();
       await E.DB.prepare("INSERT INTO reactions (photo_id, email, emoji, created_at) VALUES (?, ?, '❤️', ?)").bind(p, SAL, Date.now()).run();
       await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, evidence, status, locked, created_by, created_at) VALUES ('photo', ?, 'caption', '\"Lake\"', 'user', '[]', 'accepted', 1, ?, ?)")
         .bind(p, OTTO, Date.now()).run();
-      await E.DB.prepare("INSERT INTO uploads (id, batch_id, name, ext, bytes, status, photo_id, duplicate, created_by, via, created_at, updated_at) VALUES (?, 'b1', 'a.jpg', 'jpg', 1, 'ingested', ?, 0, ?, 'browser', ?, 0)")
-        .bind(newId(), p, NEIL, Date.now()).run();
       await E.DB.prepare("INSERT INTO questions (id, photo_id, text, asked_by, status, answer, answered_by, answered_at, created_at) VALUES (?, ?, 'Who?', ?, 'answered', 'Bea', ?, ?, 0)")
         .bind(newId(), p, NEIL, OTTO, Date.now()).run();
     }
     const b = await board();
     expect(scores(b, "faces")).toEqual([["kat", 1, 1]]);
     expect(scores(b, "talk")).toEqual([["sal", 2, 1]]);
-    expect(cat(b, "talk").top[0].detail).toBe("1 comment · 1 reaction");
+    expect(cat(b, "talk").top[0].detail).toBe("comments on 1 photo · reactions on 1 photo");
     expect(scores(b, "captions")).toEqual([["otto", 1, 1]]);
     expect(scores(b, "scans")).toEqual([["neil", 1, 1]]);
     expect(scores(b, "questions")).toEqual([["otto", 1, 1]]);
+  });
+
+  it("counts a person once per photo, a photo's comments once, never an answer to oneself, never an empty caption", async () => {
+    const p = await mkPhoto();
+    await times(3, () => named(KAT, { photo: p, fresh: true })); // three boxes drawn for the same person on one photo
+    await times(3, () => E.DB.prepare("INSERT INTO comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, 'Hi', ?)").bind(newId(), p, SAL, Date.now()).run());
+    for (const [asker, id] of [[OTTO, newId()], [NEIL, newId()]])
+      await E.DB.prepare("INSERT INTO questions (id, photo_id, text, asked_by, status, answer, answered_by, answered_at, created_at) VALUES (?, ?, 'Who?', ?, 'answered', 'Bea', ?, ?, 0)")
+        .bind(id, p, asker, OTTO, Date.now()).run();
+    for (const v of ['""', '"  "', '"Lake"'])
+      await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, evidence, status, locked, created_by, created_at) VALUES ('photo', ?, 'caption', ?, 'user', '[]', 'accepted', 1, ?, ?)")
+        .bind(v === '"Lake"' ? await mkPhoto() : p, v, NEIL, Date.now()).run();
+    const b = await board();
+    expect(scores(b, "faces")).toEqual([["kat", 3, 1]]);
+    expect(scores(b, "talk")).toEqual([["sal", 1, 1]]);
+    expect(scores(b, "questions")).toEqual([["otto", 1, 1]]); // not the one Otto asked himself
+    expect(scores(b, "captions")).toEqual([["neil", 1, 1]]);
   });
 
   it("shows the top 10 and, below them, your own place and points", async () => {
@@ -182,5 +199,61 @@ describe("the feed's strip", () => {
     forgetBoards();
     await times(2, () => named(SAL));
     expect((await strip(SAL)).moved).toMatchObject({ id: "faces", rank: 1, was: 2 });
+  });
+});
+
+describe("who added a photo (0042)", () => {
+  const agentPhoto = async (extra: Record<string, unknown> = {}) => {
+    const sha = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
+    const r = await app.fetch(new Request("https://x.test/agent/photos", {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": await new SignJWT({ common_name: "agent-client.access" }).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(TEAM).setAudience("test-aud").setIssuedAt().setExpirationTime("5m").sign(key.privateKey), Authorization: "Bearer test-agent-key", "Content-Type": "application/json" },
+      body: JSON.stringify({ sha256: sha, ext: "png", bytes: 3, width: 10, height: 10, dpi: null, source_name: "s.png", ...extra }),
+    }), E);
+    expect(r.status).toBe(200);
+    const { id } = (await r.json()) as any;
+    await E.DB.prepare("UPDATE photos SET status = 'ready', ready_at = ? WHERE id = ?").bind(Date.now(), id).run();
+    return (await E.DB.prepare("SELECT batch_id, added_by FROM photos WHERE id = ?").bind(id).first()) as { batch_id: string; added_by: string | null };
+  };
+  const mkBatch = async (by = NEIL) => {
+    const id = newId();
+    await E.DB.prepare("INSERT INTO batches (id, title, created_by, created_at, updated_at) VALUES (?, 'Box', ?, 0, 0)").bind(id, by).run();
+    return id;
+  };
+
+  it("a homelab scan in a batch Kat started credits Kat, and she scores for it", async () => {
+    const b = await mkBatch(NEIL);
+    expect((await call(`/api/batches/${b}/start`, KAT, "POST")).status).toBe(200);
+    expect(await agentPhoto()).toEqual({ batch_id: b, added_by: KAT });
+    expect(scores(await board(), "scans")).toEqual([["kat", 1, 1]]);
+  });
+
+  it("a scan landing in unsorted credits nobody", async () => {
+    expect(await agentPhoto()).toEqual({ batch_id: "unsorted", added_by: null });
+    expect(cat(await board(), "scans").top).toEqual([]);
+  });
+
+  it("an upload, by key or browser, still credits its uploader; a folder import credits the batch's creator", async () => {
+    const b = await mkBatch(NEIL);
+    await call(`/api/batches/${b}/start`, KAT, "POST"); // scanning elsewhere does not matter
+    const up = newId();
+    await E.DB.prepare("INSERT INTO uploads (id, batch_id, name, ext, bytes, status, duplicate, created_by, via, key_id, created_at, updated_at) VALUES (?, ?, 'a.jpg', 'jpg', 1, 'received', 0, ?, 'key', 'k1', 0, 0)")
+      .bind(up, b, SAL).run();
+    expect((await agentPhoto({ upload_id: up })).added_by).toBe(SAL);
+    const folder = await mkBatch(OTTO);
+    expect((await agentPhoto({ batch_id: folder })).added_by).toBe(OTTO);
+  });
+
+  it("backfills existing photos from their upload, else their batch's creator", async () => {
+    const b = await mkBatch(KAT);
+    const fromBatch = await mkPhoto(), fromUpload = await mkPhoto(), loose = await mkPhoto();
+    await E.DB.prepare("UPDATE photos SET batch_id = ? WHERE id IN (?, ?)").bind(b, fromBatch, fromUpload).run();
+    await E.DB.prepare("UPDATE photos SET batch_id = 'unsorted' WHERE id = ?").bind(loose).run();
+    await E.DB.prepare("INSERT INTO uploads (id, batch_id, name, ext, bytes, status, photo_id, duplicate, created_by, via, created_at, updated_at) VALUES (?, ?, 'a.jpg', 'jpg', 1, 'ingested', ?, 0, ?, 'browser', 0, 0)")
+      .bind(newId(), b, fromUpload, SAL).run();
+    for (const stmt of m0042.replace(/^--.*$/gm, "").split(";").map((x) => x.trim()).filter((x) => x.startsWith("UPDATE")))
+      await E.DB.prepare(stmt).run();
+    const by = async (id: string) => ((await E.DB.prepare("SELECT added_by FROM photos WHERE id = ?").bind(id).first()) as any).added_by;
+    expect([await by(fromBatch), await by(fromUpload), await by(loose)]).toEqual([KAT, SAL, null]);
   });
 });

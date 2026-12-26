@@ -50,12 +50,15 @@ async function namesOf(db: D1Database) {
 /** SQL: photo id `col` is kept and neither hidden nor sensitive (the leaderboard counts only work on those). */
 export const shownPhoto = (col: string) => `EXISTS (SELECT 1 FROM photos sp WHERE sp.id = ${col} AND sp.discarded = 0 AND ${notFlagged("sp")})`;
 
-/** Per person, what they did in [from, to). onlyShown: leave out work on discarded, hidden and sensitive photos. */
+/** Per person, what they did in [from, to). onlyShown (the leaderboard's stricter count): leave out work on discarded,
+ * hidden and sensitive photos, count a person named on a photo once however many boxes were drawn, and leave out
+ * answers to one's own questions. */
 export async function tallies(db: D1Database, from: number, to: number, onlyShown = false) {
   const v = (col: string) => (onlyShown ? ` AND ${shownPhoto(col)}` : "");
+  const pair = "photo_id || ':' || person_id";
   const [faces, typed, photos, asked, ai] = await Promise.all([
     db.prepare(
-      `SELECT confirmed_by AS email, COUNT(*) AS n, SUM(unprompted) AS fresh FROM faces
+      `SELECT confirmed_by AS email, ${onlyShown ? `COUNT(DISTINCT ${pair}) AS n, COUNT(DISTINCT CASE WHEN unprompted THEN ${pair} END)` : "COUNT(*) AS n, SUM(unprompted)"} AS fresh FROM faces
        WHERE likely(status = 'confirmed') AND confirmed_at >= ?1 AND confirmed_at < ?2 AND confirmed_by IS NOT NULL${v("faces.photo_id")} GROUP BY confirmed_by`, // likely(): faces_confirmed_at, not faces_status
     ).bind(from, to).all<{ email: string; n: number; fresh: number }>(),
     // one action is one item, however many photos it covered: the rows of one bulk apply (or one "Accept all shown")
@@ -83,7 +86,7 @@ export async function tallies(db: D1Database, from: number, to: number, onlyShow
     ).bind(from, to).all<{ place: number; n: number }>(),
     db.prepare(
       `SELECT answered_by AS email, COUNT(*) AS n, MAX(answered_at - created_at) AS wait FROM questions
-       WHERE status = 'answered' AND answered_at >= ?1 AND answered_at < ?2 AND answered_by IS NOT NULL${v("questions.photo_id")} GROUP BY answered_by`,
+       WHERE status = 'answered' AND answered_at >= ?1 AND answered_at < ?2 AND answered_by IS NOT NULL${v("questions.photo_id")}${onlyShown ? " AND answered_by != asked_by" : ""} GROUP BY answered_by`,
     ).bind(from, to).all<{ email: string; n: number; wait: number }>(),
     db.prepare(
       `SELECT answered_by AS email, COUNT(*) AS n, MAX(COALESCE(answered_at - asked_at, 0)) AS wait FROM ai_answers

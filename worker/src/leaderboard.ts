@@ -1,8 +1,11 @@
 // The leaderboard: who helped most this week, this month or ever, per kind of help, plus badges and how close the next
-// one is. Built on kudos' counts (tallies) and badge rules, so a person's week here matches the family's week there.
+// one is. Built on kudos' counts (tallies) and badge rules, but stricter than the family's week in kudos, so the two can
+// differ: here work on discarded, hidden or sensitive photos does not count, a person named on a photo counts once
+// however many boxes were drawn, and answering one's own question does not count.
 // Friendly, not a contest: only people above zero are ranked, only the top 10 show, and you always see your own place.
-// Only people's actions count: faces a person confirmed (never auto-tags), dates, places and captions a person typed or
-// said yes to, answers, comments, reactions and uploads. Work on discarded, hidden or sensitive photos does not count.
+// Only people's actions count: faces a person confirmed (never auto-tags), dates and places a person typed or said yes
+// to, captions a person typed, answers, comments, reactions, and photos a person added (uploaded, or scanned into a batch
+// they started). Machines and removed accounts never score: only current accounts are ranked.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { tzOf } from "./help";
@@ -12,14 +15,15 @@ import { notFlagged } from "./visibility";
 const MIN = 60_000;
 /** Scores are cached per period this long (per Worker instance): the all-time board reads every confirmed face. */
 const TTL = 3 * MIN;
+const WEEK = 7 * 24 * 60 * MIN;
 const TOP = 10;
 
 export const CATEGORIES = [
   { id: "faces", title: "Faces named", about: "Every face you name helps everyone find photos of that person. A face you name from memory counts 3 points; a yes to a suggestion counts 1." },
   { id: "dates", title: "Dates and places", about: "Dates and places put photos on the family's timeline and map. One for a photo that had none counts 3 points; anything else you add or say yes to counts 1." },
-  { id: "questions", title: "Questions answered", about: "Each answer settles something the family, or Recollect, wondered about a photo. One point per answer." },
-  { id: "captions", title: "Captions", about: "A caption keeps the story behind a photo for everyone who sees it later. One point per photo you caption." },
-  { id: "talk", title: "Comments and reactions", about: "Comments and reactions keep the family talking about the photos. One point per comment, and per photo you react to." },
+  { id: "questions", title: "Questions answered", about: "Each answer settles something the family, or Recollect, wondered about a photo. One point per answer to someone else's question." },
+  { id: "captions", title: "Captions", about: "A caption keeps the story behind a photo for everyone who sees it later. One point per photo you write a caption for." },
+  { id: "talk", title: "Comments and reactions", about: "Comments and reactions keep the family talking about the photos. One point per photo you comment on, and one per photo you react to." },
   { id: "scans", title: "Photos added", about: "Every photo you upload or scan is one more the family can see and help with. One point per photo." },
 ] as const;
 type CatId = (typeof CATEGORIES)[number]["id"];
@@ -34,24 +38,26 @@ async function compute(db: D1Database, from: number, to: number): Promise<Scores
     tallies(db, from, to, true),
     db.prepare(
       `SELECT a.created_by AS email, COUNT(DISTINCT a.subject_id) AS n FROM assertions a
-       WHERE ${TYPED} AND a.field = 'caption' AND a.created_at >= ?1 AND a.created_at < ?2 AND a.created_by IS NOT NULL AND ${shownPhoto("a.subject_id")}
+       WHERE ${TYPED} AND a.field = 'caption' AND trim(a.value, '" ') != '' AND a.created_at >= ?1 AND a.created_at < ?2 AND a.created_by IS NOT NULL
+         AND ${shownPhoto("a.subject_id")}
        GROUP BY a.created_by`,
     ).bind(from, to).all<{ email: string; n: number }>(),
     db.prepare(
       `SELECT email, SUM(n) AS n, SUM(c) AS c FROM (
-         SELECT author AS email, COUNT(*) AS n, COUNT(*) AS c FROM comments
+         SELECT author AS email, COUNT(DISTINCT photo_id) AS n, COUNT(DISTINCT photo_id) AS c FROM comments
          WHERE created_at >= ?1 AND created_at < ?2 AND ${shownPhoto("comments.photo_id")} GROUP BY author
          UNION ALL
          SELECT email, COUNT(DISTINCT photo_id), 0 FROM reactions
          WHERE created_at >= ?1 AND created_at < ?2 AND ${shownPhoto("reactions.photo_id")} GROUP BY email)
        GROUP BY email`,
     ).bind(from, to).all<{ email: string; n: number; c: number }>(),
-    // a scan's front only (its back is part of the same print); a re-upload of a photo already here is not new
+    // added_by (0042): uploads, folder imports and homelab scans alike. A scan's front only (its back is part of the
+    // same print). "+" keeps the planner on photos_added_at, not photos_status_ready_at.
     db.prepare(
-      `SELECT u.created_by AS email, COUNT(DISTINCT u.photo_id) AS n FROM uploads u JOIN photos p ON p.id = u.photo_id
-       WHERE u.status = 'ingested' AND u.duplicate = 0 AND u.created_at >= ?1 AND u.created_at < ?2
-         AND p.status = 'ready' AND p.back_of IS NULL AND p.discarded = 0 AND ${notFlagged("p")}
-       GROUP BY u.created_by`,
+      `SELECT p.added_by AS email, COUNT(*) AS n FROM photos p
+       WHERE p.back_of IS NULL AND p.created_at >= ?1 AND p.created_at < ?2 AND p.added_by IS NOT NULL
+         AND +p.status = 'ready' AND p.discarded = 0 AND ${notFlagged("p")}
+       GROUP BY p.added_by`,
     ).bind(from, to).all<{ email: string; n: number }>(),
   ]);
   const s: Scores = { faces: new Map(), dates: new Map(), questions: new Map(), captions: new Map(), talk: new Map(), scans: new Map() };
@@ -62,26 +68,26 @@ async function compute(db: D1Database, from: number, to: number): Promise<Scores
     s.questions.set(email, { score: t.questions });
   }
   for (const r of captions.results) s.captions.set(r.email, { score: r.n });
-  for (const r of talk.results) s.talk.set(r.email, { score: r.n, detail: [r.c && plural(r.c, "comment"), r.n - r.c && plural(r.n - r.c, "reaction")].filter(Boolean).join(" · ") });
+  for (const r of talk.results)
+    s.talk.set(r.email, { score: r.n, detail: [r.c && `comments on ${plural(r.c, "photo")}`, r.n - r.c && `reactions on ${plural(r.n - r.c, "photo")}`].filter(Boolean).join(" · ") });
   for (const r of scans.results) s.scans.set(r.email, { score: r.n });
   return s;
 }
 
-const cache = new Map<string, { at: number; v: Promise<Scores> }>();
+/** Finished scores only (never a pending read another request could share), each kept until `until`. */
+const cache = new Map<string, { until: number; v: Scores }>();
 /** For tests: start with no cached scores. */
 export const forgetBoards = () => cache.clear();
 
-/** Scores for [from, now), or [from, to) when `to` is fixed, cached for TTL. */
-function scores(db: D1Database, from: number, to?: number) {
-  const now = Date.now(), key = `${from}:${to ?? "now"}`;
-  for (const [k, e] of cache) if (now - e.at > TTL) cache.delete(k);
-  let e = cache.get(key);
-  if (!e) {
-    e = { at: now, v: compute(db, from, to ?? now) };
-    e.v.catch(() => cache.delete(key));
-    cache.set(key, e);
-  }
-  return e.v;
+/** Scores for [from, now), kept for TTL; or for a fixed [from, to), kept until `until`. */
+async function scores(db: D1Database, from: number, fixed?: { to: number; until: number }) {
+  const now = Date.now(), key = `${from}:${fixed?.to ?? "now"}`;
+  for (const [k, e] of cache) if (now > e.until) cache.delete(k);
+  const hit = cache.get(key);
+  if (hit) return hit.v;
+  const v = await compute(db, from, fixed?.to ?? now);
+  cache.set(key, { until: fixed?.until ?? now + TTL, v });
+  return v;
 }
 
 type Person = { email: string; name: string; person_id: string | null };
@@ -147,7 +153,7 @@ leaderboardApi.get("/leaderboard/strip", async (c) => {
   const tz = tzOf(c.req.query("tz"));
   if (tz === null) return c.json({ error: "bad tz" }, 400);
   const db = c.env.DB, email = c.get("email"), ws = weekStart(Date.now(), tz);
-  const [week, all, before, who] = await Promise.all([scores(db, ws), scores(db, 0), scores(db, 0, ws), accounts(db)]);
+  const [week, all, before, who] = await Promise.all([scores(db, ws), scores(db, 0), scores(db, 0, { to: ws, until: ws + WEEK }), accounts(db)]);
   const weekly = CATEGORIES.map((k) => ({ k, list: ranked(week[k.id], who) }));
   const mine = weekly.flatMap(({ k, list }) => list.filter((e) => e.email === email).map((e) => ({ id: k.id, title: k.title, rank: e.rank, score: e.score })))
     .sort((a, b) => a.rank - b.rank || b.score - a.score);

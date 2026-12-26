@@ -25,7 +25,7 @@ const href = (cat: string, period = "week") => `#/leaderboard?cat=${cat}&period=
 function raise(id: string, me: Me | null): [string, string] {
   if (id === "faces") return ["#/feed/faces", "Name faces"];
   if (id === "dates") return ["#/feed/basics", "Add dates and places"];
-  if (id === "questions") return ["#/feed/all", "Answer questions"];
+  if (id === "questions") return ["#/feed/questions", "Answer questions"];
   if (id === "captions") return ["#/feed", "Caption photos in the album"];
   if (id === "talk") return ["#/feed", "Comment in the album"];
   return scans(me) ? ["#/batches", "Scan photos"] : ["#/batches?new=1", "Add photos"];

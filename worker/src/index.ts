@@ -296,18 +296,21 @@ app.post("/agent/photos", async (c) => {
   const dpi = b.dpi ?? null;
   const scannedAt: number = b.scanned_at ?? Date.now();
   // an uploaded scan goes to the batch it was uploaded into, a folder import (#32) to the batch it names; a local
-  // scan to the batch whose activation interval contains the scan time, else the built-in 'unsorted'
+  // scan to the batch whose activation interval contains the scan time, else the built-in 'unsorted'. added_by (0042):
+  // the uploader, the folder-import batch's creator, or who started that batch scanning (else its creator).
+  type Act = { batch_id: string; added_by: string | null };
   const act = b.upload_id
-    ? await c.env.DB.prepare("SELECT batch_id FROM uploads WHERE id = ?").bind(b.upload_id).first<{ batch_id: string }>()
+    ? await c.env.DB.prepare("SELECT batch_id, created_by AS added_by FROM uploads WHERE id = ?").bind(b.upload_id).first<Act>()
     : b.batch_id
-    ? await c.env.DB.prepare("SELECT id AS batch_id FROM batches WHERE id = ?").bind(b.batch_id).first<{ batch_id: string }>()
+    ? await c.env.DB.prepare("SELECT id AS batch_id, created_by AS added_by FROM batches WHERE id = ?").bind(b.batch_id).first<Act>()
     : await c.env.DB.prepare(
-        `SELECT batch_id FROM batch_activations WHERE started_at <= ? AND (stopped_at IS NULL OR ? < stopped_at)
-         ORDER BY started_at DESC LIMIT 1`,
-      ).bind(scannedAt, scannedAt).first<{ batch_id: string }>();
+        `SELECT a.batch_id, COALESCE(a.started_by, bt.created_by) AS added_by FROM batch_activations a LEFT JOIN batches bt ON bt.id = a.batch_id
+         WHERE a.started_at <= ? AND (a.stopped_at IS NULL OR ? < a.stopped_at) ORDER BY a.started_at DESC LIMIT 1`,
+      ).bind(scannedAt, scannedAt).first<Act>();
   if (b.upload_id && !act) return c.json({ error: "unknown upload" }, 400);
   if (b.batch_id && !act) return c.json({ error: "unknown batch" }, 400);
   const batchId = act?.batch_id ?? "unsorted";
+  const addedBy = batchId === "unsorted" || act?.added_by === "system" ? null : act?.added_by ?? null;
   const rotation = b.rotation ?? 0;
   // seq is picked inside the INSERT statement (one atomic write in D1); the UNIQUE(batch_id, seq) index is
   // the backstop, and a collision that is not a sha256 race is retried with a fresh seq.
@@ -316,11 +319,11 @@ app.post("/agent/photos", async (c) => {
     try {
       const insert = c.env.DB.prepare(
         `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, dpi, print_w_in, print_h_in, source_name, enhance, created_at,
-                             batch_id, seq, scanned_at, rotation, rotation_source, media, taken_at, camera, gps_lat, gps_lon, back_score, dhash, sharpness)
-         VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             batch_id, seq, scanned_at, rotation, rotation_source, media, taken_at, camera, gps_lat, gps_lon, back_score, dhash, sharpness, added_by)
+         VALUES (?, ?, 'uploading', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM photos WHERE batch_id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(id, b.sha256, b.ext, b.bytes, b.width, b.height, dpi, b.print_w_in ?? null, b.print_h_in ?? null, b.source_name, b.enhance ? JSON.stringify(b.enhance) : null, Date.now(),
         batchId, batchId, scannedAt, rotation, b.rotation == null ? null : "auto",
-        b.media ?? null, b.taken_at ?? null, b.camera ?? null, b.gps_lat ?? null, b.gps_lon ?? null, b.back_score ?? null, b.dhash ?? null, b.sharpness ?? null);
+        b.media ?? null, b.taken_at ?? null, b.camera ?? null, b.gps_lat ?? null, b.gps_lon ?? null, b.back_score ?? null, b.dhash ?? null, b.sharpness ?? null, addedBy);
       // an upload records the photo it made in the same transaction, so a re-run is not taken for a duplicate; the
       // photo's main colours (search by colour) go in with it
       await c.env.DB.batch([insert, ...(b.upload_id ? [madeByUpload(c.env.DB, b.upload_id, id)] : []), ...colourStatements(c.env.DB, id, b.colours ?? [])]);
