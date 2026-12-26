@@ -16,7 +16,10 @@ self.addEventListener("push", (e) => {
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const url = new URL(e.notification.data?.url || "/#/activity", self.location.origin).href;
+  // only ever open Recollect itself: a url pointing anywhere else falls back to Activity
+  const home = new URL("/#/activity", self.location.origin).href;
+  let url = home;
+  try { const u = new URL(e.notification.data?.url || home, self.location.origin); if (u.origin === self.location.origin) url = u.href; } catch {}
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const w = wins.find((c) => new URL(c.url).origin === self.location.origin);

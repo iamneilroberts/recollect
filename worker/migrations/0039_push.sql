@@ -25,3 +25,8 @@ CREATE TABLE push_state (
 -- A join-request email to an admin must not count as their daily digest.
 ALTER TABLE notify_outbox ADD COLUMN kind TEXT NOT NULL DEFAULT 'digest';
 CREATE INDEX notify_outbox_email ON notify_outbox (email, kind, created_at);
+
+-- First run: one already-sent 'baseline' digest per user, as if mailed when this migration ran. Without it the first
+-- digest would carry the last week of activity; with it, it comes the next day with only what is new.
+INSERT INTO notify_outbox (email, subject, body, items, created_at, sent_at, sent_via, kind)
+SELECT email, '(baseline)', '', 0, unixepoch() * 1000, unixepoch() * 1000, 'baseline', 'digest' FROM users;

@@ -130,6 +130,8 @@ describe("email kinds", () => {
     await event(six - HOUR, KAT, "comment", a);
     await runNotifications(E, six); // 6 am: held
     expect(await outbox()).toEqual([]);
+    await runNotifications(E, six + 3 * HOUR + 20 * 60_000); // 9:20: digests are built only in the first 10 minutes of an hour
+    expect(await outbox()).toEqual([]);
     await runNotifications(E, six + 3 * HOUR); // 9 am
     expect((await outbox()).map((m) => [m.email, m.kind, m.sent_via])).toEqual([[SAL, "digest", "log"]]);
     await event(six + 3.5 * HOUR, OTTO, "comment", a);
@@ -164,24 +166,63 @@ describe("email kinds", () => {
     expect((await outbox())[0].sent_via).toBe("resend");
   });
 
-  it("a Resend error leaves the email waiting, with the error", async () => {
-    resendStatus = 422;
+  it("a 5xx or 429 from Resend leaves the email waiting; another 4xx fails it for good", async () => {
+    const R = { ...E, RESEND_API_KEY: "re_test_key" };
+    const resends = () => hits.filter((h) => h.url === "https://api.resend.com/emails").length;
     await ok("PUT", "/api/notify", SAL, { email_comment: true, tz: "UTC" });
     const a = await photo([SAL]), noon = next(12);
     await event(noon - HOUR, KAT, "comment", a);
-    await runNotifications({ ...E, RESEND_API_KEY: "re_test_key" }, noon);
-    expect((await outbox())[0]).toMatchObject({ sent_via: null, error: expect.stringContaining("resend 422") });
+    resendStatus = 500;
+    await runNotifications(R, noon);
+    expect((await outbox())[0]).toMatchObject({ sent_via: null, error: expect.stringContaining("resend 500") });
+    resendStatus = 429;
+    await runNotifications(R, noon + 10 * 60_000);
+    expect((await outbox())[0]).toMatchObject({ sent_via: null, error: expect.stringContaining("resend 429") });
+    resendStatus = 422;
+    await runNotifications(R, noon + 20 * 60_000);
+    expect((await outbox())[0]).toMatchObject({ sent_via: "failed:422", error: expect.stringContaining("resend 422") });
+    expect(resends()).toBe(3);
+    resendStatus = 200;
+    await runNotifications(R, noon + 30 * 60_000); // not tried again
+    expect(resends()).toBe(3);
+    expect(await outbox()).toHaveLength(1);
+  });
+
+  it("the migration's baseline row keeps the first digest to what is new", async () => {
+    await ok("PUT", "/api/notify", SAL, { email_comment: true, tz: "UTC" });
+    const a = await photo([SAL]), noon = next(12);
+    await event(Date.now() - 3 * 24 * HOUR, KAT, "comment", a); // the week-old backlog
+    const sql = (E.TEST_MIGRATIONS as { name: string; queries: string[] }[]).find((m) => m.name.startsWith("0039"))!.queries.find((q) => q.includes("'baseline'"))!;
+    await E.DB.prepare(sql).run(); // as when 0039 runs on a database that has users
+    expect((await outbox()).map((m) => [m.email, m.sent_via])).toContainEqual([SAL, "baseline"]);
+    await runNotifications(E, noon + 24 * HOUR); // the next day: nothing new
+    expect((await outbox()).filter((m) => m.sent_via !== "baseline")).toEqual([]);
+    await event(noon + 23 * HOUR, OTTO, "comment", a);
+    await runNotifications(E, noon + 48 * HOUR);
+    const m = (await outbox()).filter((x) => x.sent_via !== "baseline");
+    expect(m).toHaveLength(1);
+    expect(m[0].body).toContain("Otto commented");
+    expect(m[0].body).not.toContain("Kat commented");
   });
 });
 
 describe("join request email", () => {
+  it("nothing a stranger wrote can be read as a link", async () => {
+    await ok("POST", "/api/join/request", "nell@example.com",
+      { name: "Nell evil.example.com", relation: "Friend", detail: "see https://x.io/a or www.bad.net, from St. Louis, e.g. Ohio.", message: "", ref: "" });
+    const [m] = await outbox();
+    expect(m.subject).toBe("Someone asked to join Recollect");
+    expect(m.body).toContain("Nell [link removed] asked to join Recollect (Friend: see [link removed] or [link removed] from St. Louis, e.g. Ohio.).");
+    expect(m.body.replace(/https:\/\/recollect\.family\S*/g, "")).not.toMatch(/:\/\/|www\.|example\.com|x\.io|bad\.net/);
+  });
+
   const NELL = "nell@example.com", NED = "ned@example.com";
   const ask = (email: string, name: string, detail = "") => ok("POST", "/api/join/request", email, { name, relation: "Cousin", detail, message: "", ref: "" });
 
   it("a new request queues one email to each admin who wants them, sent on the next run, without the requester's email", async () => {
     await ask(NELL, "Nell", "Kat's cousin");
     let m = await outbox();
-    expect(m.map((x) => [x.email, x.kind, x.subject])).toEqual([[ELLA, "join", "Recollect: Nell asked to join"]]);
+    expect(m.map((x) => [x.email, x.kind, x.subject])).toEqual([[ELLA, "join", "Someone asked to join Recollect"]]);
     expect(m[0].body).toContain("Nell asked to join Recollect (Cousin: Kat's cousin).");
     expect(m[0].body).toContain("https://recollect.family/#/admin");
     expect(m[0].body).not.toContain(NELL);
@@ -348,6 +389,16 @@ describe("push", () => {
     await comment(await photo([SAL]), "Hi", KAT);
     await runPush(E, next(14));
     expect(hits.filter((h) => h.url.startsWith("https://web.push.apple.com/"))).toEqual([]);
+  });
+
+  it("keeps at most 10 devices per person, the newest", async () => {
+    const first = await device(SAL);
+    for (let i = 0; i < 10; i++) await device(SAL);
+    const { results } = await E.DB.prepare("SELECT endpoint FROM push_subs WHERE email = ?").bind(SAL).all();
+    expect(results).toHaveLength(10);
+    expect(results.map((r: any) => r.endpoint)).not.toContain(first.endpoint);
+    await device(KAT); // other people's devices are their own
+    expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM push_subs").first()).toEqual({ n: 11 });
   });
 
   it("takes subscriptions only to push services, with real keys; a device is turned off only by its user", async () => {

@@ -17,6 +17,7 @@ import { b64u, sendPush, type Vapid } from "./webpush";
 
 const HOUR = 3_600_000;
 const QUIET_FROM = 21, QUIET_UNTIL = 8;
+const MAX_DEVICES = 10;
 /** Push services browsers use (Apple, Google, Mozilla, Microsoft); a subscription to anywhere else is refused. */
 const PUSH_HOSTS = ["push.apple.com", "fcm.googleapis.com", "push.services.mozilla.com", "notify.windows.com"];
 
@@ -102,7 +103,8 @@ const okKey = (v: unknown, bytes: number) => {
 /** The VAPID public key the browser subscribes with; null while push isn't set up. */
 pushApi.get("/key", (c) => c.json({ key: vapidOf(c.env)?.publicKey ?? null }));
 
-/** {endpoint, keys: {p256dh, auth}, tz}: this device, for the signed-in user. Asking again refreshes it. */
+/** {endpoint, keys: {p256dh, auth}, tz}: this device, for the signed-in user. Asking again refreshes it (and makes it
+ * the newest). */
 pushApi.post("/subscribe", async (c) => {
   const b: any = await c.req.json().catch(() => null);
   if (!okEndpoint(b?.endpoint) || !okKey(b?.keys?.p256dh, 65) || !okKey(b?.keys?.auth, 16) || typeof b?.tz !== "string" || !zoneOk(b.tz))
@@ -116,8 +118,14 @@ pushApi.post("/subscribe", async (c) => {
     ).bind(email, now),
     db.prepare(
       `INSERT INTO push_subs (endpoint, email, p256dh, auth, tz, created_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (endpoint) DO UPDATE SET email = excluded.email, p256dh = excluded.p256dh, auth = excluded.auth, tz = excluded.tz`,
+       ON CONFLICT (endpoint) DO UPDATE SET email = excluded.email, p256dh = excluded.p256dh, auth = excluded.auth, tz = excluded.tz,
+         created_at = excluded.created_at`,
     ).bind(b.endpoint, email, b.keys.p256dh, b.keys.auth, b.tz, now),
+    // at most MAX_DEVICES per person: the newest (most recently subscribed or refreshed) stay
+    db.prepare(
+      `DELETE FROM push_subs WHERE email = ?1 AND endpoint NOT IN
+         (SELECT endpoint FROM push_subs WHERE email = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)`,
+    ).bind(email, MAX_DEVICES),
   ]);
   return c.json({ ok: true });
 });

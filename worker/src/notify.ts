@@ -42,6 +42,8 @@ const DIGEST_FROM = 8, DIGEST_UNTIL = 21;
 const DIGEST_LINES = 8;
 
 export type Email = { to: string; subject: string; text: string; key?: string };
+/** A send that failed with an HTTP status; a 4xx other than 429 won't succeed on retry. */
+export class SendError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 export interface Sender { name: string; send(m: Email): Promise<void> }
 
 export const logSender: Sender = {
@@ -58,7 +60,7 @@ export const resendSender = (apiKey: string, from: string): Sender => ({
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", ...(m.key ? { "Idempotency-Key": m.key } : {}) },
       body: JSON.stringify({ from, to: [m.to], subject: m.subject, text: m.text }),
     });
-    if (!r.ok) throw new Error(`resend ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    if (!r.ok) throw new SendError(`resend ${r.status}: ${(await r.text()).slice(0, 300)}`, r.status);
   },
 });
 
@@ -153,8 +155,12 @@ async function sinceFor(db: D1Database, email: string, now: number) {
   return Math.max(last?.at ?? 0, now - WEEK);
 }
 
-/** Queue today's digest for each user who is between 8 am and 9 pm, has had none today, and has something new. */
+/**
+ * Queue today's digest for each user who is between 8 am and 9 pm, has had none today, and has something new. Only on
+ * the first run of each hour (the cron runs every 10 minutes, for push): building digests is the costly part.
+ */
 async function queueDigests(env: Env, now: number) {
+  if (new Date(now).getUTCMinutes() >= 10) return;
   const db = env.DB;
   const { results: users } = await db.prepare(
     `SELECT u.email,
@@ -164,27 +170,35 @@ async function queueDigests(env: Env, now: number) {
      FROM users u ORDER BY u.email`,
   ).all<{ email: string; tz: string | null; last: number | null }>();
   for (const u of users) {
-    const tz = pickTz(u.tz, env), here = localTime(now, tz);
-    if (here.hour < DIGEST_FROM || here.hour >= DIGEST_UNTIL) continue;
-    if (u.last !== null && localTime(u.last, tz).day === here.day) continue;
-    const d = await buildDigest(db, u.email, Math.max(u.last ?? 0, now - WEEK), now, here.offset);
-    if (d) await db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(u.email, d.subject, d.text, d.items, now).run();
+    try { // one user's failure doesn't hold up everyone else's digest
+      const tz = pickTz(u.tz, env), here = localTime(now, tz);
+      if (here.hour < DIGEST_FROM || here.hour >= DIGEST_UNTIL) continue;
+      if (u.last !== null && localTime(u.last, tz).day === here.day) continue;
+      const d = await buildDigest(db, u.email, Math.max(u.last ?? 0, now - WEEK), now, here.offset);
+      if (d) await db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(u.email, d.subject, d.text, d.items, now).run();
+    } catch (e) {
+      console.log(`[notify] digest failed: ${e}`);
+    }
   }
 }
 
 const clip = (s: unknown, n = 120) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+/** Text a stranger typed (a request to join), made safe to mail: no word in it can be read as a link. */
+export const noLinks = (s: string) => s.split(" ").map((w) => (/:\/\/|www\.|[\w-]\.[a-z]{2,}\b/i.test(w) ? "[link removed]" : w)).join(" ");
 /**
  * A new request to join (join.ts, when one is made, not when a waiting one is edited): one email to each admin who wants
- * them (email_join_request), queued now and sent by the next scheduled run. The requester's email is not in it.
+ * them (email_join_request), queued now and sent by the next scheduled run. The requester's email is not in it, and
+ * nothing they wrote is in the subject.
  */
 export async function queueJoinEmail(db: D1Database, r: { name: string; relation: string; detail: string | null }, now = Date.now()) {
   const { results: admins } = await db.prepare("SELECT email FROM users WHERE role = 'admin' ORDER BY email").all<{ email: string }>();
   const to: string[] = [];
   for (const a of admins) if ((await prefsOf(db, a.email)).email_join_request) to.push(a.email);
   if (!to.length) return;
-  const subject = `Recollect: ${clip(r.name, 60)} asked to join`;
-  const text = `${clip(r.name, 80)} asked to join Recollect (${clip(r.relation, 60)}${r.detail ? `: ${clip(r.detail)}` : ""}).\n\n` +
+  // the subject carries nothing a stranger wrote; the body carries their words with anything link-like taken out
+  const subject = "Someone asked to join Recollect";
+  const text = `${noLinks(clip(r.name, 80))} asked to join Recollect (${noLinks(clip(r.relation, 60))}${r.detail ? `: ${noLinks(clip(r.detail))}` : ""}).\n\n` +
     `Say yes or no on the admin page: ${APP_URL}/#/admin\n\nChange what you get: ${APP_URL}/#/settings\n`;
   await db.batch(to.map((e) => db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at, kind) VALUES (?, ?, ?, 1, ?, 'join')").bind(e, subject, text, now)));
 }
@@ -193,14 +207,23 @@ export async function queueJoinEmail(db: D1Database, r: { name: string; relation
 export async function runNotifications(env: Env, now: number, sender: Sender = senderFor(env)) {
   const db = env.DB;
   await queueDigests(env, now);
-  const { results: waiting } = await db.prepare("SELECT id, email, subject, body FROM notify_outbox WHERE sent_at IS NULL AND created_at > ? ORDER BY id LIMIT 200")
+  // waiting: not sent and not failed for good (sent_via 'failed:<status>')
+  const { results: waiting } = await db.prepare("SELECT id, email, subject, body FROM notify_outbox WHERE sent_at IS NULL AND sent_via IS NULL AND created_at > ? ORDER BY id LIMIT 200")
     .bind(now - 2 * DAY).all<{ id: number; email: string; subject: string; body: string }>();
   for (const m of waiting) {
     try {
-      await sender.send({ to: m.email, subject: m.subject, text: m.body, key: `recollect-outbox-${m.id}` });
+      try {
+        await sender.send({ to: m.email, subject: m.subject, text: m.body, key: `recollect-outbox-${m.id}` });
+      } catch (e) {
+        // a 4xx other than 429 (bad address, rejected content) fails the same way every time: stop trying
+        const permanent = e instanceof SendError && e.status >= 400 && e.status < 500 && e.status !== 429;
+        await db.prepare("UPDATE notify_outbox SET error = ?, sent_via = ? WHERE id = ?")
+          .bind(String(e).slice(0, 500), permanent ? `failed:${(e as SendError).status}` : null, m.id).run();
+        continue;
+      }
       await db.prepare("UPDATE notify_outbox SET sent_at = ?, sent_via = ?, error = NULL WHERE id = ?").bind(Date.now(), sender.name, m.id).run();
     } catch (e) {
-      await db.prepare("UPDATE notify_outbox SET error = ? WHERE id = ?").bind(String(e).slice(0, 500), m.id).run();
+      console.log(`[notify] outbox ${m.id}: ${e}`); // one row's failure doesn't stop the rest
     }
   }
 }
