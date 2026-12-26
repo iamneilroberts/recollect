@@ -26,13 +26,6 @@ type Done = (kind: LogKind | null, n: number, msg: string) => void;
 /** With a mouse there is no swipe: J (or the › button) moves on. */
 const NEXT = matchMedia("(pointer:fine)").matches ? "Press J for the next one" : "Swipe up for the next one";
 const TITLE: Record<string, string> = { all: "Help out", faces: "Faces to name", changes: "AI changes to check", questions: "Questions", basics: "Missing dates and places" };
-const VERB: Record<LogKind, (n: number) => string> = {
-  face: (n) => `named or checked ${plural(n, "face")}`,
-  change: (n) => `checked ${plural(n, "AI change")}`,
-  question: (n) => `answered ${plural(n, "question")}`,
-  date: (n) => `dated ${plural(n, "photo")}`,
-  place: (n) => `added a place to ${plural(n, "photo")}`,
-};
 const tz = () => new Date().getTimezoneOffset();
 const GONE = "Someone just answered this one.";
 
@@ -50,7 +43,8 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
   const [session, setSession] = useState(0);
   const [stats, setStats] = useState<Stats | null>(null);
   const [cur, setCur] = useState(0);
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState(""); // skips and errors only; a saved answer pulses the "N today" pill instead
+  const [pulse, setPulse] = useState(0);
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [error, setError] = useState("");
   const [kudos, setKudos] = useState<Kudos | null>(null);
@@ -84,7 +78,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
       .then((r) => setPeople([...r].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name))))
       .catch(() => {});
   }, [loadKudos]);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3500); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 2000); return () => clearTimeout(t); }, [toast]);
 
   const next = (i: number) => (box.current?.children[i + 1] as HTMLElement | undefined)?.scrollIntoView({ behavior: "smooth" });
   const finish = (i: number, c: Card): Done => (logKind, n, msg) => {
@@ -94,7 +88,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
     if (!logKind) return;
     setSession((s) => s + 1);
     api<Stats>("POST", "/api/help/log", { kind: logKind, n: Math.max(1, Math.min(n, 500)), tz: tz() })
-      .then((s) => { setStats(s); setToast(`You've ${VERB[logKind](s.today[logKind])} today.`); })
+      .then((s) => { setStats(s); setPulse((p) => p + 1); })
       .catch(() => {})
       .then(loadKudos);
   };
@@ -133,7 +127,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
           <span className="sub keyhint">Keys: Y yes · N no · S skip · J/K next/back · / type a name, Enter saves it · Esc close</span>
         </div>
         {pos > 0 && <span className="fprog"><b>{pos} of {cards!.length} in this round</b><span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span></span>}
-        {stats && stats.today.total > 0 && <span className="ftoday"><b>{stats.today.total}</b> today</span>}
+        {stats && stats.today.total > 0 && <span key={pulse} className={"ftoday" + (pulse ? " bump" : "")}><b>{stats.today.total}</b> today</span>}
       </div>
       {pos > 0 && <span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span>}
       {error && <p className="error">{error}</p>}

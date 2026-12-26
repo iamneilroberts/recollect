@@ -2,14 +2,16 @@ import { api, type Change, type ReviewPhoto } from "./api";
 import { groupChanges } from "./Details";
 
 /** One "waiting for you" row. Same shape as GET /api/attention's cards, plus a short line under the title. */
-export type Card = { kind: string; title: string; count: number; href: string; sub?: string };
+export type Card = { kind: string; title: string; count: number; href: string; sub?: string;
+  /** #25: what the member's help feed holds for this row (GET /api/attention counts with the feed's own filter) */
+  feed?: number };
 
 /** #4: the to-dos for everyone. The rest are admin tidying: folded away for admins (TodoList), hidden from members. */
 export const MEMBER_TODOS = new Set(["faces", "asked", "requests", "changes", "basics", "questions"]);
 
 /** The Review to-do list, built from the existing count endpoints. Also Home's fallback until /api/attention answers. */
 export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[] }> {
-  const [rv, ch, fg, hy, sc, bf, sp, fb] = await Promise.all([
+  const [rv, ch, fg, hy, sc, bf, sp, fb, at] = await Promise.all([
     api<{ photos: ReviewPhoto[]; totals: { auto?: number; requests?: number; unidentified?: number } }>("GET", "/api/review"),
     api<{ changes: Change[]; stale: number }>("GET", "/api/changes").catch(() => ({ changes: [], stale: 0 })),
     api<{ groups: number; to_name: number }>("GET", "/api/face-groups/count").catch(() => ({ groups: 0, to_name: 0 })),
@@ -18,6 +20,7 @@ export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[]
     api<{ last: { fixes: number; reverted: number } | null }>("GET", "/api/backfill").catch(() => ({ last: null })),
     api<{ count: number }>("GET", "/api/duplicates/count").catch(() => ({ count: 0 })),
     api<{ feedback: { status: string }[] }>("GET", "/api/admin/feedback").catch(() => ({ feedback: [] })), // admins only; 403 for members
+    api<{ cards: Card[] }>("GET", "/api/attention").catch(() => null),
   ]);
   const fbNew = fb.feedback.filter((f) => f.status === "new").length;
   const toName = rv.totals?.unidentified ?? 0; // the one faces-to-name count (#19), same as Home, the tab badge and the Faces wall
@@ -27,7 +30,8 @@ export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[]
       href: fg.groups ? "#/review/unknown" : first ? `#/photo/${first.id}?review=1` : "#/review",
       sub: fg.groups ? `${fg.groups} group${fg.groups === 1 ? "" : "s"} of faces that look alike` : "Who is in these photos?" },
     { kind: "requests", title: "Allow sharing", count: rv.totals?.requests ?? 0, href: "#/review/requests", sub: "Someone asked to share a photo" },
-    { kind: "changes", title: "Check AI guesses", count: groupChanges(ch.changes.filter((c) => !c.origin)).length, href: "#/review/changes", sub: "Recollect thinks it found a better answer" },
+    { kind: "changes", title: "Check AI guesses", count: groupChanges(ch.changes.filter((c) => !c.origin)).length, href: "#/review/changes", sub: "Recollect thinks it found a better answer",
+      feed: at ? (at.cards.find((c) => c.kind === "changes")?.count ?? 0) : undefined }, // the feed has visitors' changes too
     { kind: "shared", title: "From shared albums", count: groupChanges(ch.changes.filter((c) => c.origin)).length, href: "#/review/changes?from=shared", sub: "Visitors to a shared link said who, where or when" },
     { kind: "recheck", title: "Photos with new info", count: ch.stale, href: "#/review", sub: "Look again with what we know now" },
     { kind: "auto", title: "Auto-tags", count: rv.totals?.auto ?? 0, href: "#/review/auto", sub: "Faces Recollect tagged on its own" },

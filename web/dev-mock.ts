@@ -1552,7 +1552,11 @@ export function mockApi(): Plugin {
           const shown = new Set(fronts().map((p) => p.id));
           return send({ faces: faces.filter((f) => f.status === "unknown" && shown.has(f.photo_id) && !grouped.has(f.id)).map(tile) });
         }
-        if (path === "/api/face-groups" && m === "GET") return send({ groups: liveGroups(), totals: groupTotals() });
+        if (path === "/api/face-groups" && m === "GET") {
+          const one = url.searchParams.get("group"), preview = url.searchParams.get("preview") === "1";
+          const gs = liveGroups().filter((g) => !one || g.id === one).map((g) => (preview ? { ...g, faces: g.faces.slice(0, 1) } : g));
+          return send({ groups: gs, totals: groupTotals() });
+        }
         if (path === "/api/face-groups/name" && m === "POST") {
           let pid: string = body.person_id;
           if (!pid) { const x: Pe = { id: `pe${people.length + 1}`, full_name: null, nicknames: [], death_year: null, notes: null, display_name: body.person.display_name.trim(), relation_to_me: body.person.relation_to_me ?? null, birth_year: body.person.birth_year ?? null }; people.push(x); pid = x.id; }

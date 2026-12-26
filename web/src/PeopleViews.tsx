@@ -10,8 +10,9 @@ export function PeopleViews({ cur }: { cur: "list" | "wall" | "connections" | "l
   );
 }
 
-/** "Name 12 unknown faces →" as one line, with the shared faces-to-name count. Members get the one-at-a-time feed (#25). */
-export function NameFacesLink({ n }: { n: number }) {
+/** "Name 12 unknown faces →" as one line, with the shared faces-to-name count. Members get the one-at-a-time feed (#25);
+ *  admins the look-alike groups, or Review's photos when there are no groups. */
+export function NameFacesLink({ n, groups }: { n: number; groups: number }) {
   const admin = useMe()?.role === "admin";
-  return n > 0 ? <a href={admin ? "#/review/unknown" : "#/feed/faces"}>Name {plural(n, "unknown face")} →</a> : null;
+  return n > 0 ? <a href={!admin ? "#/feed/faces" : groups ? "#/review/unknown" : "#/review"}>Name {plural(n, "unknown face")} →</a> : null;
 }

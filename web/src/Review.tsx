@@ -26,7 +26,7 @@ const FEED: Record<string, string> = { faces: "#/feed/faces", changes: "#/feed/c
 /** Home's and Review's to-do rows: everyone's first, then admin tidying in a closed group, for admins only. */
 export function TodoList({ cards, admin, extra }: { cards: Card[]; admin: boolean; extra?: (c: Card) => React.ReactNode }) {
   const mine = cards.filter((c) => MEMBER_TODOS.has(c.kind)), tidy = cards.filter((c) => !MEMBER_TODOS.has(c.kind));
-  const row = (c: Card) => <TodoRow key={c.kind} c={!admin && FEED[c.kind] ? { ...c, href: FEED[c.kind] } : c}>{extra?.(c)}</TodoRow>;
+  const row = (c: Card) => <TodoRow key={c.kind} c={!admin && FEED[c.kind] ? { ...c, href: FEED[c.kind], count: c.feed ?? c.count } : c}>{extra?.(c)}</TodoRow>;
   return (
     <>
       {mine.length > 0 && <ul className="todos">{mine.map(row)}</ul>}

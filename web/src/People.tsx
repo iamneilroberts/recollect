@@ -13,11 +13,11 @@ import { NameFacesLink, PeopleViews } from "./PeopleViews";
 export function People() {
   const [rows, setRows] = useState<PersonRow[] | null>(null);
   const [error, setError] = useState("");
-  const [toName, setToName] = useState(0);
+  const [toName, setToName] = useState({ to_name: 0, groups: 0 });
   const admin = useMe()?.role === "admin";
   useEffect(() => {
     api<PersonRow[]>("GET", "/api/people").then(setRows).catch((e) => setError(`Could not load people (${e.message})`));
-    api<{ to_name: number }>("GET", "/api/face-groups/count").then((r) => setToName(r.to_name)).catch(() => {});
+    api<{ to_name: number; groups: number }>("GET", "/api/face-groups/count").then(setToName).catch(() => {});
   }, []);
   const label = displayNames(rows ?? []);
   return (
@@ -26,7 +26,7 @@ export function People() {
       <h2>People</h2>
       <PeopleViews cur="list" />
       <p className="hint">People appear here once you name a face in a photo.</p>
-      {toName > 0 && <p><NameFacesLink n={toName} /></p>}
+      {toName.to_name > 0 && <p><NameFacesLink n={toName.to_name} groups={toName.groups} /></p>}
       {admin && <a className="card autolink" href="#/family-tree/import">Import a family tree →</a>}
       {error && <p className="error">{error}</p>}
       {rows && rows.length === 0 && <p className="empty">No one yet. Open a photo and tap a face to add someone.</p>}

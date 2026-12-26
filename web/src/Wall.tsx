@@ -29,7 +29,7 @@ export function Wall() {
   const [people, setPeople] = useState<PersonRow[] | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [singles, setSingles] = useState<Face[]>([]);
-  const [toName, setToName] = useState(0);
+  const [toName, setToName] = useState({ to_name: 0, groups: 0 });
   const [unnamed, setUnnamed] = useState(true);
   const [open, setOpen] = useState<Group | null>(null);
   const [error, setError] = useState("");
@@ -39,12 +39,13 @@ export function Wall() {
 
   const load = useCallback(async () => {
     try {
-      const [p, g, s] = await Promise.all([api<PersonRow[]>("GET", "/api/people"), api<{ groups: Group[]; totals: GroupTotals }>("GET", "/api/face-groups"),
+      // preview: each group's first face, for its tile; the sheet loads the rest when it opens
+      const [p, g, s] = await Promise.all([api<PersonRow[]>("GET", "/api/people"), api<{ groups: Group[]; totals: GroupTotals }>("GET", "/api/face-groups?preview=1"),
         api<{ faces: Face[] }>("GET", "/api/face-groups/singles")]);
       setPeople([...p].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name)));
       setGroups(g.groups);
       setSingles(s.faces);
-      setToName(g.totals.to_name);
+      setToName(g.totals);
       setError("");
     } catch (e) {
       setError(`Could not load the faces (${(e as Error).message})`);
@@ -67,7 +68,7 @@ export function Wall() {
       {error && <p className="error">{error}</p>}
       {note && <p className="note">{note}</p>}
       <div className="row walltools">
-        <span className="sub">{plural(named.length, "person", "people")}{toName > 0 && <> · <NameFacesLink n={toName} /></>}</span>
+        <span className="sub">{plural(named.length, "person", "people")}{toName.to_name > 0 && <> · <NameFacesLink n={toName.to_name} groups={toName.groups} /></>}</span>
         <label className="check"><input type="checkbox" checked={unnamed} onChange={(e) => setUnnamed(e.target.checked)} /> Show unnamed faces</label>
       </div>
       {people && tiles.length === 0 && <p className="empty">No faces yet. Open a photo and tap a face to name someone.</p>}
@@ -95,9 +96,16 @@ export function Wall() {
 }
 
 /** Name an unknown look-alike group (or a single unknown face) from the wall: one answer for all its faces, the same call the Unknown faces page makes. */
-function NameSheet({ g, people, onClose, onDone }: { g: Group; people: PersonRow[]; onClose: () => void; onDone: (msg: string, ok: boolean) => Promise<void> }) {
+function NameSheet({ g: tile, people, onClose, onDone }: { g: Group; people: PersonRow[]; onClose: () => void; onDone: (msg: string, ok: boolean) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
+  const [full, setFull] = useState<Group | null>(tile.size > 1 ? null : tile); // the wall has only a group's first face
+  const g = full ?? tile;
   const draft = `wall|${g.id}`;
+  useEffect(() => {
+    if (tile.size > 1) api<{ groups: Group[] }>("GET", `/api/face-groups?group=${tile.id}`)
+      .then((r) => (r.groups[0] ? setFull(r.groups[0]) : onDone("Someone just named these faces. The faces have been reloaded.", false)))
+      .catch((e) => onDone(`Could not load these faces (${(e as Error).message}). The faces have been reloaded.`, false));
+  }, [tile]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
@@ -127,7 +135,7 @@ function NameSheet({ g, people, onClose, onDone }: { g: Group; people: PersonRow
         </div>
         {g.faces.length > 1 && <div className="wallgroup">{g.faces.slice(0, 12).map((f) => <FaceCrop key={f.face_id} crop={f} className="sm" />)}</div>}
         <div className="stack">
-          <NamePicker draft={draft} people={people} count={g.faces.length} busy={busy} focus onSave={save} />
+          <NamePicker draft={draft} people={people} count={full ? full.faces.length : tile.size} busy={busy || !full} focus onSave={save} />
           {g.size > 1 ? <a href="#/review/unknown">One of these isn't the same person? Check them one by one →</a>
             : <a href={`#/photo/${g.faces[0].photo_id}`}>See it in the photo →</a>}
         </div>
