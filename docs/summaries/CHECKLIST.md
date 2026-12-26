@@ -81,3 +81,4 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [ ] feed-scroll lane: social-style scroll feed replaces Help feed (option C); Help feed stays as questions-only focus mode
 - [ ] activity lane: activity log + Activity page + bell/unread count (migration 0036)
 - [ ] notify lane (after activity): Resend email digest + Web Push, gated on secrets; Neil sets RESEND_API_KEY, verifies domain, sets VAPID key
+- [ ] join lane: request-access form on the not-a-member page (verified email, name, relation) → Admin approve/decline; Invite family & friends link with referral code (migration 0038)
