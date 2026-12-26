@@ -1,6 +1,6 @@
 # Checklist: backlog
 
-_Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wave 1: A, B, D deployed; C in review; E (mobile compact, Neil request) building_
+_Updated: 2026-12-26 — main; photo interfaces + face shot live; next: triage backlog_
 
 ## Wave 1 (parallel lanes)
 - [x] A faces: #9 — deployed 0a637fc, migration 0011, Worker 72b01812, recollectd restarted (46 faces in 16 groups live)
@@ -55,4 +55,6 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [x] American spelling in UI + AI prompts (7b19b9d2)
 - [x] Auto re-read of out-of-date photos after 10 quiet min (migration 0034, Worker d5be64fb)
 - [x] Family section uses "Who are they to you?" + one-tap links (Worker b2abbc65)
-- [ ] Neil: create a fine-grained GitHub token (Issues: read/write on recollect) and `wrangler secret put GITHUB_TOKEN`
+- [x] Choose a person's face shot (migration 0035, Worker 743734e1); Neil confirmed it works
+- [ ] DEFERRED (Neil, 2026-12-26): GitHub token for "File as GitHub issue" — fine-grained, Issues read/write on recollect, then `wrangler secret put GITHUB_TOKEN`
+- [ ] Next session: triage open issues + ideas (handoff pause-2026-12-26-triage-backlog.md)
