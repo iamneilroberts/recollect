@@ -4,6 +4,7 @@ import { PhotoGrid } from "./Details";
 import { StationKeys } from "./Station";
 import { FeedbackAdmin, FeedbackLink } from "./Feedback";
 import { ThemeSetting } from "./Theme";
+import { InviteButton, JoinRequests } from "./Join";
 
 type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean; family_week: boolean };
 const NOTIFY: [keyof Prefs, string][] = [
@@ -49,6 +50,10 @@ export function Settings() {
   return (
     <main className="page">
       <h2>Settings</h2>
+      <section className="card">
+        <InviteButton />
+        <p className="sub">Send a link to someone in the family, or a friend. They ask to join, and an admin says yes.</p>
+      </section>
       <section className="card notify-list">
         <h3>Email me when…</h3>
         {n && !n.sending && <p className="sub">Email isn't turned on yet; your choices are saved for when it is.</p>}
@@ -202,6 +207,7 @@ export function Admin() {
       {error && <p className="error">{error}</p>}
       {ready && (
         <>
+          <JoinRequests people={people} onChange={load} />
           <FeedbackAdmin />
           <section className="card">
             <h3>People with access ({users.length})</h3>

@@ -1027,3 +1027,16 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
   .list.people .facecrop.med:empty { background:var(--line); } /* no cover photo yet */
   .list.people .sub { font-size:.85rem; }
 }
+
+/* Request to join (the not-a-member page) and "Invite family & friends" */
+.joinform { display:flex; flex-direction:column; gap:.8rem; margin:1rem 0; }
+.joinform label { display:flex; flex-direction:column; gap:.3rem; font-weight:600; }
+.joinform input, .joinform select, .joinform textarea { font:inherit; font-weight:normal; padding:.6rem; border:1px solid var(--line); border-radius:8px; background:var(--card, transparent); color:inherit; }
+.joinform input[readonly] { opacity:.7; }
+.joininvited { font-weight:600; }
+.invitebtn { display:inline-flex; align-items:center; gap:.4rem; font:inherit; padding:.45rem .9rem; border:1px solid var(--line); border-radius:999px; background:transparent; color:inherit; cursor:pointer; }
+.homeinvite { margin:.25rem 0 1rem; }
+.joinreq { padding:.6rem 0; border-top:1px solid var(--line); }
+.joinreq:first-of-type { border-top:0; }
+.joinreq p { margin:.2rem 0; overflow-wrap:anywhere; }
+.joinmsg { font-style:italic; }

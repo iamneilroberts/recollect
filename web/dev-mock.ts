@@ -346,6 +346,15 @@ export function mockApi(): Plugin {
     { email: "milo@example.com", role: "member", person_id: "sal", created_at: Date.now() - 5e8 },
   ];
   const notify = { share_request: true, question: true, new_photo_of_me: false, family_week: false };
+  // requests to join (lane join): two waiting for the admin card; the outsider's own request starts empty
+  const OUTSIDER = "bea@example.com";
+  const inviteCodes: Record<string, string> = { DemoInvite123: "milo@example.com", MyInvite1234: ME };
+  type Jr = { email: string; name: string; relation: string; detail: string | null; message: string | null; invited_by: string | null; status: string; created_at: number };
+  const joinReqs: Jr[] = [
+    { email: "otto.r@example.com", name: "Otto", relation: "Cousin", detail: "Kat's cousin from Ohio", message: "I have a box of slides from the lake house!", invited_by: "milo@example.com", status: "pending", created_at: Date.now() - 2 * 864e5 },
+    { email: "nell.b@example.com", name: "Nell", relation: "Friend", detail: null, message: null, invited_by: null, status: "pending", created_at: Date.now() - 3600e3 },
+  ];
+  let myJoin: Omit<Jr, "email" | "invited_by"> | null = null;
   const privacyOf = (id: string) => {
     const h = hid.get(id), s = sens.get(id);
     return { hidden: !!h, hidden_by: h?.by ?? null, hidden_at: h?.at ?? null, can_hide: !h, can_unhide: !!h, sensitive: !!s, sensitive_by: s?.by ?? null, sensitive_at: s?.at ?? null, can_clear_sensitive: !!s };
@@ -918,6 +927,40 @@ export function mockApi(): Plugin {
         }
         const path = url.pathname, m = req.method;
         let r: RegExpMatchArray | null;
+        // requests to join and invite links. /?as=outsider: signed in through Access but not on the family list, so only
+        // /api/join/* answers. Invite demo: /join?ref=DemoInvite123&as=outsider ("Invited by Sal").
+        const outsider = new URL(String(req.headers.referer ?? "http://x/"), "http://x").searchParams.get("as") === "outsider";
+        if (path === "/api/join/status" && m === "GET") return send(outsider ? { member: false, request: myJoin } : { member: true, request: null });
+        if (path === "/api/join/request" && m === "POST") {
+          if (!outsider) return send({ error: "already_member" }, 409);
+          if (myJoin?.status === "declined") return send({ error: "declined" }, 409);
+          const name = String(body.name ?? "").trim();
+          if (!name || name.length > 80 || !body.relation) return send({ error: "invalid body" }, 400);
+          myJoin = { name, relation: body.relation, detail: body.detail || null, message: body.message || null, status: "pending", created_at: myJoin?.created_at ?? Date.now() };
+          const jr = joinReqs.find((x) => x.email === OUTSIDER), inv = inviteCodes[body.ref] ?? null;
+          const row = { email: OUTSIDER, ...myJoin, invited_by: inv ?? jr?.invited_by ?? null };
+          if (jr) Object.assign(jr, row); else joinReqs.push(row);
+          return send({ ok: true });
+        }
+        if ((r = path.match(/^\/api\/join\/ref\/([\w-]+)$/)) && m === "GET") {
+          const inv = inviteCodes[r[1]], u = users.find((x) => x.email === inv);
+          return send(u ? { known: true, name: people.find((x) => x.id === u.person_id)?.display_name ?? null } : { known: false, name: null });
+        }
+        if (outsider && path.startsWith("/api/")) return send({ error: "not_a_member", email: OUTSIDER }, 403);
+        if (path === "/api/invite" && m === "GET") return send({ code: "MyInvite1234", url: `${url.protocol}//${req.headers.host}/join?ref=MyInvite1234` });
+        if (path === "/api/admin/join-requests" && m === "GET")
+          return send({ requests: joinReqs.filter((x) => x.status === "pending").map((x) => ({ ...x, inviter_name: (() => { const u = users.find((y) => y.email === x.invited_by); return people.find((p) => p.id === u?.person_id)?.display_name ?? null; })() })) });
+        if ((r = path.match(/^\/api\/admin\/join-requests\/([^/]+)\/(approve|decline)$/)) && m === "POST") {
+          const jr = joinReqs.find((x) => x.email === decodeURIComponent(r![1]) && x.status === "pending");
+          if (!jr) return send({ error: "not found" }, 404);
+          if (r[2] === "approve") {
+            if (body.person_id && users.some((u) => u.person_id === body.person_id)) return send({ error: "person already linked to another account" }, 409);
+            users.push({ email: jr.email, role: "member", person_id: body.person_id ?? null, created_at: Date.now() });
+          }
+          jr.status = r[2] === "approve" ? "approved" : "declined";
+          if (jr.email === OUTSIDER && myJoin) myJoin.status = jr.status === "declined" ? "declined" : myJoin.status;
+          return send({ ok: true });
+        }
         advanceScanner();
         if (path === "/api/scanner" && m === "GET") return send({ station, commands: scanCmds.slice(-5).reverse() });
         if (path === "/api/scanner/commands" && m === "POST") {
