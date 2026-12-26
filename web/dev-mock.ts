@@ -221,8 +221,8 @@ export function mockApi(): Plugin {
     applyAI(p, "category", "candid people", ["Two or more people, not posed"]);
     applyAI(p, "caption", recheck ? `People together at home, about ${p.year ?? 1990}` : `A family moment, ${p.year ?? 1990}`);
     applyAI(p, "description", "Indoors with warm light. Two people sit on a patterned couch; a lamp and framed pictures are behind them.");
-    applyAI(p, "date_earliest", `${y}-01-01`, ["Print border and colour cast fit the era"]);
-    applyAI(p, "date_latest", `${y2}-12-31`, ["Print border and colour cast fit the era"]);
+    applyAI(p, "date_earliest", `${y}-01-01`, ["Print border and color cast fit the era"]);
+    applyAI(p, "date_latest", `${y2}-12-31`, ["Print border and color cast fit the era"]);
     applyAI(p, "setting", "indoor");
     applyAI(p, "tags", ["couch", "lamp", "family"]);
     p.enrich_status = "done"; p.enriched_at = Date.now(); p.stale = false; p.enrichAt = undefined;

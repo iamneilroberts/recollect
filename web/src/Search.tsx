@@ -165,7 +165,7 @@ export function useSearch({ browse = false } = {}) {
           )}
           {pop && (
             <section className="scolours" aria-labelledby={`${listId}-c`}>
-              <h2 id={`${listId}-c`}>Or search by main colour</h2>
+              <h2 id={`${listId}-c`}>Or search by main color</h2>
               <div className="sw">
                 {COLOURS.map(([c, label, bg]) => (
                   <button key={c} type="button" aria-pressed={colour === c} disabled={nColour?.[c] === 0 && colour !== c} onClick={() => pickColour(c)}>
