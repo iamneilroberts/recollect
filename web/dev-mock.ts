@@ -139,7 +139,7 @@ export function mockApi(): Plugin {
     };
   };
   type Cm = { id: string; photo: string; author: string; author_name: string | null; text: string; created_at: number; noted: boolean };
-  const EMOJIS = ["❤️", "😂", "😍", "😢", "👍"];
+  const EMOJIS = ["❤️", "😂", "😮", "😢", "👍", "🙏"]; // as comments.ts
   let cn = 2;
   const comments: Cm[] = [
     { id: "c1", photo: "p1", author: "milo@example.com", author_name: "Milo", text: "I remember this couch! Grandma never let us eat on it.", created_at: Date.now() - 86400000 * 2, noted: false },
@@ -894,6 +894,42 @@ export function mockApi(): Plugin {
     addPhoto("unsorted", 1100, 800, false, 0, 1980 + photos.length);
     who.forEach((pid, i) => addFace(photos[photos.length - 1].id, (i + 1) / (who.length + 1), 0.4, 0.22, "confirmed", pid));
   }
+  // the scroll feed (#/feed): photos of "me" (the linked person, else Otto), close family, faces to name, no date, a
+  // sensitive one, and comments and reactions to show (fictional people)
+  {
+    const add = (year: number | null, who: [string | null, string][], caption?: string, w = 1100, h = 800) => {
+      addPhoto("unsorted", w, h, false, 0, year);
+      const id = photos[photos.length - 1].id;
+      who.forEach(([pid, st], i) => addFace(id, (i + 1) / (who.length + 1), 0.42, 0.22, st, pid, st === "suggested" ? basis(1994, 28) : null));
+      if (year) { put(id, "date_earliest", `${year}-01-01`); put(id, "date_latest", `${year}-12-31`); }
+      if (caption) put(id, "caption", caption);
+      return id;
+    };
+    const ago = (h: number) => Date.now() - h * 3600_000;
+    const s1 = add(1995, [["otto", "confirmed"], ["sal", "confirmed"]], "Otto and Sal on the dock at Lake Morton");
+    const s2 = add(null, [["otto", "confirmed"]], "Otto in a cap and gown", 800, 1100);
+    const s3 = add(1997, [["otto", "confirmed"], ["sal", "suggested"]], "Building a sandcastle");
+    add(1988, [["otto", "suggested"], [null, "unknown"]], "Two friends by a red car");
+    const s5 = add(2001, [["sal", "confirmed"], [null, "unknown"]], "Sal's first day of school");
+    const s6 = add(1999, [["otto", "confirmed"]]);
+    sens.set(s6, { by: "kat@example.com", at: ago(30) });
+    const s7 = add(1979, [["kat", "confirmed"], ["ruby", "confirmed"]], "Kat and Ruby at the county fair");
+    for (let i = 0; i < 8; i++) add(i % 3 ? 1956 + i * 4 : null, i % 2 ? [[null, "unknown"]] : []);
+    comments.push(
+      { id: "c90", photo: s1, author: "milo@example.com", author_name: "Milo", text: "That old dock is still there!", created_at: ago(50), noted: false },
+      { id: "c91", photo: s1, author: "kat@example.com", author_name: "Kat", text: "Sal was so little here.", created_at: ago(26), noted: false },
+      { id: "c92", photo: s1, author: "nell@example.com", author_name: "Nell", text: "I want this one framed 😍", created_at: ago(3), noted: false },
+      { id: "c93", photo: s5, author: "kat@example.com", author_name: "Kat", text: "Look at that backpack.", created_at: ago(8), noted: false },
+      { id: "c94", photo: s7, author: "bea@example.com", author_name: "Bea", text: "Ruby won a ribbon for her pie that year.", created_at: ago(72), noted: false },
+    );
+    reactions.push(
+      { photo: s1, emoji: "❤️", who: "milo@example.com", name: "Milo" }, { photo: s1, emoji: "❤️", who: "kat@example.com", name: "Kat" },
+      { photo: s1, emoji: "😢", who: "nell@example.com", name: "Nell" }, { photo: s2, emoji: "🙏", who: "kat@example.com", name: "Kat" },
+      { photo: s3, emoji: "😂", who: "milo@example.com", name: "Milo" }, { photo: s7, emoji: "❤️", who: ME, name: "Neil" }, { photo: s7, emoji: "😮", who: "bea@example.com", name: "Bea" },
+    );
+  }
+  const scrollSeen = new Map<string, number>(); // photo id -> when the dev user scrolled past it
+  const scrollSnaps = new Map<string, string[]>(); // a scroll's ranked photo ids, by its cursor key
 
   return {
     name: "recollect-dev-mock",
@@ -1077,6 +1113,63 @@ export function mockApi(): Plugin {
           for (const it of go) { for (const a of it.made) a.status = "superseded"; for (const [a, st, pend] of it.old) { a.status = st; a.pending = pend; } }
           return send({ undone: go.length, skipped: sh.items.length - go.length });
         }
+        // ---- the scroll feed (#/feed): the Worker's ranking (scroll.ts), simplified; a cursor is "<scroll>:<offset>" ----
+        if (path === "/api/scroll/seen" && m === "POST") {
+          if (!Array.isArray(body.photo_ids) || !body.photo_ids.length || body.photo_ids.length > 50) return send({ error: "invalid body" }, 400);
+          for (const id of body.photo_ids) scrollSeen.set(id, Date.now());
+          return send({ ok: true });
+        }
+        if (path === "/api/scroll" && m === "GET") {
+          const meP = myPerson ?? "otto"; // the dev user is not linked to a person: rank as Otto
+          const near = (x: string) => {
+            const out = new Set<string>();
+            for (const l of links) {
+              if (l.kind === "spouse" && (l.a === x || l.b === x)) out.add(l.a === x ? l.b : l.a);
+              if (l.kind === "parent" && l.a === x) out.add(l.b);
+              if (l.kind === "parent" && l.b === x) { out.add(l.a); for (const s of links) if (s.kind === "parent" && s.a === l.a) out.add(s.b); }
+            }
+            out.delete(x);
+            return out;
+          };
+          const close = near(meP), wider = new Set([...close].flatMap((c) => [...near(c)]).filter((x) => x !== meP && !close.has(x)));
+          const cur = url.searchParams.get("cursor");
+          let key: string, at = 0;
+          if (cur) { [key] = cur.split(":"); at = Number(cur.split(":")[1]); if (!scrollSnaps.has(key)) return send({ error: "bad cursor" }, 400); }
+          else {
+            const tier = (p: P) => {
+              const ps = faces.filter((f) => f.photo_id === p.id && f.status === "confirmed").map((f) => f.person_id!);
+              return ps.includes(meP) ? 3 : ps.some((x) => close.has(x)) ? 2 : ps.some((x) => wider.has(x)) ? 1 : 0;
+            };
+            const score = (p: P) => {
+              const t = tier(p), help = sens.has(p.id) ? 0 : (counts(p).unidentified_count > 0 ? 1 : 0) + (dateLabel(p) ? 0 : 1);
+              const busy = Math.min(10, comments.filter((c) => c.photo === p.id).length + reactions.filter((x) => x.photo === p.id).length) * 3;
+              return t * 100 + busy + help * (t ? 10 : 20);
+            };
+            key = `s${scrollSnaps.size + 1}`;
+            scrollSnaps.set(key, fronts().filter((p) => !((scrollSeen.get(p.id) ?? 0) > Date.now() - 3 * 86_400_000))
+              .map((p) => [p, score(p)] as const).sort((a, b) => b[1] - a[1] || a[0].id.localeCompare(b[0].id)).map(([p]) => p.id));
+          }
+          const snap = scrollSnaps.get(key)!;
+          const skipped = (k: string) => (skips.get(k) ?? 0) > Date.now();
+          const card = (p: P) => {
+            const fs = faces.filter((f) => f.photo_id === p.id), x = pub(p);
+            const crop = (f: Fc) => ({ face_id: f.id, photo_id: p.id, copies_v: p.copies_v, rotation: p.rotation, x: f.x, y: f.y, w: f.w, h: f.h });
+            const sg = fs.filter((f) => f.status === "suggested" && !skipped(`face:${f.id}`)).sort((a, b) => (b.match_score ?? 0) - (a.match_score ?? 0))[0];
+            const uk = fs.find((f) => f.status === "unknown" && !f.manual && !skipped(`face:${f.id}`));
+            const cs = comments.filter((c) => c.photo === p.id).sort((a, b) => b.created_at - a.created_at);
+            const rs = reactions.filter((y) => y.photo === p.id);
+            return {
+              id: p.id, copies_v: p.copies_v, rotation: p.rotation, width: x.width, height: x.height, caption: x.caption, date_label: x.date_label, sensitive: sens.has(p.id),
+              people: [...new Map(fs.filter((f) => f.status === "confirmed").sort((a, b) => a.x - b.x).map((f) => [f.person_id!, { id: f.person_id!, name: pname(f.person_id) }])).values()],
+              reactions: EMOJIS.map((e) => ({ emoji: e, count: rs.filter((y) => y.emoji === e).length, mine: rs.some((y) => y.emoji === e && y.who === ME) })).filter((y) => y.count),
+              comments: { count: cs.length, newest: cs[0] ? { author_name: cs[0].author_name ?? cs[0].author.split("@")[0], text: cs[0].text, created_at: cs[0].created_at, mine: cs[0].author === ME } : null },
+              question: sens.has(p.id) ? null : sg ? { kind: "face", face: crop(sg), person: { id: sg.person_id, name: pname(sg.person_id) } }
+                : !dateLabel(p) && !skipped(`date:${p.id}`) ? { kind: "date" } : uk ? { kind: "who", face: crop(uk) } : null,
+            };
+          };
+          const page = snap.slice(at, at + 10).map((id) => photos.find((p) => p.id === id)!).filter((p) => p && fronts().includes(p));
+          return send({ photos: page.map(card), next: at + 10 < snap.length ? `${key}:${at + 10}` : null, emojis: EMOJIS });
+        }
         // ---- family extras: pets, family tree, comments, voice review ----
         if (path === "/api/pets" && m === "GET") return send({ pets: pets.map(petOut) });
         if (path === "/api/pets" && m === "POST") {
@@ -1174,7 +1267,8 @@ export function mockApi(): Plugin {
           if (!EMOJIS.includes(body.emoji)) return send({ error: "invalid body" }, 400);
           const i = reactions.findIndex((x) => x.photo === p.id && x.emoji === body.emoji && x.who === ME);
           if (i >= 0) reactions.splice(i, 1); else reactions.push({ photo: p.id, emoji: body.emoji, who: ME, name: "Neil" });
-          return send({ reactions: reactions.filter((x) => x.photo === p.id).length });
+          const rs = reactions.filter((x) => x.photo === p.id);
+          return send({ reactions: EMOJIS.map((e) => ({ emoji: e, list: rs.filter((x) => x.emoji === e) })).filter((x) => x.list.length).map((x) => ({ emoji: x.emoji, count: x.list.length, mine: x.list.some((y) => y.who === ME), names: x.list.map((y) => y.name) })) });
         }
         if (path === "/api/voice-review" && m === "GET") {
           const b = url.searchParams.get("batch");

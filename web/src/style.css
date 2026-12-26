@@ -1027,3 +1027,45 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
   .list.people .facecrop.med:empty { background:var(--line); } /* no cover photo yet */
   .list.people .sub { font-size:.85rem; }
 }
+
+/* the scroll feed (#/feed, web/src/Scroll.tsx) and its card on Home */
+a.sccard { display:flex; align-items:center; gap:.8rem; text-decoration:none; color:var(--fg); border:2px solid var(--primary); }
+a.sccard strong { display:block; font-size:1.15rem; }
+a.sccard .sub { display:block; margin:.15rem 0 0; }
+.sccard .sc-icon { font-size:1.8rem; }
+.sccard .sc-go { margin-left:auto; font-size:2rem; color:var(--primary); }
+.scroll { max-width:36rem; }
+.sc-top { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
+.sc-card { margin:1rem -1rem 1.75rem; padding-bottom:1rem; border-bottom:1px solid var(--line); }
+.sc-card > :not(.sc-photo) { margin-left:1rem; margin-right:1rem; }
+.sc-people { margin-bottom:.5rem; }
+.sc-photo { position:relative; margin:0 auto; overflow:hidden; background:var(--card); cursor:pointer; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.sc-photo img { position:absolute; top:50%; left:50%; object-fit:contain; display:block; }
+.sc-photo .sens-label { font-size:.95rem; inset:auto 1rem 1rem 1rem; padding:.4rem; }
+.sc-burst { position:absolute; top:50%; left:50%; font-size:6rem; pointer-events:none; animation:sc-burst .8s ease-out forwards; }
+@keyframes sc-burst { 0% { transform:translate(-50%,-50%) scale(.3); opacity:0; } 25% { transform:translate(-50%,-50%) scale(1.1); opacity:1; } 100% { transform:translate(-50%,-50%) scale(1); opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .sc-burst { animation-duration:1.2s; animation-timing-function:steps(2); } }
+.sc-emojis { display:flex; gap:.3rem; margin-top:.5rem; flex-wrap:wrap; }
+.sc-emo { flex:1 1 0; min-width:2.9rem; min-height:3rem; display:inline-flex; align-items:center; justify-content:center; gap:.25rem; font:inherit; font-size:1.5rem; line-height:1; border:1px solid var(--line); border-radius:999px; background:none; color:var(--fg); cursor:pointer; padding:.2rem .3rem; }
+.sc-emo b { font-size:.95rem; }
+.sc-emo.on { background:var(--card); border:2px solid var(--primary); }
+.sc-cap { margin:.6rem 0 .2rem; }
+.sc-cap .sub { margin:0; }
+.sc-ask { background:var(--card); border-radius:10px; padding:.75rem; margin-top:.6rem; }
+.sc-ask .fq { margin:0; }
+.sc-ask .sub { margin:.15rem 0 .5rem; }
+.sc-ask .chips { margin-top:.5rem; }
+.sc-q { display:flex; gap:.75rem; align-items:center; }
+.sc-thanks { margin-top:.6rem; padding:.6rem .75rem; border-radius:10px; background:var(--card); color:var(--ok); font-weight:600; }
+.sc-talk { margin-top:.5rem; }
+.sc-com { margin:.3rem 0; }
+.sc-all { display:block; padding:.2rem 0; }
+.sc-add { display:flex; gap:.5rem; align-items:center; margin-top:.4rem; }
+.sc-add input { margin:0; flex:1; }
+.sc-add .big { flex:none; }
+.sc-extra h3 { margin-top:0; }
+.sc-extra .hstrip { margin-bottom:.5rem; }
+.sc-loading { text-align:center; }
+.sc-end { text-align:center; }
+.sc-end .row { justify-content:center; }
+@media (min-width:700px) { .sc-card { margin-left:0; margin-right:0; } .sc-photo { border-radius:8px; } }
