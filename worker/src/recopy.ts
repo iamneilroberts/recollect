@@ -36,6 +36,9 @@ recopyApi.get("/batches/:id/recopy", async (c) => {
   return c.json(await progress(c.env.DB, c.req.param("id")));
 });
 
+/** Whether stage 0 treats a photo as a Z300 scan, from where ingest got the file (see the note in the recopy route). */
+export const fromScanner = (upSource: string | null, sourceName: string) => (upSource !== null ? upSource !== "phone" : sourceName.startsWith("scan-"));
+
 recopyApi.post("/batches/:id/recopy", async (c) => {
   const db = c.env.DB, id = c.req.param("id");
   if (!(await db.prepare("SELECT 1 FROM batches WHERE id = ?").bind(id).first())) return c.json({ error: "not found" }, 404);
@@ -50,7 +53,7 @@ recopyApi.post("/batches/:id/recopy", async (c) => {
     // where the file came from, as ingest decided it (remote.py, daemon.py): an upload keeps the Z300 colour fix unless
     // it is a phone capture (a key upload from the Windows Z300 station keeps it); a homelab file only if it is the
     // scan loop's scan-*. Stage 0 then applies it only where the new kind uses it.
-    const scanner = p.up_source !== null ? p.up_source !== "phone" : p.source_name.startsWith("scan-");
+    const scanner = fromScanner(p.up_source, p.source_name);
     const payload = { recopy_of: p.id, batch_id: id, ext: p.ext, media: p.media, scanner, ...(p.quad ? { quad: JSON.parse(p.quad) } : {}) };
     // a second tap (or two at once) never queues a photo twice
     return db.prepare(

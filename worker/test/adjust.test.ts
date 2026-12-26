@@ -160,7 +160,11 @@ describe("crop guard", () => {
     const a = (await (await edit(ADMIN, p, { crop: { x: 0.5, y: 0, w: 0.5, h: 1 } })).json()) as any;
     expect(a.id).toBeTruthy();
     expect((await get(ADMIN, `/api/photos/${p}/edits`)).crop_guard).toBe(false);
-    expect((await revert(KAT, p, a.id)).status).toBe(400); // nor by going back to an admin's crop
+    // the admin's crop is in place: Kat may change the colors under it, not move it to cut her out
+    expect((await edit(KAT, p, { adjust: { warmth: 20 }, crop: { x: 0.5, y: 0, w: 0.5, h: 1 } })).status).toBe(200);
+    expect((await edit(KAT, p, { adjust: { warmth: 20 }, crop: { x: 0.4, y: 0, w: 0.6, h: 1 } })).status).toBe(400);
+    await revert(ADMIN, p, null);
+    expect((await revert(KAT, p, a.id)).status).toBe(400); // nor bring back an admin's crop that is no longer in place
   });
 });
 
@@ -286,11 +290,62 @@ describe("edited copies", () => {
     await E.BUCKET.put(`plain/web/${p}.webp`, "pw");
     await E.BUCKET.put(`plain/thumb/${p}.webp`, "pt");
     expect((await req(ADMIN, `/api/photos/${p}/restore/undo`, {})).status).toBe(200);
-    expect((await photoRow(p)).edit_key).toBeNull();
-    expect((await get(SAL, `/api/photos/${p}/edits`)).bake).toBe("baking");
+    expect(await photoRow(p)).toMatchObject({ edit_key: null, edit_want: null });
+    expect((await get(SAL, `/api/photos/${p}/edits`)).bake).toBeNull(); // Sal can't edit it: no job from Sal's look
+    expect((await get(KAT, `/api/photos/${p}/edits`)).bake).toBe("baking");
     const again = JSON.parse((await E.DB.prepare("SELECT payload FROM jobs WHERE status = 'queued'").first()).payload);
     expect(again.key).not.toBe(pl.key);
     expect(again.restore).toBeUndefined();
+  });
+});
+
+describe("the base is made like the gallery copy", () => {
+  it("the job says how the gallery copy was made, and a change to that makes new copies", async () => {
+    const p = await mkPhoto();
+    await E.DB.prepare("UPDATE photos SET media = 'digital' WHERE id = ?").bind(p).run();
+    await edit(KAT, p, { adjust: { warmth: -20 } });
+    const pl = JSON.parse((await E.DB.prepare("SELECT payload FROM jobs").first()).payload);
+    expect(pl).toMatchObject({ media: "digital", scanner: false });
+    expect(pl.quad).toBeUndefined();
+    await homelab();
+    expect((await get(KAT, `/api/photos/${p}/edits`)).bake).toBe("ready");
+    // the batch is redone as negatives (recopy): the edited copies came from the other kind
+    await E.DB.prepare("UPDATE photos SET media = 'negative' WHERE id = ?").bind(p).run();
+    expect((await get(KAT, `/api/photos/${p}/edits`)).bake).toBe("baking");
+    const again = JSON.parse((await E.DB.prepare("SELECT payload FROM jobs WHERE status = 'queued'").first()).payload);
+    expect(again.media).toBe("negative");
+    expect(again.key).not.toBe(pl.key);
+  });
+});
+
+describe("jobs", () => {
+  it("only someone who may edit makes a photo queue a job", async () => {
+    const p = await mkPhoto();
+    await edit(ADMIN, p, { adjust: { warmth: -20 } });
+    await E.DB.prepare("DELETE FROM jobs").run();
+    await E.DB.prepare("UPDATE photos SET edit_want = NULL").run();
+    expect((await get(SAL, `/api/photos/${p}/edits`)).bake).toBeNull(); // Sal is not in the photo
+    expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs").first("n")).toBe(0);
+    expect((await get(KAT, `/api/photos/${p}/edits`)).bake).toBe("baking");
+    expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs").first("n")).toBe(1);
+  });
+
+  it("a job the homelab dropped because a newer edit replaced it does not hold that version back", async () => {
+    const p = await mkPhoto();
+    const a = (await (await edit(KAT, p, { adjust: { warmth: -20 } })).json()) as any;
+    const job = ((await (await agentPost("/agent/jobs/next", { kinds: ["edit"] })).json()) as any).job;
+    await edit(KAT, p, { adjust: { warmth: 30 } });
+    await agentPost(`/agent/jobs/${job.id}/fail`, { claim_token: job.claim_token, error: "a newer edit replaced it", retry: false }); // edit.py REPLACED
+    expect(((await (await revert(KAT, p, a.id)).json()) as any).bake).toBe("baking");
+    expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'queued' AND json_extract(payload, '$.key') = ?").bind(job.payload.key).first("n")).toBe(1);
+  });
+
+  it("refuses an upload over 40 MB", async () => {
+    const p = await mkPhoto();
+    await edit(KAT, p, { adjust: { warmth: -20 } });
+    const { key: k } = JSON.parse((await E.DB.prepare("SELECT payload FROM jobs").first()).payload);
+    const r = await call(`/agent/edits/${p}/${k}/web`, { method: "PUT", headers: { ...(await agent()), "Content-Type": "image/webp", "Content-Length": String(41 * 1024 * 1024) }, body: "x" });
+    expect(r.status).toBe(413);
   });
 });
 

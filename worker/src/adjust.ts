@@ -10,6 +10,7 @@ import { logActivity } from "./activity";
 import type { HEnv } from "./batches";
 import { audit, checkEgress } from "./egress";
 import { canSee, frontFlags } from "./privacy";
+import { fromScanner } from "./recopy";
 import { captureOf } from "./restore";
 import { newId } from "./ulid";
 import { photoMeta } from "./viewing";
@@ -23,7 +24,8 @@ const BASES = ["enhanced", "original"];
 const MIN_CROP = 0.02;
 export const EDITS_PER_HOUR = 20; // per person per photo, saves and reverts together: each can start a homelab job
 const HOUR = 3_600_000;
-const REPLACED = "a newer edit replaced it";
+const REPLACED = "a newer edit replaced it"; // the homelab fails a replaced job with these same words (recollectd/edit.py REPLACED)
+const MAX_UPLOAD = 40 * 1024 * 1024;
 const SETTING = "adjust_by_people";
 const byPeople = async (db: D1Database) => (await db.prepare("SELECT value FROM settings WHERE key = ?").bind(SETTING).first<string>("value")) === "1";
 const PARTS: Record<string, [string, string]> = { full: ["full.jpg", "image/jpeg"], web: ["web.webp", "image/webp"], thumb: ["thumb.webp", "image/webp"] };
@@ -59,14 +61,15 @@ export function cleanParams(p: unknown): { params: Params } | { error: string } 
   return { params: out };
 }
 
-type Photo = { id: string; ext: string; restoration_id: string | null; edit_key: string | null; edit_want: string | null; copies_v: number };
+type Photo = { id: string; ext: string; restoration_id: string | null; edit_key: string | null; edit_want: string | null; copies_v: number; media: string | null; source_name: string };
+const PHOTO = "id, ext, restoration_id, edit_key, edit_want, copies_v, media, source_name";
 type EditRow = { id: string; kind: string; params: string | null; base: string; reverts_to: string | null; created_by: string; created_at: number };
 
 /** Whether this user may edit the photo: 'ok', or why not (404 unknown, 409 a photo that can't be edited, 403 not theirs). */
 async function access(db: D1Database, id: string, email: string, role: string): Promise<{ photo: Photo } | { status: 403 | 404 | 409; error: string }> {
   const p = ID_RE.test(id)
     ? await db.prepare(
-      `SELECT id, ext, restoration_id, edit_key, edit_want, copies_v, discarded, back_of, hidden_at, sensitive_at FROM photos WHERE id = ? AND status = 'ready'`,
+      `SELECT ${PHOTO}, discarded, back_of, hidden_at, sensitive_at FROM photos WHERE id = ? AND status = 'ready'`,
     ).bind(id).first<Photo & { discarded: number; back_of: string | null; hidden_at: number | null; sensitive_at: number | null }>()
     : null;
   if (!p) return { status: 404, error: "not found" };
@@ -85,9 +88,19 @@ async function access(db: D1Database, id: string, email: string, role: string): 
 const current = (db: D1Database, photoId: string) =>
   db.prepare("SELECT * FROM photo_edits WHERE photo_id = ? ORDER BY created_at DESC, id DESC LIMIT 1").bind(photoId).first<EditRow>();
 
-/** The key of the copies an edit needs: what they are made from (base, the kept restoration when on the enhanced copy, params). */
-async function renderKey(p: Photo, e: EditRow) {
-  const src = JSON.stringify({ v: 1, base: e.base, restoration: e.base === "enhanced" ? p.restoration_id : null, params: JSON.parse(e.params!) });
+/** How stage 0 made the photo's gallery copy (recollectd stage0.gallery_copy): the edit's base is made the same way. */
+async function made(db: D1Database, p: Photo) {
+  const up = await db.prepare(
+    `SELECT (SELECT COALESCE(source, '') FROM uploads WHERE photo_id = ?1 LIMIT 1) AS src,
+            (SELECT quad FROM uploads WHERE photo_id = ?1 AND source = 'phone' LIMIT 1) AS quad`,
+  ).bind(p.id).first<{ src: string | null; quad: string | null }>();
+  return { media: p.media ?? "print", scanner: fromScanner(up?.src ?? null, p.source_name), ...(up?.quad ? { quad: JSON.parse(up.quad) } : {}) };
+}
+
+/** The key of the copies an edit needs: everything they are made from (how the gallery copy is made, the base, the
+ *  kept restoration when on the enhanced copy, the params), so a change to any of them makes new copies. */
+async function renderKey(p: Photo, e: EditRow, how: Awaited<ReturnType<typeof made>>) {
+  const src = JSON.stringify({ v: 2, ...how, base: e.base, restoration: e.base === "enhanced" ? p.restoration_id : null, params: JSON.parse(e.params!) });
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(src));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 20);
 }
@@ -100,7 +113,8 @@ async function renderKey(p: Photo, e: EditRow) {
 async function settle(env: HEnv["Bindings"], p: Photo): Promise<"ready" | "baking" | "failed" | null> {
   const db = env.DB;
   const e = await current(db, p.id);
-  const key = e?.params ? await renderKey(p, e) : null;
+  const how = await made(db, p);
+  const key = e?.params ? await renderKey(p, e, how) : null;
   const show = async (k: string | null, want: string | null) => {
     if (p.edit_key === k && p.edit_want === want) return;
     await db.batch([
@@ -127,7 +141,7 @@ async function settle(env: HEnv["Bindings"], p: Photo): Promise<"ready" | "bakin
     : null;
   const now = Date.now();
   await db.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'edit', 'queued', ?, ?, ?)").bind(newId(now), JSON.stringify({
-    edit_id: e!.id, photo_id: p.id, ext: p.ext, key, base: e!.base, ...params,
+    edit_id: e!.id, photo_id: p.id, ext: p.ext, key, base: e!.base, ...how, ...params,
     ...(restore ? { restore: JSON.parse(restore) } : {}), ...(await captureOf(db, p.id)),
   }), now, now).run();
   return "baking";
@@ -152,8 +166,9 @@ adjustApi.get("/photos/:id/edits", async (c) => {
   const db = c.env.DB;
   const a = await access(db, c.req.param("id"), c.get("email"), c.get("role"));
   if ("status" in a && a.status === 404) return c.json({ error: "not found" }, 404);
-  const p = "photo" in a ? a.photo : await db.prepare("SELECT id, ext, restoration_id, edit_key, edit_want, copies_v FROM photos WHERE id = ?").bind(c.req.param("id")).first<Photo>();
-  const bake = await settle(c.env, p!);
+  const p = "photo" in a ? a.photo : await db.prepare(`SELECT ${PHOTO} FROM photos WHERE id = ?`).bind(c.req.param("id")).first<Photo>();
+  // only someone who may edit makes the photo catch up (and so maybe queue a homelab job); others see where it is
+  const bake = "photo" in a ? await settle(c.env, p!) : p!.edit_key ? "ready" : p!.edit_want ? "baking" : null;
   const fresh = await db.prepare("SELECT copies_v, edit_key FROM photos WHERE id = ?").bind(p!.id).first<{ copies_v: number; edit_key: string | null }>();
   const { results } = await db.prepare(
     `SELECT e.*, COALESCE(pe.display_name, substr(e.created_by, 1, instr(e.created_by, '@') - 1)) AS name FROM photo_edits e
@@ -182,7 +197,10 @@ const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).
 async function save(c: any, row: { kind: "edit" | "revert"; params: Params | null; base: string; reverts_to: string | null }, p: Photo) {
   const db = c.env.DB as D1Database, email = c.get("email") as string;
   // a member may not crop someone out of a photo; admins crop freely
-  if (row.params?.crop && c.get("role") !== "admin") {
+  // the crop in place now (an admin's, say) may stay while a member changes the colors
+  const now0 = await current(db, p.id);
+  const same = !!row.params?.crop && JSON.stringify(row.params.crop) === JSON.stringify(now0?.params ? JSON.parse(now0.params).crop : null);
+  if (row.params?.crop && c.get("role") !== "admin" && !same) {
     const cut = cutFaces(await confirmedFaces(db, p.id), row.params.crop);
     if (cut.length) return c.json({ error: `This crop would cut out ${and([...new Set(cut.map((f) => f.name))])}. Ask an admin if it should.` }, 400);
   }
@@ -270,6 +288,7 @@ adjustAgent.put("/edits/:id/:key/:part", async (c) => {
   if (want !== key) return c.json({ error: "this edit was replaced" }, 409);
   const len = Number(c.req.header("Content-Length"));
   if (!Number.isInteger(len) || len <= 0 || !c.req.raw.body) return c.json({ error: "Content-Length required" }, 411);
+  if (len > MAX_UPLOAD) return c.json({ error: `at most ${MAX_UPLOAD} bytes` }, 413);
   const { readable, writable } = new FixedLengthStream(len);
   const pipe = c.req.raw.body.pipeTo(writable);
   await c.env.BUCKET.put(partKey(id, key, part), readable, { httpMetadata: { contentType: PARTS[part][1] } });

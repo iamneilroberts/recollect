@@ -125,6 +125,56 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+@dataclass
+class GalleryCopy:
+    width: int            # the original, upright and 8-bit
+    height: int
+    dpi: int | None
+    plain: Image.Image    # cut out like the gallery copy (print, slide mount or phone corners), negatives inverted
+    copy: Image.Image     # the gallery copy: plain plus the automatic fixes (digital: plain)
+    enhance: dict | None  # how copy was made from plain
+    rotation: int         # clockwise degrees that make it upright (auto; 0 for digital or when not asked)
+
+
+def gallery_copy(im: Image.Image, ext: str, media: str = "print", scanner: bool = True, quad: list[float] | None = None,
+                 name: str = "", detect: bool = True) -> GalleryCopy:
+    """The gallery copy of an opened original, as each media kind makes it. Shared by prepare and the photo edits
+    (edit.py), so an edit's base has exactly the gallery copy's pixels and frame. The original is only read."""
+    digital = media == "digital"
+    # a camera's turn flag: the copies are made upright (libheif already turned a HEIC)
+    if (digital or not scanner) and ext != "heic":
+        im = ImageOps.exif_transpose(im)
+    im = to_8bit(im)  # 16-bit scans are scaled, not clipped (every media kind)
+    dpi = None if digital else _dpi(im)
+    w, h = im.size
+    if quad:
+        cropped = flatten(im, quad)
+        if media == "slide":
+            cropped = crop_slide(cropped)
+    elif media in ("print", "document"):
+        cropped = crop_to_print(im, dpi)
+    elif media == "slide":
+        cropped = crop_slide(im)
+    else:
+        cropped = im
+    neg = None
+    if media in ("negative", "negative_bw"):
+        cropped, neg = invert_negative(cropped, color=media == "negative")
+    rotation = 0 if digital or not detect else detect_rotation(cropped)  # before enhancement, on the plain crop
+    params = None
+    copy_src = cropped
+    if not digital:  # a digital photo is shown as the camera made it
+        try:
+            copy_src, params = enhance(cropped, scanner=scanner and media in ("print", "document"))
+        except Exception as e:  # enhancement must never block an upload
+            log.warning("%s: enhancement failed (%s); plain copies", name, e)
+    if neg:
+        params = {**(params or {}), **neg}
+    if quad:
+        params = {**(params or {}), "quad": quad}
+    return GalleryCopy(w, h, dpi, cropped, copy_src, params, rotation)
+
+
 def prepare(src: Path, work_root: Path, media: str = "print", scanner: bool = True,
             quad: list[float] | None = None) -> Prepared:
     """Raises on undecodable input (caller moves it to rejected/), and media.ToolMissing when a needed program is
@@ -142,38 +192,9 @@ def prepare(src: Path, work_root: Path, media: str = "print", scanner: bool = Tr
         facts = camera_facts(im)
         if not digital:  # a scan's dates are the scanner's; a position is kept anyway, so it never leaves the vault
             facts = {k: v for k, v in facts.items() if k.startswith("gps_")} or None
-        # a camera's turn flag: the copies are made upright (libheif already turned a HEIC)
-        if (digital or not scanner) and ext != "heic":
-            im = ImageOps.exif_transpose(im)
-        im = to_8bit(im)  # 16-bit scans are scaled, not clipped (every media kind)
-        dpi = None if digital else _dpi(im)
-        w, h = im.size
-        if quad:
-            cropped = flatten(im, quad)
-            if media == "slide":
-                cropped = crop_slide(cropped)
-        elif media in ("print", "document"):
-            cropped = crop_to_print(im, dpi)
-        elif media == "slide":
-            cropped = crop_slide(im)
-        else:
-            cropped = im
-        neg = None
-        if media in ("negative", "negative_bw"):
-            cropped, neg = invert_negative(cropped, color=media == "negative")
+        g = gallery_copy(im, ext, media, scanner, quad, src.name)
+        w, h, dpi, cropped, copy_src, params, rotation = g.width, g.height, g.dpi, g.plain, g.copy, g.enhance, g.rotation
         cw, ch = cropped.size
-        rotation = 0 if digital else detect_rotation(cropped)  # before enhancement, on the plain crop
-        params = None
-        copy_src = cropped
-        if not digital:  # a digital photo is shown as the camera made it
-            try:
-                copy_src, params = enhance(cropped, scanner=scanner and media in ("print", "document"))
-            except Exception as e:  # enhancement must never block an upload
-                log.warning("%s: enhancement failed (%s); plain copies", src.name, e)
-        if neg:
-            params = {**(params or {}), **neg}
-        if quad:
-            params = {**(params or {}), "quad": quad}
         make_derivatives(copy_src, d / "web.webp", d / "thumb.webp")
         score = back_score(cropped) if media == "print" else None
     try:

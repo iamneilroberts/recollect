@@ -1162,7 +1162,7 @@ export function mockApi(): Plugin {
             }
             if (!can) return send({ error: "Only the people in this photo and admins can edit it." }, 403);
             const crop = r[2] ? list.find((e) => e.id === body.to)?.params?.crop : body.params?.crop;
-            if (cuts(crop).length) return send({ error: `This crop would cut out ${cuts(crop).map((f) => f.name).join(" and ")}. Ask an admin if it should.` }, 400);
+            if (JSON.stringify(crop) !== JSON.stringify(cur(p.id)?.params?.crop) && cuts(crop).length) return send({ error: `This crop would cut out ${cuts(crop).map((f) => f.name).join(" and ")}. Ask an admin if it should.` }, 400);
             if (list.filter((e) => e.by === by && Date.now() - e.created_at < 3600000).length >= 20) return send({ error: "That's 20 changes to this photo in an hour; try again later." }, 429);
             const id = `ed${Date.now()}`;
             if (r[2]) {

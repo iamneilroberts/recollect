@@ -158,7 +158,7 @@ restoreApi.post("/photos/:id/restore/:rid/keep", async (c) => {
        WHERE id = (SELECT job_id FROM restorations WHERE id = ?1)`,
     ).bind(rid, p.restoration_id, p.id),
     db.prepare("UPDATE restorations SET status = 'kept', updated_at = ? WHERE id = ? AND status = 'keeping'").bind(Date.now(), rid),
-    db.prepare("UPDATE photos SET restoration_id = ?1, copies_v = copies_v + 1, edit_key = NULL WHERE id = ?2 AND EXISTS (SELECT 1 FROM restorations WHERE id = ?1 AND status = 'kept')").bind(rid, p.id),
+    db.prepare("UPDATE photos SET restoration_id = ?1, copies_v = copies_v + 1, edit_key = NULL, edit_want = NULL WHERE id = ?2 AND EXISTS (SELECT 1 FROM restorations WHERE id = ?1 AND status = 'kept')").bind(rid, p.id),
     // the restored copy's colours (none named: the colour backfill names them)
     ...colourStatements(db, p.id, colours ?? [], ["restoration_id = ?", rid]),
     db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ? WHERE id = ? AND id <> ?").bind(Date.now(), p.restoration_id, rid),
@@ -179,7 +179,7 @@ restoreApi.post("/photos/:id/restore/undo", async (c) => {
   const now = Date.now();
   const plain = await jobColours(db, p.restoration_id, "plain_colours"); // none known: the colour backfill names them
   const [undone] = await db.batch([
-    db.prepare("UPDATE photos SET restoration_id = NULL, copies_v = copies_v + 1, edit_key = NULL WHERE id = ? AND restoration_id = ?").bind(p.id, p.restoration_id),
+    db.prepare("UPDATE photos SET restoration_id = NULL, copies_v = copies_v + 1, edit_key = NULL, edit_want = NULL WHERE id = ? AND restoration_id = ?").bind(p.id, p.restoration_id),
     ...colourStatements(db, p.id, plain ?? [], ["restoration_id IS NULL"]),
     db.prepare("UPDATE restorations SET status = 'dropped', updated_at = ?1 WHERE id = ?2 AND status = 'kept' AND NOT EXISTS (SELECT 1 FROM photos WHERE restoration_id = ?2)")
       .bind(now, p.restoration_id),

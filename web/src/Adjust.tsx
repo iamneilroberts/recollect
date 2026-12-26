@@ -162,6 +162,7 @@ export function AdjustEditor({ photo, ed, onClose, onSaved }: { photo: PhotoDeta
   const [rot, setRot] = useState(rot0);
   const [adj, setAdj] = useState<Adjust>(cur?.params?.adjust ?? {});
   const [crop, setCrop] = useState<Box | null>(cur?.params?.crop ? turn(cur.params.crop, rot0) : null); // display coordinates
+  const [touched, setTouched] = useState(false); // the crop was changed here (else the one in place is sent back as it is)
   const [aspect, setAspect] = useState<string>("Free");
   const [cropping, setCropping] = useState(false);
   const [more, setMore] = useState(false);
@@ -199,6 +200,7 @@ export function AdjustEditor({ photo, ed, onClose, onSaved }: { photo: PhotoDeta
   const pick = (name: string) => {
     setAspect(name);
     setCropping(true);
+    setTouched(true);
     const r = ratios[name];
     if (r === null) return setCrop(crop ?? { x: 0.05, y: 0.05, w: 0.9, h: 0.9 });
     // the largest box of that shape, centered on the current crop (or the photo)
@@ -218,6 +220,7 @@ export function AdjustEditor({ photo, ed, onClose, onSaved }: { photo: PhotoDeta
     if (!d || !el) return;
     const rect = el.getBoundingClientRect();
     const dx = (e.clientX - d.x) / rect.width, dy = (e.clientY - d.y) / rect.height, r = d.r;
+    setTouched(true);
     if (d.h === "move") return setCrop({ ...r, x: Math.min(Math.max(r.x + dx, 0), 1 - r.w), y: Math.min(Math.max(r.y + dy, 0), 1 - r.h) });
     const sx = d.h.includes("w") ? -1 : 1, sy = d.h.includes("n") ? -1 : 1;
     const ax = sx < 0 ? r.x + r.w : r.x, ay = sy < 0 ? r.y + r.h : r.y; // the corner that stays put
@@ -254,7 +257,9 @@ export function AdjustEditor({ photo, ed, onClose, onSaved }: { photo: PhotoDeta
   }
   const save = () => run(async () => {
     if (rot !== rot0) await api("PATCH", `/api/photos/${photo.id}`, { rotation: rot }); // the photo's own turn, as More > Rotate
-    const params: Params = { ...(Object.keys(moved(adj)).length ? { adjust: moved(adj) } : {}), ...(crop ? { crop: toStored(crop, rot) } : {}) };
+    const keep = touched ? (crop ? toStored(crop, rot) : undefined) : cur?.params?.crop;
+    const params: Params = { ...(Object.keys(moved(adj)).length ? { adjust: moved(adj) } : {}), ...(keep ? { crop: keep } : {}) };
+    if (JSON.stringify(params) === JSON.stringify(cur?.params ?? {}) && (cur?.base ?? "enhanced") === "enhanced") return; // nothing new: no history row
     if (params.adjust || params.crop) await api("POST", `/api/photos/${photo.id}/edits`, { params, base: "enhanced" });
     else if (cur) await api("POST", `/api/photos/${photo.id}/edits/revert`, { to: null });
   }, "Saved");
@@ -263,11 +268,12 @@ export function AdjustEditor({ photo, ed, onClose, onSaved }: { photo: PhotoDeta
     const target = to ? ed.st?.history.find((h) => h.id === to)?.params : null;
     setAdj(target?.adjust ?? {});
     setCrop(target?.crop ? turn(target.crop, rot) : null);
+    setTouched(false);
   }, to ? "Went back to that version." : "Back to the original. Every version is still listed here.", false);
 
   const any = Object.keys(moved(adj)).length > 0 || !!crop;
   const faces = ed.st?.faces ?? [];
-  const cut = crop && ed.st?.crop_guard ? cutFaces(faces, toStored(crop, rot)) : [];
+  const cut = crop && touched && ed.st?.crop_guard ? cutFaces(faces, toStored(crop, rot)) : []; // a crop in place may stay (adjust.ts)
   const cutMsg = cut.length ? `This crop would cut out ${and([...new Set(cut.map((f) => f.name))])}. Ask an admin if it should.` : "";
   const hold = (on: boolean) => (e: React.PointerEvent) => { e.preventDefault(); setBefore(on); };
   return (
@@ -308,7 +314,7 @@ export function AdjustEditor({ photo, ed, onClose, onSaved }: { photo: PhotoDeta
         {cropping && (
           <div className="chips" role="group" aria-label="Crop shape">
             {Object.keys(ratios).map((k) => <button key={k} className={"chip" + (aspect === k ? " on" : "")} aria-pressed={aspect === k} onClick={() => pick(k)}>{k}</button>)}
-            {crop && <button className="chip" onClick={() => { setCrop(null); setCropping(false); }}>No crop</button>}
+            {crop && <button className="chip" onClick={() => { setCrop(null); setCropping(false); setTouched(true); }}>No crop</button>}
           </div>
         )}
         <button className="big adjmore" aria-expanded={more} onClick={() => setMore(!more)}>More adjustments {more ? "▴" : "▾"}</button>
@@ -324,7 +330,7 @@ export function AdjustEditor({ photo, ed, onClose, onSaved }: { photo: PhotoDeta
                 <input type="range" min={-100} max={100} step={1} value={adj[k] ?? 0} aria-label={LABELS[k]} onChange={(e) => setAdj({ ...adj, [k]: Number(e.target.value) })} />
               </div>
             ))}
-            <button className="big" disabled={!any && rot === rot0} onClick={() => { setAdj({}); setCrop(null); setCropping(false); setRot(rot0); }}>Reset all</button>
+            <button className="big" disabled={!any && rot === rot0} onClick={() => { setAdj({}); setCrop(null); setCropping(false); setRot(rot0); setTouched(true); }}>Reset all</button>
           </div>
         )}
         <button className="big adjmore" aria-expanded={hist} onClick={() => setHist(!hist)}>Edit history {hist ? "▴" : "▾"}</button>

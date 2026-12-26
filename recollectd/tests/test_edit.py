@@ -46,3 +46,27 @@ def test_edit_job_puts_the_copies_under_the_key_and_never_touches_the_original(c
     res = [json.loads(r[3]) for r in fake.requests if r[1] == "/agent/jobs/J1/result"][0]["result"]
     assert res["width"] == 200 and res["height"] == 300 and res["settings"]["adjust"] == {"v": 1, "brightness": 20}
     assert fake.originals["P1"] == original and not (cfg.work / "edit" / "P1").exists() or not any((cfg.work / "edit" / "P1").iterdir())
+
+
+def test_a_digital_photo_is_the_base_upright_uncropped_and_unfixed():
+    """The camera's turn flag applies and nothing is cut or fixed, as stage0 makes a digital photo's copies."""
+    a = np.zeros((30, 40, 3), np.uint8)
+    a[:, :10] = (200, 30, 30)  # a red band on the left of the stored pixels
+    buf = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x0112] = 6  # turned 90 degrees: shown upright, the band is at the top
+    Image.fromarray(a).save(buf, "JPEG", quality=95, exif=exif)
+    with Image.open(io.BytesIO(buf.getvalue())) as im:
+        out, s = edit(im, None, {"media": "digital", "ext": "jpg", "scanner": False, "base": "enhanced"})
+    assert out.size == (30, 40) and s["enhance"] is None and s["media"] == "digital"
+    top, bottom = np.asarray(out)[:8].mean((0, 1)), np.asarray(out)[-8:].mean((0, 1))
+    assert top[0] > 150 and top[1] < 80 and bottom.max() < 40
+
+
+def test_a_negative_is_the_base_inverted():
+    a = np.full((120, 160), 60, np.uint8)  # a dark negative: a bright picture
+    a[40:80, 50:110] = 200                 # a bright patch on it: dark in the picture
+    im = Image.fromarray(a).convert("RGB")
+    out, s = edit(im, None, {"media": "negative_bw", "ext": "png", "base": "original"})
+    o = np.asarray(out.convert("L")).astype(int)
+    assert out.size == (160, 120) and o[10, 10] > o[60, 80] + 60  # light and dark swapped
