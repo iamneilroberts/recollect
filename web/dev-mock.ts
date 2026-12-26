@@ -1729,6 +1729,30 @@ export function mockApi(): Plugin {
           res.setHeader("content-type", "image/svg+xml");
           return res.end(svg(p, "web"));
         }
+        if (path === "/api/explore") { // like the Worker: every pick must match; counts over the matching photos
+          const K = ["person", "decade", "place", "event", "tag", "batch"], sp = url.searchParams, grp = sp.get("group");
+          const keys = (p: P): Record<string, string[]> => {
+            const y = years(p), s = shownOf(p);
+            return {
+              person: [...new Set(faces.filter((f) => f.photo_id === p.id && f.status === "confirmed" && f.person_id).map((f) => f.person_id!))],
+              decade: y ? [String(Math.floor((y.year_lo + y.year_hi) / 20) * 10)] : [], place: s.place?.ref_id ? [s.place.ref_id] : [], event: s.event?.ref_id ? [s.event.ref_id] : [],
+              tag: [...new Set<string>((best(p, "tags")?.value ?? []).map((t: string) => t.toLowerCase()))], batch: [p.batch_id],
+            };
+          };
+          const name = (k: string, v: string) => (k === "person" ? pname(v) : k === "place" ? (places.find((x) => x.id === v)?.name ?? places.find((x) => x.id === v)?.city) : k === "event" ? events.find((x) => x.id === v)?.name : k === "batch" ? batches.find((x) => x.id === v)?.title : k === "decade" ? `${v}s` : v) ?? v;
+          const mid = (p: P) => { const y = years(p); return y ? y.year_lo + y.year_hi : Infinity; };
+          const hits = fronts().map((p) => ({ p, k: keys(p) })).filter((h) => K.every((k) => sp.getAll(k).every((v) => h.k[k].includes(v)))).sort((a, b) => mid(a.p) - mid(b.p));
+          const facets = Object.fromEntries(K.map((k) => {
+            const n = new Map(sp.getAll(k).map((v) => [v, 0]));
+            for (const h of hits) for (const v of h.k[k]) n.set(v, (n.get(v) ?? 0) + 1);
+            return [k, [...n].map(([id, c]) => ({ id, name: name(k, id), n: c })).sort((a, b) => (k === "decade" ? Number(a.id) - Number(b.id) : b.n - a.n))];
+          }));
+          const g = new Map<string | null, string[]>();
+          if (grp) for (const h of hits) for (const v of h.k[grp].length ? h.k[grp] : [null]) g.set(v, [...(g.get(v) ?? []), h.p.id]);
+          const groups = grp ? [...g].map(([key, ids]) => ({ key, label: key === null ? ({ decade: "No date", person: "No one named", place: "No place", event: "No event" } as Record<string, string>)[grp] : name(grp, key), photo_ids: ids }))
+            .sort((a, b) => (a.key === null ? 1 : b.key === null ? -1 : grp === "decade" ? Number(a.key) - Number(b.key) : b.photo_ids.length - a.photo_ids.length)) : undefined;
+          return send({ facets, photos: hits.map((h) => pub(h.p)), total: hits.length, groups });
+        }
         if (path === "/api/timeline") {
           const all = fronts();
           return send({ photos: byDate(all.filter((p) => years(p))), undated: all.filter((p) => !years(p)).length });

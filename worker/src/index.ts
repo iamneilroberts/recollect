@@ -26,6 +26,7 @@ import { canSee, frontFlags, photoGuard, privacyApi, privacyOf } from "./privacy
 import { shareCommentsApi } from "./sharecomments";
 import { notHidden, unseenIds } from "./visibility";
 import { egressApi, sharesApi } from "./shares";
+import { exploreApi } from "./explore";
 import { sceneAgent, sceneApi } from "./scenes";
 import { search } from "./search";
 import { isStarred, starsApi } from "./stars";
@@ -121,6 +122,7 @@ app.route("/agent", memoriesAgent);
 app.route("/api", memoriesApi);
 app.route("/s", publicShares);
 app.route("/api", viewingApi);
+app.route("/api", exploreApi);
 app.route("/api/galleries", galleriesApi);
 app.route("/img", exportImg);
 app.route("/api", uploadsApi);

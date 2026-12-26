@@ -22,6 +22,7 @@ import { FeedbackLink } from "./Feedback";
 import { GalleryPage } from "./Galleries";
 import { Layouts } from "./Layouts";
 import { PlaceMap, Timeline } from "./Timeline";
+import { Explore } from "./Explore";
 import { Overnight, Scenes } from "./Overnight";
 import { SamePrint } from "./SamePrint";
 import { PetPage, PetsList } from "./Pets";
@@ -66,7 +67,7 @@ export function App() {
   const pt = path.match(/^#\/pets\/([^/]+)$/);
   const gal = path.match(/^#\/galleries\/([^/]+)$/);
   const feed = path.match(/^#\/feed\/(\w+)$/);
-  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map)/.test(path) ? "gallery" : "home";
+  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map|explore)/.test(path) ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   // faces still to name, for the badge on Review (refreshed when you change tabs)
@@ -140,6 +141,8 @@ export function App() {
         <Timeline />
       ) : path.startsWith("#/map") ? (
         <PlaceMap />
+      ) : path.startsWith("#/explore") ? (
+        <Explore query={query} />
       ) : gal ? (
         <GalleryPage key={gal[1]} id={decodeURIComponent(gal[1])} />
       ) : allay ? (
