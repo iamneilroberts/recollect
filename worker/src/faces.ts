@@ -249,6 +249,18 @@ export function insertPerson(db: D1Database, v: PersonIn, email: string) {
 
 const VISIBLE = `photo_id IN (SELECT id FROM photos WHERE status = 'ready' AND discarded = 0 AND ${notHidden("photos")})`;
 
+/** Choose the face shot shown for a person: `{face_id}` (one of their confirmed faces), or `{face_id: null}` to let the app choose. */
+faceApi.put("/people/:id/cover", async (c) => {
+  const db = c.env.DB, id = c.req.param("id");
+  const b: any = await c.req.json().catch(() => null);
+  if (!ID_RE.test(id) || !b || !(b.face_id === null || (typeof b.face_id === "string" && ID_RE.test(b.face_id)))) return c.json({ error: "invalid body" }, 400);
+  if (b.face_id && !(await db.prepare("SELECT 1 AS x FROM faces WHERE id = ? AND person_id = ? AND status = 'confirmed'").bind(b.face_id, id).first()))
+    return c.json({ error: "that face isn't confirmed as this person" }, 400);
+  const r = await db.prepare("UPDATE people SET cover_face_id = ?, updated_at = ? WHERE id = ?").bind(b.face_id, Date.now(), id).run();
+  if (!r.meta.changes) return c.json({ error: "not found" }, 404);
+  return c.json({ cover_face_id: b.face_id });
+});
+
 faceApi.get("/people", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT pe.id, pe.display_name, pe.relation_to_me, pe.birth_year,
@@ -258,7 +270,7 @@ faceApi.get("/people", async (c) => {
             cf.photo_id AS c_photo, cp.copies_v AS c_v, cp.rotation AS c_rot, cf.x AS c_x, cf.y AS c_y, cf.w AS c_w, cf.h AS c_h, ${isSensitive("cp")} AS c_sens
      FROM people pe
      LEFT JOIN faces cf ON cf.id = (SELECT f.id FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed' AND f.${VISIBLE}
-                                    ORDER BY f.w * f.h >= 1, f.w * f.h DESC, f.id LIMIT 1)
+                                    ORDER BY f.id IS pe.cover_face_id DESC, f.w * f.h >= 1, f.w * f.h DESC, f.id LIMIT 1)
      LEFT JOIN photos cp ON cp.id = cf.photo_id
      ORDER BY pe.display_name COLLATE NOCASE, pe.id`,
   ).all<any>();

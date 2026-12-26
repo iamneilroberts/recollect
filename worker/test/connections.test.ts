@@ -104,3 +104,35 @@ describe("GET /api/connections/photos", () => {
     expect((await getJ(`/api/connections/photos?a=x&b=${ella}`)).status).toBe(400);
   });
 });
+
+describe("a person's chosen face shot", () => {
+  const put = async (path: string, body: unknown) =>
+    (await app.fetch(new Request(`https://x.test${path}`, { method: "PUT", headers: { "Cf-Access-Jwt-Assertion": await jwt(), "Content-Type": "application/json" }, body: JSON.stringify(body) }), E)).status;
+  const faceOn = async (photoId: string, personId: string, w: number, status = "confirmed") => {
+    const id = newId();
+    await E.DB.prepare("INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, created_at, updated_at) VALUES (?, ?, 0.1, 0.1, ?, ?, 0.9, ?, ?, 0, 0)")
+      .bind(id, photoId, w, w, status, personId).run();
+    return id;
+  };
+  it("wins over the largest face everywhere, falls back when it stops counting, and must be theirs and confirmed", async () => {
+    const [kat, sal] = [await person("Kat"), await person("Sal")];
+    const p1 = await photo(), p2 = await photo();
+    await faceOn(p1, kat, 0.4); await faceOn(p1, sal, 0.2); // the largest of Kat's faces: picked automatically
+    const small = await faceOn(p2, kat, 0.1);
+    const covers = async () => {
+      const ppl = (await getJ("/api/people")).body.find((x: any) => x.id === kat).cover.photo_id;
+      const cn = (await getJ("/api/connections")).body.people.find((x: any) => x.id === kat).cover.photo_id;
+      return [ppl, cn];
+    };
+    expect(await covers()).toEqual([p1, p1]);
+    expect(await put(`/api/people/${kat}/cover`, { face_id: small })).toBe(200);
+    expect(await covers()).toEqual([p2, p2]);
+    const salsFace = (await E.DB.prepare("SELECT id FROM faces WHERE person_id = ?").bind(sal).first()).id;
+    expect(await put(`/api/people/${kat}/cover`, { face_id: salsFace })).toBe(400); // not Kat's
+    await E.DB.prepare("UPDATE photos SET hidden_at = 1, hidden_by = 'ella@example.com' WHERE id = ?").bind(p2).run();
+    expect(await covers()).toEqual([p1, p1]); // the chosen face is on a hidden photo now: back to automatic
+    await E.DB.prepare("UPDATE photos SET hidden_at = NULL, hidden_by = NULL WHERE id = ?").bind(p2).run();
+    expect(await put(`/api/people/${kat}/cover`, { face_id: null })).toBe(200);
+    expect(await covers()).toEqual([p1, p1]);
+  });
+});

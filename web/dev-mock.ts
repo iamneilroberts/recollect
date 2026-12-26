@@ -5,7 +5,7 @@ type P = { id: string; batch_id: string; seq: number; back_of: string | null; di
   back_suggest?: string | null; back_auto?: number; camera?: string | null; taken_at?: string | null; gps_lat?: number | null; gps_lon?: number | null }; // lane K
 type As = { id: string; photo_id: string; field: string; value: any; source: string; locked: boolean; status: string; pending: boolean; confidence: number | null; evidence: string[]; at: number; ref?: string | null; vc?: string };
 type Fc = { id: string; photo_id: string; x: number; y: number; w: number; h: number; ux: number; uy: number; uw: number; uh: number; status: string; person_id: string | null; match_score: number | null; match_basis: any; rejected: Set<string>; manual?: number; sugAt?: number; by?: string };
-type Pe = { id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null; egress_pref?: string | null; steward_email?: string | null };
+type Pe = { cover_face_id?: string | null; id: string; display_name: string; full_name: string | null; nicknames: string[]; relation_to_me: string | null; birth_year: number | null; death_year: number | null; notes: string | null; egress_pref?: string | null; steward_email?: string | null };
 type Bt = { id: string; title: string; context: string; physical_source: string | null; media?: string; priors: any; priors_status: string; created_at: number; parseAt?: number };
 
 export function mockApi(): Plugin {
@@ -298,7 +298,7 @@ export function mockApi(): Plugin {
   const tile = (f: Fc) => { const p = photos.find((x) => x.id === f.photo_id)!; return { face_id: f.id, photo_id: p.id, copies_v: p.copies_v, rotation: p.rotation, x: f.x, y: f.y, w: f.w, h: f.h, year_lo: p.year, year_hi: p.year, match_score: f.match_score ?? undefined, match_basis: f.match_basis }; };
   const prow = (x: Pe) => {
     const c = faces.filter((f) => f.person_id === x.id && f.status === "confirmed");
-    const t = c[0] ? tile(c[0]) : null;
+    const t = c.length ? tile(c.find((f) => f.id === x.cover_face_id) ?? c[0]) : null;
     return { id: x.id, display_name: x.display_name, relation_to_me: x.relation_to_me, birth_year: x.birth_year, confirmed_count: new Set(c.map((f) => f.photo_id)).size, suggested_count: faces.filter((f) => f.person_id === x.id && f.status === "suggested").length, cover: t && { photo_id: t.photo_id, copies_v: t.copies_v, rotation: t.rotation, x: t.x, y: t.y, w: t.w, h: t.h } };
   };
 
@@ -1448,6 +1448,12 @@ export function mockApi(): Plugin {
         if (path === "/api/users/me" && m === "PATCH") { myPerson = body.person_id ?? null; return send({ person_id: myPerson }); }
         if (path === "/api/people" && m === "GET") return send([...people].sort((a, b) => a.display_name.localeCompare(b.display_name)).map(prow));
         if (path === "/api/people" && m === "POST") { const x: Pe = { id: `pe${people.length + 1}`, display_name: body.display_name, full_name: null, nicknames: [], relation_to_me: body.relation_to_me ?? null, birth_year: body.birth_year ?? null, death_year: null, notes: null }; people.push(x); return send(x); }
+        if ((r = path.match(/^\/api\/people\/(\w+)\/cover$/)) && m === "PUT") {
+          const pe = people.find((x) => x.id === r![1]);
+          if (!pe) return send({ error: "not found" }, 404);
+          pe.cover_face_id = body.face_id;
+          return send({ cover_face_id: pe.cover_face_id });
+        }
         if ((r = path.match(/^\/api\/people\/(\w+)$/))) {
           const x = people.find((q) => q.id === r![1]);
           if (!x) return send({ error: "not found" }, 404);
@@ -1648,7 +1654,7 @@ export function mockApi(): Plugin {
           const BADGE = {
             first_face: { id: "first_face", title: "First face", about: "Named a face for the first time" },
             detective: { id: "detective", title: "Detective", about: "Answered a question that had waited more than 30 days" },
-            time_traveller: { id: "time_traveller", title: "Time traveller", about: "Dated photos from 5 different decades" },
+            time_traveller: { id: "time_traveller", title: "Time traveler", about: "Dated photos from 5 different decades" },
           };
           const earnedAt = Date.now() - 2 * 86_400_000;
           if (path === "/api/kudos" && m === "GET") {
