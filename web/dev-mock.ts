@@ -275,6 +275,7 @@ export function mockApi(): Plugin {
     // issue #1 step 4: a place, an event and tags for the search suggestions to find ("lak")
     for (const id of ["p7", "p9", "p11"]) put(id, "place", { name: "Lake Morton", city: "Thornton", state: "Arizona", country: "US" }, "user", { locked: true });
     for (const id of ["p7", "p9"]) put(id, "event", "Lake Morton picnic", "user", { locked: true });
+    for (const id of ["p2", "p3", "p4"]) put(id, "tags", Array.from({ length: 30 }, (_, i) => `tag${i + 1}`), "user"); // 30 tags so the "+ N more" cap shows
     for (const id of ["p1", "p6", "p7", "p9", "p11"]) put(id, "tags", id === "p1" ? ["Lakeside"] : ["lake", "dock"], "user"); // p6 is hidden: never counted
     for (const a of asr) {
       const status = a.source === "claude" ? "proposed" : "confirmed";

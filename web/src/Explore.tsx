@@ -3,6 +3,7 @@
 // Phones get one scrolling row per kind instead of the cloud.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, plural, setPhotoList, type ImgInfo, type ListMeta } from "./api";
+import { Capped } from "./Capped";
 import { TileBody } from "./Details";
 import { ViewTabs } from "./Timeline";
 
@@ -12,7 +13,7 @@ type Res = { facets: Record<Kind, Facet[]>; photos: (ImgInfo & ListMeta)[]; tota
 
 const KINDS: [Kind, string][] = [["person", "People"], ["decade", "Decades"], ["place", "Places"], ["event", "Events"], ["tag", "Tags"], ["batch", "Batches"]];
 const GROUPS = ["", "decade", "person", "place", "event"];
-const ROW = 20; // chips in a phone row before "More…"
+const ROW = 20; // chips per kind before "+ N more"
 const PHONE = "(max-width: 699px)";
 
 function useNarrow() {
@@ -49,7 +50,7 @@ export function Explore({ query }: { query: string }) {
   const [d, setD] = useState<(Res & { q: string }) | null>(null); // q: the query these results answer
   const names = useRef(new Map<string, string>()); // "kind:id" -> label, from every answer so far
   const [error, setError] = useState("");
-  const [more, setMore] = useState<Kind[]>([]);
+  const [more, setMore] = useState<Kind[]>([]); // kinds shown in full (wrapped, on a phone)
   const narrow = useNarrow();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -101,17 +102,16 @@ export function Explore({ query }: { query: string }) {
             {KINDS.map(([k, label]) => {
               const fs = open(k);
               if (!fs.length) return null;
-              const all = !narrow || more.includes(k);
+              const all = more.includes(k);
               return (
                 <div key={k} className={"ekind" + (all ? " all" : "")}>
                   <span className="eklabel">{label}</span>
                   <div className="echips">
-                    {(all ? fs : fs.slice(0, ROW)).map((f) => (
+                    <Capped limit={ROW} btn="chip ec" onToggle={(o) => setMore(o ? [...more, k] : more.filter((x) => x !== k))} items={fs.map((f) => (
                       <button key={f.id} className={`chip ec s${size(f.n)}`} onClick={() => toggle(k, f.id)} aria-label={`${f.name}, ${plural(f.n, "photo")}`}>
                         {f.name} <span className="n">{f.n}</span>
                       </button>
-                    ))}
-                    {!all && fs.length > ROW && <button className="chip ec" onClick={() => setMore([...more, k])}>More…</button>}
+                    ))} />
                   </div>
                 </div>
               );

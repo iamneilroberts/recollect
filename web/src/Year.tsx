@@ -2,6 +2,7 @@
 // whose dates only overlap the year are marked "maybe" and come after the sure ones.
 import { useEffect, useState } from "react";
 import { api, imgUrl, plural, setPhotoList, type ImgInfo, type ListMeta } from "./api";
+import { Capped } from "./Capped";
 import { TileBody } from "./Details";
 import { Blur } from "./Sensitive";
 import { ViewTabs } from "./Timeline";
@@ -38,20 +39,20 @@ export function YearPage({ year }: { year: number | null }) {
         <section>
           <h3>Who was there</h3>
           <div className="chips">
-            {d.people.map((p) => <a key={p.id} className="chip" href={`#/people/${p.id}`}>{p.name}{p.age !== null && <span className="sub"> · age {p.age}</span>} <span className="n">{p.n}</span></a>)}
+            <Capped items={d.people.map((p) => <a key={p.id} className="chip" href={`#/people/${p.id}`}>{p.name}{p.age !== null && <span className="sub"> · age {p.age}</span>} <span className="n">{p.n}</span></a>)} />
           </div>
         </section>
       )}
       {d.places.length > 0 && (
         <section>
           <h3>Where</h3>
-          <div className="chips">{d.places.map((p) => <a key={p.id} className="chip" href={`#/places/${p.id}`}>{p.name} <span className="n">{p.n}</span></a>)}</div>
+          <div className="chips"><Capped items={d.places.map((p) => <a key={p.id} className="chip" href={`#/places/${p.id}`}>{p.name} <span className="n">{p.n}</span></a>)} /></div>
         </section>
       )}
       {d.events.length > 0 && (
         <section>
           <h3>Events</h3>
-          <div className="chips">{d.events.map((e) => <a key={e.id} className="chip" href={`#/events/${e.id}`}>{e.name} <span className="n">{e.n}</span></a>)}</div>
+          <div className="chips"><Capped items={d.events.map((e) => <a key={e.id} className="chip" href={`#/events/${e.id}`}>{e.name} <span className="n">{e.n}</span></a>)} /></div>
         </section>
       )}
       {d.photos.length > 0 && (
