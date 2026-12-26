@@ -8,6 +8,7 @@ import { HomeNotices } from "./Notices";
 import { InviteButton } from "./Join";
 import { Bell } from "./Activity";
 import { GearIcon } from "./Settings";
+import { NewsList, newsLines, type HomeData, type NewsLine } from "./Home";
 
 // The scroll feed (#/feed, and Home for members): the family album as a feed, one photo per card, with reactions, the
 // newest comment and at most one quick question. The server ranks it (worker/src/scroll.ts). The one-at-a-time help feed
@@ -25,12 +26,14 @@ type Post = {
   question: Question | null;
 };
 type Page = { photos: Post[]; next: string | null; emojis: string[] };
-type Extra = { kind: "new"; photos: ImgInfo[]; added: number } | { kind: "year"; year: number; total: number; photos: ImgInfo[] } | { kind: "week"; line: string } | { kind: "goals"; goals: Goal[] };
+type Extra = { kind: "new"; photos: ImgInfo[]; added: number } | { kind: "year"; year: number; total: number; photos: ImgInfo[] } | { kind: "week"; line: string } | { kind: "goals"; goals: Goal[] } | { kind: "news"; lines: NewsLine[] };
 type Stats = { today: { total: number } };
 
 /** The feed as it was when a photo or person was opened from it, so Back lands on the same card. One per page load,
  *  kept 30 minutes; coming in any other way (Home's card, a reload) starts at the top. */
-type Kept = { posts: Post[]; next: string | null; emojis: string[]; answered: Record<string, string>; extras: Extra[]; helped: number; y: number; at: number; left?: string };
+type Kept = { posts: Post[]; next: string | null; emojis: string[]; answered: Record<string, string>; extras: Extra[]; helped: number; y: number; at: number; left?: string;
+  /** the top line's height then: it loads again on the way back (notices, uploads), so Back corrects for any change */
+  h?: number };
 let kept: Kept | null = null;
 const KEEP_MS = 30 * 60_000;
 
@@ -53,6 +56,8 @@ async function sendSeen(keepalive = false) {
 const DECADES = [1930, 1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010];
 /** Which posts an extra card follows: the 4th, 12th and 20th, so at most one in every 8 photos. */
 const extraAfter = (i: number) => (i >= 3 && (i - 3) % 8 === 0 ? (i - 3) / 8 : -1);
+/** How many extra cards n posts have room for; a feed that ends early shows the rest above its end card. */
+const slotsUsed = (n: number) => (n >= 4 ? Math.floor((n - 4) / 8) + 1 : 0);
 
 /** home: the members' Home (#/), with a slim line of notices, Invite, the bell and settings above the cards. */
 export function Scroll({ home = false }: { home?: boolean }) {
@@ -68,12 +73,20 @@ export function Scroll({ home = false }: { home?: boolean }) {
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
   const end = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLDivElement>(null);
   const labels = usePeopleLabels(posts.length);
   const me = useMe();
-  const [active, setActive] = useState<{ id: string } | null>(null); // a scanner's batch in progress, for the top line
+  // a scanner's batch in progress and uploads still being read or failed, for the top line (as Home's scan card)
+  const [batch, setBatch] = useState<{ active?: string; last?: string }>({});
+  const [up, setUp] = useState<{ queued: number; processing: number; failed: number } | null>(null);
   useEffect(() => {
-    if (home && scans(me)) api<{ batches: { id: string; active: boolean }[] }>("GET", "/api/batches").then((r) => setActive(r.batches.find((b) => b.active) ?? null)).catch(() => {});
+    if (!home || !scans(me)) return;
+    api<{ batches: { id: string; active: boolean }[] }>("GET", "/api/batches").then((r) => {
+      setBatch({ active: r.batches.find((b) => b.active)?.id, last: (r.batches.find((b) => b.active) ?? r.batches.find((b) => b.id !== "unsorted"))?.id });
+    }).catch(() => {});
+    api<{ queued: number; processing: number; failed: number }>("GET", "/api/uploads/status").then(setUp).catch(() => {});
   }, [home, me]);
+  const reading = up ? up.queued + up.processing : 0;
 
   const load = useCallback(async (cursor: string | null | undefined) => {
     if (busy.current || cursor === null) return;
@@ -96,12 +109,24 @@ export function Scroll({ home = false }: { home?: boolean }) {
 
   // first visit: the first page and the occasional extra cards; coming back: where you were
   useEffect(() => {
-    if (start) { requestAnimationFrame(() => requestAnimationFrame(() => scrollTo(0, start.y))); return; }
+    if (start) {
+      // the same spot below the top line, which loads again (notices, uploads) and may change height while it settles
+      const el = head.current!;
+      const go = () => scrollTo(0, start.y + el.offsetHeight - (start.h ?? el.offsetHeight));
+      requestAnimationFrame(() => requestAnimationFrame(go));
+      const ro = new ResizeObserver(() => requestAnimationFrame(go));
+      ro.observe(el);
+      const stop = () => ro.disconnect(); // after a few seconds, or as soon as the person scrolls
+      const t = setTimeout(stop, 3000);
+      addEventListener("touchstart", stop, { passive: true });
+      addEventListener("wheel", stop, { passive: true });
+      return () => { stop(); clearTimeout(t); removeEventListener("touchstart", stop); removeEventListener("wheel", stop); };
+    }
     kept = null;
     window.scrollTo(0, 0);
     load(undefined);
     Promise.all([
-      api<{ recent: ImgInfo[]; added: number }>("GET", "/api/home").catch(() => null),
+      api<HomeData>("GET", "/api/home").catch(() => null),
       api<{ year: number; total: number; photos: ImgInfo[] }>("GET", "/api/year?pick=random&limit=8").catch(() => null),
       api<Kudos>("GET", `/api/kudos?tz=${tz()}`).catch(() => null),
       api<{ goals: Goal[] }>("GET", "/api/goals").catch(() => null),
@@ -110,6 +135,7 @@ export function Scroll({ home = false }: { home?: boolean }) {
       setExtras([
         ...(home?.recent.length ? [{ kind: "new" as const, photos: home.recent, added: home.added }] : []),
         ...(goals?.goals.length ? [{ kind: "goals" as const, goals: goals.goals }] : []),
+        ...(home && newsLines(home).length ? [{ kind: "news" as const, lines: newsLines(home).slice(0, 5) }] : []),
         ...(year?.photos.length ? [{ kind: "year" as const, year: year.year, total: year.total, photos: year.photos }] : []),
         ...(line ? [{ kind: "week" as const, line }] : []),
       ]);
@@ -118,10 +144,10 @@ export function Scroll({ home = false }: { home?: boolean }) {
   useEffect(() => { api<Stats>("GET", `/api/help/stats?tz=${tz()}`).then((s) => setHelped(s.today.total)).catch(() => {}); }, []);
 
   // keep the feed for Back; remember the scroll position while this page is the one showing
-  useEffect(() => { kept = { posts, next: next ?? null, emojis, answered, extras, helped, y: kept?.y ?? 0, at: Date.now() }; }, [posts, next, emojis, answered, extras, helped]);
+  useEffect(() => { kept = { posts, next: next ?? null, emojis, answered, extras, helped, y: kept?.y ?? 0, h: kept?.h, at: Date.now() }; }, [posts, next, emojis, answered, extras, helped]);
   useEffect(() => {
     const here = (location.hash || "#/").split("?")[0]; // #/feed, or #/ when this is Home
-    const f = () => { if (kept && (location.hash || "#/").split("?")[0] === here) kept.y = scrollY; };
+    const f = () => { if (kept && (location.hash || "#/").split("?")[0] === here) { kept.y = scrollY; kept.h = head.current?.offsetHeight; } };
     addEventListener("scroll", f, { passive: true });
     return () => { removeEventListener("scroll", f); if (kept) kept.left = location.hash; };
   }, []);
@@ -160,26 +186,33 @@ export function Scroll({ home = false }: { home?: boolean }) {
 
   return (
     <main className={"page scroll" + (home ? " sc-home" : "")}>
-      <div className="sc-top">
-        {!home && <h2>Family album</h2>}
-        <a className="chip sc-qlink" href="#/feed/all">Just questions</a>
-        {home && (
-          <span className="sc-tools">
-            <InviteButton compact />
-            <Bell className="homebell" />
-            <a className="homegear" href="#/settings" aria-label="Settings"><GearIcon /></a>
-          </span>
+      <div className="sc-head" ref={head}>
+        <div className="sc-top">
+          {!home && <h2>Family album</h2>}
+          <a className="chip sc-qlink" href="#/feed/all">Just questions</a>
+          {home && (
+            <span className="sc-tools">
+              <InviteButton compact />
+              <Bell className="homebell" />
+              <a className="homegear" href="#/settings" aria-label="Settings"><GearIcon /></a>
+            </span>
+          )}
+        </div>
+        {(home || helped > 0) && (
+          <div className="sc-line">
+            {home && <HomeNotices compact />}
+            {home && me && (scans(me)
+              ? <a href={batch.active ? `#/batches/${batch.active}` : "#/batches?new=1"}>{batch.active ? "See scans" : "Start scanning"}</a>
+              : <a href="#/batches?new=1">Add photos</a>)}
+            {home && (reading > 0 || !!up?.failed) && (
+              <a className={up!.failed ? "uperr" : ""} href={batch.last ? `#/batches/${batch.last}` : "#/batches"}>
+                {[reading > 0 && `${plural(reading, "photo")} still being read`, up!.failed > 0 && `${plural(up!.failed, "upload")} didn't go through`].filter(Boolean).join(" · ")}
+              </a>
+            )}
+            {helped > 0 && <span className="sub">You helped with {plural(helped, "photo")} today</span>}
+          </div>
         )}
       </div>
-      {(home || helped > 0) && (
-        <div className="sc-line">
-          {home && <HomeNotices compact />}
-          {home && me && (scans(me)
-            ? <a href={active ? `#/batches/${active.id}` : "#/batches?new=1"}>{active ? "See scans" : "Start scanning"}</a>
-            : <a href="#/batches?new=1">Add photos</a>)}
-          {helped > 0 && <span className="sub">You helped with {plural(helped, "photo")} today</span>}
-        </div>
-      )}
       {posts.map((p, i) => {
         const x = extras[extraAfter(i)];
         return (
@@ -193,6 +226,7 @@ export function Scroll({ home = false }: { home?: boolean }) {
       <div ref={end} />
       {error && <p className="error">{error} <button className="linkish" onClick={() => load(next)}>Try again</button></p>}
       {loading && <p className="sub sc-loading">Loading more photos…</p>}
+      {next === null && !loading && extras.slice(slotsUsed(posts.length)).map((x, i) => <ExtraCard key={i} x={x} />)}
       {next === null && !loading && (
         <section className="card sc-end">
           <h3>{posts.length ? "You're all caught up" : "Nothing new to scroll right now"}</h3>
@@ -297,7 +331,7 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
   );
 }
 
-/** Who is in the photo, on one line: first names ("Ella, Kat, Sal and 6 others"); a first name two people on the card
+/** Who is in the photo, on one line: first names ("With Ella, Kat, Sal and 6 others"; up to four are all named); a first name two people on the card
  *  share gets the full label. A tap lists everyone as links to their pages. */
 function Who({ people, labels }: { people: Post["people"]; labels: Map<string, string> }) {
   const [open, setOpen] = useState(false);
@@ -306,10 +340,10 @@ function Who({ people, labels }: { people: Post["people"]; labels: Map<string, s
   const n = new Map<string, number>();
   for (const x of people) n.set(first(x), (n.get(first(x)) ?? 0) + 1);
   const short = people.map((x) => (n.get(first(x))! > 1 ? full(x) : first(x)));
-  const line = short.length <= 3 ? names(short) : `${short.slice(0, 3).join(", ")} and ${plural(short.length - 3, "other")}`;
+  const line = short.length <= 4 ? names(short) : `${short.slice(0, 3).join(", ")} and ${plural(short.length - 3, "other")}`;
   return (
     <div className="sc-who">
-      <button className="linkish" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{line}</button>
+      <button className="linkish" aria-expanded={open} onClick={() => setOpen((o) => !o)}>With {line} <span aria-hidden="true">{open ? "▴" : "▾"}</span></button>
       {open && <div className="chips">{people.map((x) => <a key={x.id} className="chip" href={`#/people/${x.id}`}>{full(x)}</a>)}</div>}
     </div>
   );
@@ -410,7 +444,7 @@ function Talk({ p, onChange, onOpen }: { p: Post; onChange: (patch: Partial<Post
   );
 }
 
-/** Now and then between photos: new scans, the family's goals, a year in the family, or the family's week. */
+/** Now and then between photos: new scans, the family's goals, what's new this week, a year in the family, or the family's week. */
 function ExtraCard({ x }: { x: Extra }) {
   const strip = (photos: ImgInfo[]) => (
     <div className="hstrip">
@@ -423,6 +457,8 @@ function ExtraCard({ x }: { x: Extra }) {
   );
   if (x.kind === "new")
     return <section className="card sc-extra"><h3>New scans this week</h3>{strip(x.photos)}{x.added > x.photos.length && <a href="#/photos">See all {x.added}</a>}</section>;
+  if (x.kind === "news")
+    return <section className="card sc-extra"><h3>New this week</h3><NewsList lines={x.lines} /></section>;
   if (x.kind === "goals")
     return <section className="card sc-extra"><h3>Family goals</h3><ul className="goals">{x.goals.map((g) => <GoalRow key={g.id} g={g} />)}</ul></section>;
   if (x.kind === "year")

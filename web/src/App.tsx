@@ -77,8 +77,9 @@ export function App() {
 
   // signed in through Access but not on the family list yet: say so, instead of an app that can't load anything
   const [outsider, setOutsider] = useState<string | null>(null);
+  const [meFailed, setMeFailed] = useState(false); // /api/me didn't answer: Home falls back to the members' view
   useEffect(() => {
-    getMe().catch((e) => { if (e.message === "not_a_member") setOutsider(typeof e.email === "string" ? e.email : ""); });
+    getMe().catch((e) => { if (e.message === "not_a_member") setOutsider(typeof e.email === "string" ? e.email : ""); else setMeFailed(true); });
   }, []);
   if (outsider !== null) return <JoinRequest email={outsider} />;
 
@@ -194,7 +195,7 @@ export function App() {
         <Gallery />
       ) : me?.role === "admin" ? (
         <Home />
-      ) : me ? ( // members (and admins with admin tools off) land on the scroll feed
+      ) : me || meFailed ? ( // members (and admins with admin tools off) land on the scroll feed
         <Scroll key="home" home />
       ) : (
         <main className="page" />
