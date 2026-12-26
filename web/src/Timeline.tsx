@@ -166,7 +166,7 @@ export function PlaceMap() {
               <label>From {lo}<input type="range" min={span.min} max={span.max} value={lo} onChange={(e) => { const v = Number(e.target.value); setFrom(v); if (v > hi) setTo(v); }} /></label>
               <label>To {hi}<input type="range" min={span.min} max={span.max} value={hi} onChange={(e) => { const v = Number(e.target.value); setTo(v); if (v < lo) setFrom(v); }} /></label>
             </>}
-              <select aria-label="Person" value={who} onChange={(e) => setWho(e.target.value)}>
+              <select className={"chip" + (who ? " on" : "")} aria-label="Person" value={who} onChange={(e) => setWho(e.target.value)}>
                 <option value="">Everyone</option>
                 {people.filter((p) => (p.confirmed_count ?? 1) > 0 || p.id === who).map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
             </select>
