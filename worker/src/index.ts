@@ -157,7 +157,19 @@ app.route("/agent", scannerAgent);
 
 // ---- browser routes ----
 
-app.get("/api/me", (c) => c.json({ email: c.get("email"), role: c.get("role") }));
+/** has_scanned decides only what the app shows (the Batches tab and Home's scan card), never what anyone may do.
+ * True for admins, and for a member who has made a batch, a scan station or upload key, or uploaded a scan. EXISTS over
+ * UNION ALL stops at the first row and runs the parts in order: the two key tables are indexed by email and batches is
+ * small, so the unindexed uploads scan runs only for members who have done none of those. */
+const hasScanned = async (db: D1Database, email: string) =>
+  !!(await db.prepare(
+    `SELECT EXISTS (SELECT 1 FROM station_keys WHERE email = ?1 UNION ALL SELECT 1 FROM upload_keys WHERE email = ?1
+       UNION ALL SELECT 1 FROM batches WHERE created_by = ?1 UNION ALL SELECT 1 FROM uploads WHERE created_by = ?1) AS n`,
+  ).bind(email).first<{ n: number }>())?.n;
+
+app.get("/api/me", async (c) => c.json({
+  email: c.get("email"), role: c.get("role"), has_scanned: c.get("role") === "admin" || (await hasScanned(c.env.DB, c.get("email"))),
+}));
 
 app.get("/api/photos", async (c) => {
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "60", 10) || 60, 1), 200);

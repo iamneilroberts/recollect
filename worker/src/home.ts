@@ -56,12 +56,8 @@ homeApi.get("/home/notices", async (c) => {
     questionList(db, email),
     db.prepare("SELECT value FROM settings WHERE key = ?").bind(seenKey(email)).first<{ value: string }>().then((r) => Number(r?.value ?? 0)),
   ]);
-  const asked = [...new Set(requests.map((r) => r.requested_by))];
-  const names = new Map((await db.prepare(
-    "SELECT u.email, pe.display_name AS name FROM users u JOIN people pe ON pe.id = u.person_id WHERE u.email IN (SELECT value FROM json_each(?))",
-  ).bind(JSON.stringify(asked)).all<{ email: string; name: string }>()).results.map((r) => [r.email, r.name]));
   const items = [
-    ...requests.map((r) => ({ kind: "request" as const, ...r, from: names.get(r.requested_by) ?? r.requested_by })),
+    ...requests.map((r) => ({ kind: "request" as const, ...r })),
     ...questions.map((q) => ({ kind: "question" as const, id: q.id, photo: { id: q.photo_id, copies_v: q.copies_v, rotation: q.rotation }, text: q.text, from: q.asker, created_at: q.created_at })),
   ].sort((a, b) => b.created_at - a.created_at).map((x) => ({ ...x, new: x.created_at > seen }));
   return c.json({ seen, items });

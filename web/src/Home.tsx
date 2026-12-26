@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { api, imgUrl, placeName, plural, setPhotoList, type ImgInfo } from "./api";
-import { TodoRow } from "./Review";
-import { loadTodo, type Card } from "./todo";
+import { api, imgUrl, placeName, plural, scans, setPhotoList, useMe, type ImgInfo } from "./api";
+import { TodoList } from "./Review";
+import { loadTodo, MEMBER_TODOS, type Card } from "./todo";
 import { Blur } from "./Sensitive";
 import { FeedbackLink } from "./Feedback";
 import { FamilyWeek, tz, type Kudos } from "./Kudos";
 import { HomeGoals } from "./Goals";
 import { YearCard } from "./Year";
 import { HomeNotices } from "./Notices";
+import { GearIcon } from "./Settings";
 
 type Named = { id: string; name: string; photos: number };
 type HomeData = {
@@ -32,6 +33,7 @@ export function Home() {
   const [night, setNight] = useState<Night["last"]>(null);
   const [kudos, setKudos] = useState<Kudos | null>(null);
   const [error, setError] = useState("");
+  const me = useMe();
 
   useEffect(() => {
     api<HomeData>("GET", "/api/home").then(setD).catch((e) => setError(`What's new didn't load (${e.message}). Reload the page to try again.`));
@@ -45,7 +47,8 @@ export function Home() {
     api<Kudos>("GET", `/api/kudos?tz=${tz()}`).then(setKudos).catch(() => {});
   }, []);
 
-  const waiting = cards?.reduce((n, c) => n + c.count, 0) ?? 0;
+  const mine = cards?.filter((c) => MEMBER_TODOS.has(c.kind)) ?? [];
+  const waiting = mine.reduce((n, c) => n + c.count, 0);
   const active = batches?.find((b) => b.active);
   const last = active ?? batches?.find((b) => b.id !== "unsorted");
   const reading = up ? up.queued + up.processing : 0;
@@ -66,12 +69,15 @@ export function Home() {
 
   return (
     <main className="page home">
-      <a className="wordmark homemark" href="#/">Recollect</a>
+      <div className="hometop">
+        <a className="wordmark homemark" href="#/">Recollect</a>
+        <a className="homegear" href="#/settings" aria-label="Settings"><GearIcon /></a>
+      </div>
       <h2>{d?.name ? `${greeting()}, ${d.name}` : "Welcome back"}</h2>
       {sub && <p className="sub">{sub}</p>}
       {error && <p className="error">{error}</p>}
 
-      <section className="card addcard" aria-label="Add photos">
+      {scans(me) && <section className="card addcard" aria-label="Add photos">
         <p className="sub">
           {active ? <><span className="dot" /> Scanning now: “{active.title}”</>
             : last ? <>Last scanned: “{last.title}” · {plural(last.photo_count, "photo")}</>
@@ -88,13 +94,13 @@ export function Home() {
             {up.failed > 0 && <span className="uperr">{plural(up.failed, "upload")} didn't go through. Open the batch to try again.</span>}
           </p>
         )}
-      </section>
+      </section>}
 
       <HomeNotices />
 
       <h3>Waiting for you</h3>
-      {cards && cards.length === 0 && <p className="sub">All done. Thank you!</p>}
-      {cards && cards.length > 0 && <ul className="todos">{cards.map((c) => <TodoRow key={c.kind} c={c} />)}</ul>}
+      {cards && mine.length === 0 && <p className="sub">All done. Thank you!</p>}
+      {cards && <TodoList cards={cards} admin={me?.role === "admin"} />}
 
       <HomeGoals />
 
@@ -119,7 +125,7 @@ export function Home() {
         </ul>
       )}
       {d && !d.recent.length && !lines.length && <p className="sub">Nothing new this week. Scan a few prints and they'll show up here.</p>}
-      <p className="who"><FeedbackLink /> · <a href="#/settings">Settings</a></p>
+      <p className="who">{me && !scans(me) && <><a href="#/batches?new=1">Add photos</a> · </>}<FeedbackLink /> · <a href="#/settings">Settings</a></p>
     </main>
   );
 }

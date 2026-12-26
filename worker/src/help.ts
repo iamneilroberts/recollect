@@ -90,7 +90,7 @@ helpApi.get("/attention", async (c) => {
   // titles and the line under them follow Home's and Review's to-do rows (web/src/todo.ts)
   const cards = [
     { kind: "asked", title: "Answer family questions", count: asked, href: "#/feed/questions", sub: "Someone asked you about a photo" },
-    { kind: "requests", title: "Approve sharing", count: requests.length, href: "#/review/requests", sub: "Someone asked to share a photo" },
+    { kind: "requests", title: "Allow sharing", count: requests.length, href: "#/review/requests", sub: "Someone asked to share a photo" },
     { kind: "faces", title: "Name faces", count: n?.faces ?? 0, href: "#/feed/faces", sub: "Who is in these photos?" },
     { kind: "changes", title: "Check AI guesses", count: n?.changes ?? 0, href: "#/feed/changes", sub: "Recollect thinks it found a better answer" },
     { kind: "basics", title: "Add dates and places", count: n?.basics ?? 0, href: "#/feed/basics", sub: "Photos with no date or place yet" },

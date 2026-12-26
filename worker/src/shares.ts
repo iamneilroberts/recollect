@@ -153,9 +153,13 @@ export async function requestList(db: D1Database, email: string, role: string) {
     const s = await db.prepare("SELECT target_type, target_id FROM shares WHERE id = ?").bind(sid).first<any>();
     titles.set(sid, s ? await targetTitle(db, s.target_type, s.target_id) : null);
   }
+  // from: who asked, as their linked person's name when they have one, else their email
+  const names = new Map((await db.prepare(
+    "SELECT u.email, pe.display_name AS name FROM users u JOIN people pe ON pe.id = u.person_id WHERE u.email IN (SELECT value FROM json_each(?))",
+  ).bind(JSON.stringify([...new Set(rows.map((r) => r.requested_by))])).all<{ email: string; name: string }>()).results.map((r) => [r.email, r.name]));
   return rows.map((r) => ({
     id: r.id as string, photo: { id: r.photo_id as string, copies_v: r.copies_v, rotation: r.rotation }, person: { id: r.person_id as string, name: r.name as string },
-    purpose: r.purpose as string, share_title: r.share_id ? titles.get(r.share_id) ?? null : null, requested_by: r.requested_by as string, created_at: r.created_at as number,
+    purpose: r.purpose as string, share_title: r.share_id ? titles.get(r.share_id) ?? null : null, requested_by: r.requested_by as string, from: names.get(r.requested_by) ?? (r.requested_by as string), created_at: r.created_at as number,
   }));
 }
 

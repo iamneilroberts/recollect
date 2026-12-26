@@ -76,6 +76,19 @@ export function useHash() {
   return h;
 }
 
+/** GET /api/me, asked once per page load and shared: role and has_scanned only change between visits. */
+export type Me = { email: string; role: string; has_scanned?: boolean };
+let meP: Promise<Me> | null = null;
+export const getMe = () => (meP ??= api<Me>("GET", "/api/me").catch((e) => { meP = null; throw e; }));
+export function useMe() {
+  const [m, setM] = useState<Me | null>(null);
+  useEffect(() => { getMe().then(setM).catch(() => {}); }, []);
+  return m;
+}
+/** Who sees the scanning tools (the Batches tab, Home's scan card, station keys): admins, and anyone who has scanned or
+ * uploaded before. The server decides who may actually scan; this only keeps the screens short for everyone else. */
+export const scans = (m: Me | null) => !!m && (m.role === "admin" || !!m.has_scanned);
+
 // ---- People and faces (M2) ----
 export type Basis = { sample_face_id?: string; sample_year?: number | null; age_then?: number | null; similarity?: number };
 export type Face = {
@@ -172,7 +185,7 @@ export type VisitorComment = {
 export type Removal = { removal_id: string; removed: number; withdrawn: number; kept_confirmed: number };
 export type EgressPerson = { person_id: string; name: string; pref: Pref; pref_is_default: boolean; override: "allow" | "deny" | null; decision: Pref | "deny"; can_edit: boolean };
 export type PhotoEgress = { state: Egress; people: EgressPerson[] };
-export type EgressRequest = { id: string; photo: ImgInfo; person: { id: string; name: string }; purpose: "share" | "download"; share_title: string | null; requested_by: string; created_at: number };
+export type EgressRequest = { id: string; photo: ImgInfo; person: { id: string; name: string }; purpose: "share" | "download"; share_title: string | null; requested_by: string; from: string; created_at: number };
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 export const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 

@@ -3,6 +3,7 @@ import { setPhotoList, usePoll, type Counts, type ListMeta } from "./api";
 import { TileBody } from "./Details";
 import { MoveBar, NoteLine, SelectTools, useSelection, type Note } from "./Move";
 import { useSearch } from "./Search";
+import { ViewTabs } from "./Timeline";
 
 type Photo = { id: string; ready_at: number; width: number; height: number; rotation: number; copies_v: number } & Counts & ListMeta;
 type Page = { photos: Photo[]; next: string | null };
@@ -58,6 +59,7 @@ export function Gallery() {
     <>
       {error && <p className="error">{error}</p>}
       <div className="gsearch">
+        <ViewTabs cur="recent" />
         {s.bar(
           <SelectTools sel={sel} photos={list} onMoved={(n) => { setNote(n); refresh(); }} />,
           s.searching ? (s.total > list.length ? `${list.length} of ${s.total}` : `${s.total} found`) : undefined,

@@ -32,7 +32,7 @@ const bold = (text: string, q: string) => {
  * suggestions, or a main colour). `hits` is null while the box is empty
  * and no chip is on, else the photos matching every word and every chip (newest first).
  */
-/** `browse`: the main Gallery, which also offers the Timeline and Map views, saving a search as a gallery (#14, #30) and,
+/** `browse`: the main Gallery, which also offers saving a search as a gallery (#30) and,
  * while typing, suggested places, events, people and tags with their photo counts (issue #1 step 4), and while the box
  * has focus, main colour circles under them (issue #1). */
 export function useSearch({ browse = false } = {}) {
@@ -189,9 +189,6 @@ export function useSearch({ browse = false } = {}) {
       </div>
       {open ? (
         <div className="chips fchips">
-          {browse && <a className="chip" href="#/timeline">Timeline</a>}
-          {browse && <a className="chip" href="#/map">Map</a>}
-          {browse && <a className="chip" href="#/explore">Explore</a>}
           <button className={"chip" + (starred ? " on" : "")} aria-pressed={starred} onClick={() => setStarred(!starred)}>★ Starred</button>
           <button className={"chip" + (unnamed ? " on" : "")} aria-pressed={unnamed} onClick={() => setUnnamed(!unnamed)}>Faces to name</button>
           {people.length > 0 && (

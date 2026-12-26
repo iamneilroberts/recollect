@@ -10,15 +10,14 @@ type TPhoto = ImgInfo & ListMeta & { year_lo: number; year_hi: number };
 const mid = (p: TPhoto) => (p.year_lo + p.year_hi) / 2;
 const decadeOf = (p: TPhoto) => Math.floor(mid(p) / 10) * 10;
 
-export function ViewTabs({ cur }: { cur: "timeline" | "map" | "explore" | "year" }) {
+const VIEWS: [string, string, string][] = [["recent", "#/photos", "Recent"], ["timeline", "#/timeline", "Timeline"], ["map", "#/map", "Map"], ["year", "#/year", "By year"], ["explore", "#/explore", "Explore"]];
+
+/** #7: every Photos view in one row, on all five pages. */
+export function ViewTabs({ cur }: { cur: "recent" | "timeline" | "map" | "explore" | "year" }) {
   return (
-    <div className="chips viewtabs">
-      <a className="chip" href="#/photos">Recent</a>
-      <a className={"chip" + (cur === "timeline" ? " on" : "")} href="#/timeline" aria-current={cur === "timeline" ? "page" : undefined}>Timeline</a>
-      <a className={"chip" + (cur === "map" ? " on" : "")} href="#/map" aria-current={cur === "map" ? "page" : undefined}>Map</a>
-      <a className={"chip" + (cur === "explore" ? " on" : "")} href="#/explore" aria-current={cur === "explore" ? "page" : undefined}>Explore</a>
-      <a className={"chip" + (cur === "year" ? " on" : "")} href="#/year" aria-current={cur === "year" ? "page" : undefined}>By year</a>
-    </div>
+    <nav className="seg viewtabs" aria-label="Ways to see the photos">
+      {VIEWS.map(([k, href, label]) => <a key={k} className={cur === k ? "on" : undefined} href={href} aria-current={cur === k ? "page" : undefined}>{label}</a>)}
+    </nav>
   );
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, imgUrl, recheck, type ReviewPhoto } from "./api";
-import { loadTodo, type Card } from "./todo";
+import { imgUrl, recheck, useMe, type ReviewPhoto } from "./api";
+import { loadTodo, MEMBER_TODOS, type Card } from "./todo";
 import { Blur } from "./Sensitive";
 
 /** The order of the last Review list, so "Next photo" can follow it. */
@@ -20,18 +20,34 @@ export function TodoRow({ c, children }: { c: Card; children?: React.ReactNode }
   return <li className={`todo${ai}`}>{children ? <div>{body}{children}</div> : <a href={c.href}>{body}<span className="chev" aria-hidden="true">›</span></a>}</li>;
 }
 
+/** Home's and Review's to-do rows: everyone's first, then admin tidying in a closed group, for admins only. */
+export function TodoList({ cards, admin, extra }: { cards: Card[]; admin: boolean; extra?: (c: Card) => React.ReactNode }) {
+  const mine = cards.filter((c) => MEMBER_TODOS.has(c.kind)), tidy = cards.filter((c) => !MEMBER_TODOS.has(c.kind));
+  const row = (c: Card) => <TodoRow key={c.kind} c={c}>{extra?.(c)}</TodoRow>;
+  return (
+    <>
+      {mine.length > 0 && <ul className="todos">{mine.map(row)}</ul>}
+      {admin && tidy.length > 0 && (
+        <details className="more">
+          <summary>Admin tidying ({tidy.reduce((n, c) => n + c.count, 0)})</summary>
+          <ul className="todos">{tidy.map(row)}</ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 export function Review() {
   const [cards, setCards] = useState<Card[] | null>(null);
   const [photos, setPhotos] = useState<ReviewPhoto[] | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
-  const [email, setEmail] = useState("");
+  const me = useMe();
 
   useEffect(() => {
     loadTodo()
       .then((r) => { reviewQueue = r.photos.map((p) => p.id); setPhotos(r.photos); setCards(r.cards); })
       .catch((e) => setError(`The list didn't load (${e.message}). Reload the page to try again.`));
-    api<{ email: string }>("GET", "/api/me").then((m) => setEmail(m.email)).catch(() => {});
   }, []);
 
   const lookAgain = async () => {
@@ -44,15 +60,7 @@ export function Review() {
       <h2>Review</h2>
       <a className="card autolink" href="#/feed/all">Help in spare minutes: one quick question at a time →</a>
       {error && <p className="error">{error}</p>}
-      {cards && (
-        <ul className="todos">
-          {cards.map((c) => (
-            <TodoRow key={c.kind} c={c}>
-              {c.kind === "recheck" && c.count > 0 && <button className="big primary" onClick={lookAgain}>Look again</button>}
-            </TodoRow>
-          ))}
-        </ul>
-      )}
+      {cards && <TodoList cards={cards} admin={me?.role === "admin"} extra={(c) => c.kind === "recheck" && c.count > 0 && <button className="big primary" onClick={lookAgain}>Look again</button>} />}
       <a className="card autolink" href="#/voice">Review by voice →</a>
       {note && <p className="note">{note}</p>}
       {photos && photos.length > 0 && (
@@ -69,7 +77,7 @@ export function Review() {
           </a>
         ))}
       </div>
-      {email && <p className="who">Signed in as {email} · <a href="#/settings">Settings</a></p>}
+      {me && <p className="who">Signed in as {me.email} · <a href="#/settings">Settings</a></p>}
     </main>
   );
 }

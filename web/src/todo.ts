@@ -4,6 +4,9 @@ import { groupChanges } from "./Details";
 /** One "waiting for you" row. Same shape as GET /api/attention's cards, plus a short line under the title. */
 export type Card = { kind: string; title: string; count: number; href: string; sub?: string };
 
+/** #4: the to-dos for everyone. The rest are admin tidying: folded away for admins (TodoList), hidden from members. */
+export const MEMBER_TODOS = new Set(["faces", "asked", "requests", "changes", "basics", "questions"]);
+
 /** The Review to-do list, built from the existing count endpoints. Also Home's fallback until /api/attention answers. */
 export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[] }> {
   const [rv, ch, fg, hy, sc, bf, sp, fb] = await Promise.all([
@@ -23,7 +26,7 @@ export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[]
     { kind: "faces", title: "Name faces", count: toName,
       href: fg.groups ? "#/review/unknown" : first ? `#/photo/${first.id}?review=1` : "#/review",
       sub: fg.groups ? `${fg.groups} group${fg.groups === 1 ? "" : "s"} of faces that look alike` : "Who is in these photos?" },
-    { kind: "requests", title: "Approve sharing", count: rv.totals?.requests ?? 0, href: "#/review/requests", sub: "Someone asked to share a photo" },
+    { kind: "requests", title: "Allow sharing", count: rv.totals?.requests ?? 0, href: "#/review/requests", sub: "Someone asked to share a photo" },
     { kind: "changes", title: "Check AI guesses", count: groupChanges(ch.changes.filter((c) => !c.origin)).length, href: "#/review/changes", sub: "Recollect thinks it found a better answer" },
     { kind: "shared", title: "From shared albums", count: groupChanges(ch.changes.filter((c) => c.origin)).length, href: "#/review/changes?from=shared", sub: "Visitors to a shared link said who, where or when" },
     { kind: "recheck", title: "Photos with new info", count: ch.stale, href: "#/review", sub: "Look again with what we know now" },

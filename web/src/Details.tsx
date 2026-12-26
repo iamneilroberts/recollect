@@ -182,18 +182,21 @@ export function PhotoGrid({ photos, badge }: { photos: Item[]; badge?: (p: Item)
   );
 }
 
-/** Grid tile body: thumbnail (with any badges as children), then date and caption (up to 2 lines). */
+/** Grid tile body: thumbnail (with any badges as children), then date and caption (up to 2 lines), only those it has (#9). */
 export function TileBody({ p, children }: { p: ImgInfo & ListMeta; children?: React.ReactNode }) {
+  const cap = captionText(p.caption, p.date_label);
   return (
     <>
       <span className="th">
         <Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" /></Blur>
         {children}
       </span>
-      <span className="meta">
-        <span className="dl">{p.date_label || "\u00a0"}</span>
-        <span className="cp">{captionText(p.caption, p.date_label) || "\u00a0"}</span>
-      </span>
+      {(p.date_label || cap) && (
+        <span className="meta">
+          {p.date_label && <span className="dl">{p.date_label}</span>}
+          {cap && <span className="cp">{cap}</span>}
+        </span>
+      )}
     </>
   );
 }

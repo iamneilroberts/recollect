@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type ImgInfo, type ListMeta, type Privacy } from "./api";
+import { api, scans, useMe, type ImgInfo, type ListMeta, type Privacy } from "./api";
 import { PhotoGrid } from "./Details";
 import { StationKeys } from "./Station";
 import { FeedbackAdmin, FeedbackLink } from "./Feedback";
@@ -15,13 +15,13 @@ const NOTIFY: [keyof Prefs, string][] = [
 
 /** My email choices, a way to my hidden photos, and (admins) the admin page. */
 export function Settings() {
-  const [admin, setAdmin] = useState(false);
+  const me = useMe();
+  const admin = me?.role === "admin";
   const [n, setN] = useState<{ sending: boolean; prefs: Prefs } | null>(null);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
 
   useEffect(() => {
-    api<{ role: string }>("GET", "/api/me").then((m) => setAdmin(m.role === "admin")).catch(() => {});
     api<{ sending: boolean; prefs: Prefs }>("GET", "/api/notify").then(setN).catch((e) => setError(`Could not load your email choices (${e.message})`));
   }, []);
 
@@ -60,15 +60,21 @@ export function Settings() {
         <h3>Appearance</h3>
         <ThemeSetting />
       </section>
-      <StationKeys />
+      {scans(me) && <StationKeys />}
       <section className="card">
         <p><a href="#/hidden">Hidden photos</a></p>
         {admin && <p><a href="#/admin">Admin: people with access</a></p>}
         <p><FeedbackLink /></p>
+        {me && <p className="who">Signed in as {me.email} · <a href="/cdn-cgi/access/logout">Sign out</a></p>}
       </section>
     </main>
   );
 }
+
+/** The Settings gear: the header's link, and Home's on phones, where the header hides it (#3). */
+export const GearIcon = () => (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+);
 
 type HiddenPhoto = ImgInfo & ListMeta & { hidden_by?: string; hidden_at?: number };
 
