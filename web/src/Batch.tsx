@@ -38,6 +38,12 @@ export function Batch({ id }: { id: string }) {
   const asked = new URLSearchParams(useHash().split("?")[1] ?? "").get("tab") as Tab | null;
   const [first, setFirst] = useState<Tab | null>(null);
 
+  // write the opening tab into the URL once, so a reload keeps it (Unsorted has no tabs)
+  useEffect(() => {
+    if (first && !asked && id !== "unsorted") history.replaceState(null, "", `#/batches/${id}?tab=${first}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [first]);
+
   const fail = (what: string) => (e: Error) => setError(`${what} (${e.message})`);
 
   const load = useCallback(
@@ -46,12 +52,7 @@ export function Batch({ id }: { id: string }) {
         const b = await api<B>("GET", `/api/batches/${id}`);
         setBatch(b);
         setError("");
-        setFirst((t) => {
-          if (t) return t;
-          const pick: Tab = b.active ? "scan" : "photos";
-          if (!asked) history.replaceState(null, "", `#/batches/${id}?tab=${pick}`);
-          return pick;
-        });
+        setFirst((t) => t ?? (b.active ? "scan" : "photos"));
         if (force) {
           setTitle(b.title);
           setContext(b.context);
@@ -331,8 +332,8 @@ export function Batch({ id }: { id: string }) {
         </section>
       )}
 
-      {tab === "about" && (
-        <>
+      {!isUnsorted && (
+        <div hidden={tab !== "about"}>
           <BatchGoals batchId={batch.id} />
           <RememberBox target_type="batch" target_id={batch.id} name="these photos" onApplied={() => { load(true); loadPhotos(); }} />
           <section className="card">
@@ -440,7 +441,7 @@ export function Batch({ id }: { id: string }) {
               </>
             )}
           </section>
-        </>
+        </div>
       )}
     </main>
   );

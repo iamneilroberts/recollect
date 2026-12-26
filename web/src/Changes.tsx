@@ -23,6 +23,7 @@ function ChangeCard({ c, onDone }: { c: Card; onDone: () => Promise<void> }) {
   const [err, setErr] = useState("");
   async function act(ids: string[], action: "accept" | "keep") {
     setBusy(true);
+    setErr("");
     try {
       await api("POST", "/api/changes", { assertion_ids: ids, action });
       await onDone();
@@ -95,7 +96,7 @@ export function Changes() {
   const rows = groupChanges(list ?? []);
   const cards = toCards(rows);
   async function acceptAll() {
-    if (!confirm(`Accept all ${plural(rows.length, "change")} on ${plural(cards.length, "photo")}?`)) return;
+    if (!confirm(`Accept all ${plural(rows.length, "change")} on ${plural(new Set(cards.map((c) => c.photo?.id ?? c.key)).size, "photo")}?`)) return;
     setBusy(true);
     try {
       await api("POST", "/api/changes", { assertion_ids: rows.flatMap((c) => c.ids), action: "accept" });
@@ -130,7 +131,7 @@ export function Changes() {
       <div className="changes" onClickCapture={() => setPhotoList(cards.flatMap((c) => (c.photo ? [c.photo.id] : [])))}>
         {cards.map((c) => <ChangeCard key={c.key} c={c} onDone={load} />)}
       </div>
-      {rows.length > 1 && (
+      {cards.length > 1 && (
         <button className="big primary" disabled={busy} onClick={acceptAll}>{busy ? "Accepting…" : `Accept all ${rows.length}`}</button>
       )}
     </main>
