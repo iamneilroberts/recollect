@@ -41,7 +41,7 @@ const words = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x) => typeof x === "string") : typeof v === "string" ? v.split(",").map((s) => s.trim()).filter(Boolean) : [];
 
 /** What a downloaded copy says about itself. People: only confirmed or auto-tagged people whose egress allows it. */
-export async function photoXmp(db: D1Database, id: string): Promise<string> {
+export async function photoMeta(db: D1Database, id: string): Promise<XmpMeta> {
   const s = (await shownValues(db, [id], ["caption", "description", "date_earliest", "date_latest", "place", "tags"])).get(id) ?? {};
   const photo = await db.prepare(
     "SELECT p.scanned_at, p.source_name, b.title AS batch FROM photos p LEFT JOIN batches b ON b.id = p.batch_id WHERE p.id = ?",
@@ -58,8 +58,9 @@ export async function photoXmp(db: D1Database, id: string): Promise<string> {
     people, keywords: words(s.tags?.value),
     provenance: { photo_id: id, batch: photo?.batch ?? null, scanned_at: photo?.scanned_at ?? null, source_name: photo?.source_name ?? null, exported_at: Date.now() },
   };
-  return buildXmp(meta);
+  return meta;
 }
+export const photoXmp = async (db: D1Database, id: string) => buildXmp(await photoMeta(db, id));
 
 /**
  * The response for an original that already passed egress: a copy with the details embedded (JPEG APP1 / PNG iTXt),
@@ -71,7 +72,7 @@ export async function originalResponse(env: HEnv["Bindings"], id: string, ext: s
   // with no EXIF leaves instead of the original's bytes: the full-pixel view copy (#7) where there is one, else the web copy
   const r = await env.DB.prepare("SELECT gps_lat IS NOT NULL AS g, view_copy FROM photos WHERE id = ?").bind(id).first<{ g: number; view_copy: number }>();
   const gps = !!r?.g;
-  const copy = !gps || ext === "jpg" ? await withXmp(env.BUCKET, key, ext, await photoXmp(env.DB, id)) : null;
+  const copy = !gps || ext === "jpg" ? await withXmp(env.BUCKET, key, ext, await photoMeta(env.DB, id)) : null;
   if (copy) return new Response(copy.body, { headers: { "Content-Type": EXT_TYPES[ext], "Content-Length": String(copy.size), ...headers } });
   if (gps) {
     const view = r?.view_copy ? await env.BUCKET.get(`view/${id}.jpg`) : null;
