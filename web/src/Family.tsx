@@ -2,10 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 
 export type Rel = { id: string; display_name: string; birth_year: number | null; death_year: number | null; source: "user" | "gedcom" | null };
-export type FamilyData = { parents: Rel[]; spouses: Rel[]; children: Rel[]; siblings: Rel[]; grandparents: Rel[]; grandchildren: Rel[]; gedcom_fields: string[] };
 type Relation = "parent" | "child" | "spouse";
+type Who = { id: string; display_name: string };
+/** What "Who are they to you?" says: `anchor` is the person marked "self"; `suggest[].relation` is what `other` is to this person. */
+type Said = { anchor: Who | null; said: { relation: string } | { others: (Who & { relation: string })[] } | null; suggest: { relation: Relation; other: Who; because: string }[] };
+export type FamilyData = { parents: Rel[]; spouses: Rel[]; children: Rel[]; siblings: Rel[]; grandparents: Rel[]; grandchildren: Rel[]; gedcom_fields: string[] } & Said;
 type Pick = { id: string; display_name: string; birth_year: number | null };
 
+const to = (p: Who) => <a href={`#/people/${p.id}`}>{p.display_name}</a>;
 const span = (r: { birth_year: number | null; death_year: number | null }) => (r.birth_year || r.death_year ? ` (${r.birth_year ?? "?"}–${r.death_year ?? ""})` : "");
 
 function Chips({ title, rows, onRemove }: { title: string; rows: Rel[]; onRemove?: (r: Rel) => void }) {
@@ -52,13 +56,43 @@ export function Family({ id, name, self, onLoaded }: { id: string; name: string;
     if (!confirm(`Remove ${r.display_name} from ${name}'s family? Neither person is deleted.`)) return;
     try { set(await api<FamilyData>("DELETE", `/api/people/${id}/family/${relation}/${r.id}`)); } catch (e) { setError(`Could not remove that (${(e as Error).message})`); }
   }
+  async function link(xs: FamilyData["suggest"]) {
+    try { for (const x of xs) set(await api<FamilyData>("POST", `/api/people/${id}/family`, { relation: x.relation, person_id: x.other.id })); setError(""); }
+    catch (e) { setError(`Could not link that (${(e as Error).message})`); }
+  }
   if (!d) return error ? <p className="error">{error}</p> : null;
-  const none = !d.parents.length && !d.spouses.length && !d.children.length && !d.siblings.length && !d.grandparents.length && !d.grandchildren.length;
+  const none = !d.parents.length && !d.spouses.length && !d.children.length && !d.siblings.length && !d.grandparents.length && !d.grandchildren.length && !d.said && !d.suggest.length;
+  const groups = new Map<string, (Who & { relation: string })[]>();
+  if (d.said && "others" in d.said) for (const o of d.said.others) groups.set(o.relation.toLowerCase(), [...(groups.get(o.relation.toLowerCase()) ?? []), o]);
+  const isAnchor = d.anchor?.id === id;
   return (
     <section className="card">
       <h3>Family</h3>
       {error && <p className="error">{error}</p>}
       {none && <p className="quiet">No family linked yet.</p>}
+      {d.anchor && d.said && "relation" in d.said && <p>To {to(d.anchor)}: {d.said.relation}</p>}
+      {groups.size > 0 && (
+        <div className="rel-row">
+          <p className="sub">Family you've described</p>
+          {[...groups.values()].map((xs) => (
+            <p key={xs[0].relation.toLowerCase()} className="said">
+              <strong>{xs[0].relation}</strong>: {xs.map((x, i) => <span key={x.id}>{i > 0 && ", "}{to(x)}</span>)}
+            </p>
+          ))}
+        </div>
+      )}
+      {d.anchor && d.suggest.length > 0 && (
+        <div className="fam-suggest">
+          <p className="sub">Link as family?</p>
+          {d.suggest.map((x) => (
+            <div key={x.other.id + x.relation} className="row spread">
+              <span>{isAnchor ? `${x.other.display_name} is ${name}'s ${x.because}` : `${name} is ${x.other.display_name}'s ${x.because}`}</span>
+              <button className="chip" onClick={() => link([x])}>Link</button>
+            </div>
+          ))}
+          {d.suggest.length > 1 && <button className="big" onClick={() => link(d.suggest)}>Link all {d.suggest.length}</button>}
+        </div>
+      )}
       <Chips title="Grandparents" rows={d.grandparents} />
       <Chips title="Parents" rows={d.parents} onRemove={(r) => remove("parent", r)} />
       <Chips title={`${name} and spouse`} rows={d.spouses.length ? [self, ...d.spouses].map((r, i) => (i === 0 ? { ...r, source: null } : r)) : []} onRemove={(r) => remove("spouse", r)} />

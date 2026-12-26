@@ -179,6 +179,53 @@ describe("GEDCOM (#11)", () => {
   });
 });
 
+describe("Who are they to you? in the Family section", () => {
+  const says = (id: string, relation: string) => E.DB.prepare("UPDATE people SET relation_to_me = ? WHERE id = ?").bind(relation, id).run();
+  const fam = (id: string) => get(MOM, `/api/people/${id}/family`);
+
+  it("the one person marked self is the anchor; none or two and nothing shows", async () => {
+    const [otto, ella] = [await mkPerson("Otto"), await mkPerson("Ella")];
+    await says(ella, "daughter");
+    expect(await fam(ella)).toMatchObject({ anchor: null, said: null, suggest: [] });
+    await says(otto, " Self ");
+    expect((await fam(ella)).anchor).toEqual({ id: otto, display_name: "Otto" });
+    const june = await mkPerson("June");
+    await says(june, "self");
+    expect(await fam(ella)).toMatchObject({ anchor: null, said: null, suggest: [] });
+  });
+
+  it("said: the text as typed, and on the anchor's page everyone else's, sorted by relation then name", async () => {
+    const [otto, ella, kat, sal, rex] = [await mkPerson("Otto"), await mkPerson("Ella"), await mkPerson("Kat"), await mkPerson("Sal"), await mkPerson("Rex")];
+    await says(otto, "self"); await says(ella, "Daughter"); await says(kat, "Wife"); await says(sal, "daughter");
+    expect((await fam(ella)).said).toEqual({ relation: "Daughter" });
+    expect((await fam(rex)).said).toBeNull();
+    expect((await fam(otto)).said.others).toEqual([
+      { id: ella, display_name: "Ella", relation: "Daughter" }, { id: sal, display_name: "Sal", relation: "daughter" }, { id: kat, display_name: "Kat", relation: "Wife" },
+    ]);
+  });
+
+  it("suggests only the links the text names without doubt, not ones already stored, and linking clears them", async () => {
+    const ids: Record<string, string> = {};
+    for (const [name, rel] of [["Otto", "self"], ["Ella", "daughter"], ["Sal", "Son"], ["Kat", "Wife"], ["Ruby", "mother"], ["June", "Sister-in-law (Kat's sister)"],
+      ["Nora", "ex-wife"], ["Hal", "Step-brother"], ["Ivy", "Daughter (adopted)"], ["Bea", "son"]]) {
+      ids[name] = await mkPerson(name);
+      await says(ids[name], rel);
+    }
+    await req(MOM, `/api/people/${ids.Bea}/family`, { relation: "child", person_id: ids.Otto }); // stored the other way round
+    const s = (await fam(ids.Otto)).suggest.map((x: any) => `${x.relation} ${x.other.display_name} ${x.because}`).sort();
+    expect(s).toEqual(["child Ella daughter", "child Ivy daughter", "child Sal son", "parent Ruby mother", "spouse Kat wife"]);
+    expect((await fam(ids.Ella)).suggest).toEqual([{ relation: "parent", other: { id: ids.Otto, display_name: "Otto" }, because: "daughter" }]);
+    expect((await fam(ids.June)).suggest).toEqual([]);
+    // linking through the add-a-relative call: the suggestion goes and the derived family shows
+    await req(MOM, `/api/people/${ids.Otto}/family`, { relation: "child", person_id: ids.Ella });
+    await req(MOM, `/api/people/${ids.Otto}/family`, { relation: "child", person_id: ids.Sal });
+    const ella = await fam(ids.Ella);
+    expect(ella.suggest).toEqual([]);
+    expect(ella.siblings.map((x: any) => x.display_name)).toEqual(["Sal"]);
+    expect((await fam(ids.Otto)).suggest.map((x: any) => x.other.display_name).sort()).toEqual(["Ivy", "Kat", "Ruby"]);
+  });
+});
+
 describe("pets (#13)", () => {
   it("tags by hand, suggests from Claude's tags, and leaves hidden photos out of the pet's list", async () => {
     const [p, q, h] = [await mkPhoto(), await mkPhoto(), await mkPhoto()];

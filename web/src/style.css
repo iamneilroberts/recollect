@@ -542,6 +542,9 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .comments .comment p { margin:.15rem 0; white-space:pre-wrap; }
 .rel-row { margin:.4rem 0; }
 .rel-row > .sub { margin:0 0 .2rem; }
+.rel-row > .said { margin:.15rem 0; }
+.fam-suggest { border:1px solid var(--muted); border-radius:8px; padding:.6rem .75rem; margin:.5rem 0; }
+.fam-suggest .row { align-items:center; margin:.25rem 0; }
 .voice .vphoto { max-width:100%; max-height:55vh; display:block; margin:0 auto; border-radius:8px; }
 .voice .prompt { font-size:1.1rem; }
 .voice .bigmic .mic-btn { font-size:1.6rem; padding:.7rem 1.4rem; }
