@@ -35,20 +35,15 @@ exploreApi.get("/explore", async (c) => {
   const [shown, faces] = await Promise.all([
     liveAssertions(db, ids, ["date_earliest", "date_latest", "place", "event", "tags"]).then(resolve),
     db.prepare(
-      `SELECT DISTINCT f.photo_id, f.person_id, pe.display_name, pe.birth_year, pe.relation_to_me FROM faces f JOIN people pe ON pe.id = f.person_id JOIN photos p ON p.id = f.photo_id
+      `SELECT DISTINCT f.photo_id, f.person_id, pe.display_name FROM faces f JOIN people pe ON pe.id = f.person_id JOIN photos p ON p.id = f.photo_id
         WHERE f.status = 'confirmed' AND ${FRONT}`,
-    ).all<{ photo_id: string; person_id: string; display_name: string; birth_year: number | null; relation_to_me: string | null }>(),
+    ).all<{ photo_id: string; person_id: string; display_name: string }>(),
   ]);
   const names = new Map<string, string>(); // `${kind}:${value}` -> label
   const label = (k: Kind, v: string) => names.get(`${k}:${v}`) ?? (k === "decade" ? `${v}s` : v);
   const placeIds = new Set<string>(), eventIds = new Set<string>();
   const people = new Map<string, string[]>();
-  const who = new Map<string, { birth_year: number | null; relation_to_me: string | null }>(); // tells two people with one name apart (#8)
-  for (const f of faces.results) {
-    people.set(f.photo_id, [...(people.get(f.photo_id) ?? []), f.person_id]);
-    names.set(`person:${f.person_id}`, f.display_name);
-    who.set(f.person_id, { birth_year: f.birth_year, relation_to_me: f.relation_to_me });
-  }
+  for (const f of faces.results) { people.set(f.photo_id, [...(people.get(f.photo_id) ?? []), f.person_id]); names.set(`person:${f.person_id}`, f.display_name); }
 
   const all = rows.map((r) => {
     const s = shown.get(r.id) ?? {};
@@ -76,11 +71,11 @@ exploreApi.get("/explore", async (c) => {
   // every selected value, of every kind; dated photos oldest first by the middle of their range, then undated
   const hits = all.filter((p) => KINDS.every((k) => sel[k].every((v) => p.keys[k].includes(v))))
     .sort((a, b) => (a.mid ?? Infinity) - (b.mid ?? Infinity) || a.row.ready_at - b.row.ready_at);
-  const facets = {} as Record<Kind, { id: string; name: string; n: number; birth_year?: number | null; relation_to_me?: string | null }[]>;
+  const facets = {} as Record<Kind, { id: string; name: string; n: number }[]>;
   for (const k of KINDS) {
     const n = new Map<string, number>(sel[k].map((v) => [v, 0])); // a selected value always has its label
     for (const p of hits) for (const v of p.keys[k]) n.set(v, (n.get(v) ?? 0) + 1);
-    facets[k] = [...n].map(([id, count]) => ({ id, name: label(k, id), n: count, ...(k === "person" ? who.get(id) : {}) }))
+    facets[k] = [...n].map(([id, count]) => ({ id, name: label(k, id), n: count }))
       .sort((a, b) => (k === "decade" ? Number(a.id) - Number(b.id) : b.n - a.n || a.name.localeCompare(b.name)));
   }
   const shownHits = hits.slice(0, MAX_EXPLORE);

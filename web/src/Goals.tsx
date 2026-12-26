@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, plural } from "./api";
+import { api, plural, useMe } from "./api";
 
 // Family goals on a batch ("Name everyone in Grandma's album": 142 of 300 faces named), and who helped on a photo.
 // Cooperative only: the family works toward a goal together and everyone who helped is thanked.
@@ -24,6 +24,7 @@ export const names = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slic
 
 export function GoalRow({ g, onRemove }: { g: Goal; onRemove?: () => void }) {
   const pct = g.total ? Math.round((g.done / g.total) * 100) : 0;
+  const me = useMe(); // admin tools off: only the goal's setter sees Remove (#22)
   return (
     <li className={"goal" + (g.done_at ? " done" : "")}>
       <b>{g.title}</b>
@@ -36,7 +37,7 @@ export function GoalRow({ g, onRemove }: { g: Goal; onRemove?: () => void }) {
           <span className="gacts">
             {g.total > g.done + (g.auto ?? 0) && <a className="btnlink" href={helpHref(g)}>Help with this</a>}
             {!!g.auto && <a className="btnlink" href="#/review/auto">Check {plural(g.auto, "auto-tag")}</a>}
-            {onRemove && g.can_remove && <button className="linkish" onClick={onRemove}>Remove goal</button>}
+            {onRemove && g.can_remove && (!me?.masked || g.created_by === me.email) && <button className="linkish" onClick={onRemove}>Remove goal</button>}
           </span>
         </>
       )}

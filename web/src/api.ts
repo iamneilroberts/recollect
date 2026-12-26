@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 export async function api<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
+  if (method !== "GET") labelsP = null; // any change may add, rename or merge someone: ask for the labels again
   const r = await fetch(url, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
@@ -178,13 +179,16 @@ export function displayNames(people: Named[]): Map<string, string> {
   return new Map(uniq.map((p) => [p.id, (n.get(key(p)) ?? 0) < 2 ? p.display_name
     : p.birth_year ? `${p.display_name} (b. ${p.birth_year})` : p.relation_to_me ? `${p.display_name} (${p.relation_to_me})` : p.display_name]));
 }
-/** displayNames over everyone, for screens that only have a person's id and name (the photo's people). Asked once per page load. */
+/** displayNames over everyone, so a label never depends on which people a screen happens to list. Cached until the
+ *  next change (any non-GET api() call); `dep` asks again when it changes (e.g. a photo's faces). */
 let labelsP: Promise<Map<string, string>> | null = null;
-export function usePeopleLabels() {
+export function usePeopleLabels(dep?: unknown) {
   const [m, setM] = useState<Map<string, string>>(new Map());
   useEffect(() => {
-    (labelsP ??= api<PersonRow[]>("GET", "/api/people").then(displayNames, (e) => { labelsP = null; throw e; })).then(setM).catch(() => {});
-  }, []);
+    let live = true;
+    (labelsP ??= api<PersonRow[]>("GET", "/api/people").then(displayNames, (e) => { labelsP = null; throw e; })).then((x) => live && setM(x)).catch(() => {});
+    return () => { live = false; };
+  }, [dep]);
   return m;
 }
 

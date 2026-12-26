@@ -66,7 +66,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [photo, setPhoto] = useState<PhotoDetail | null>(() => loaded.get(id)?.photo ?? null);
   const [m3, setM3] = useState<M3>(() => loaded.get(id)?.m3 ?? { shown: {}, pending: [] });
   const [error, setError] = useState("");
-  const labels = usePeopleLabels(); // "Bea (b. 1990)" where two people share a name (#8)
+  const labels = usePeopleLabels(photo?.faces?.map((f) => f.person_id).join()); // "Bea (b. 1990)" where two people share a name (#8)
   const [sheetId, setSheetId] = useState<string | null>(null);
   // a face placed by hand where none was detected: tap to place (tap again to move), resize, then name it
   const [placing, setPlacing] = useState(false);
@@ -267,7 +267,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const cls = (f: Face) => (f.status === "confirmed" ? "ok" : f.status === "suggested" ? "maybe" : f.status === "auto" ? "auto" : f.status === "ignored" ? "ign" : "unk");
   const zb = zoom.bind(area.w, area.h, dw * s, dh * s);
   const mk = 96 / Math.max(dw, dh); // mini-map scale
-  const nm = (f: Face) => (f.person_id && labels.get(f.person_id)) || f.person_name;
+  // a label made before a rename is ignored: it must still start with the name the face has now
+  const nm = (f: Face) => { const l = f.person_id && labels.get(f.person_id); return l && f.person_name && l.startsWith(f.person_name) ? l : f.person_name; };
   const chipText = (f: Face) =>
     f.status === "confirmed" ? `${nm(f)} ✓` : f.status === "suggested" ? `${nm(f) ?? "Someone"}?` : f.status === "auto" ? `${nm(f)} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
 
@@ -661,7 +662,7 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
             ) : (
               <>
                 {face.status !== "confirmed" && (
-                  <NamePicker draft={`sheet|${face.id}`} people={face.person_id ? people.filter((p) => p.id !== face.person_id) : people} count={1} busy={busy}
+                  <NamePicker draft={`sheet|${face.id}`} people={face.person_id ? people.filter((p) => p.id !== face.person_id) : people} all={people} count={1} busy={busy}
                     focus={face.status === "unknown" || !!draft}
                     onSave={(t) => act("person_id" in t ? { action: "confirm", ...t } : { action: "new_person", ...t })} />
                 )}

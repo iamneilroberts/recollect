@@ -109,10 +109,13 @@ export function Hidden() {
 
 /** #12: a hidden or sensitive photo says so on the photo itself, not at the bottom of its details. */
 export function PrivacyBanner({ privacy }: { privacy?: Privacy }) {
+  const me = useMe();
   if (!privacy || (!privacy.hidden && !privacy.sensitive)) return null;
+  // the hider by first name, not email: "you", or the part before the @
+  const who = !privacy.hidden_by ? null : privacy.hidden_by === me?.email ? "you" : privacy.hidden_by.split("@")[0];
   return (
     <p className="pbanner">
-      {[privacy.hidden && `Hidden${privacy.hidden_by ? ` by ${privacy.hidden_by}` : ""}: only ${privacy.hidden_by ?? "whoever hid it"} and the admins can see it`,
+      {[privacy.hidden && (who ? `Hidden by ${who} · only ${who} and the admins can see it` : "Hidden · only the admins and whoever hid it can see it"),
         privacy.sensitive && "Sensitive: never shared or downloaded"].filter(Boolean).join(" · ")}
     </p>
   );
@@ -122,6 +125,7 @@ export function PrivacyBanner({ privacy }: { privacy?: Privacy }) {
 export function PrivacyControls({ id, privacy, onChanged }: { id: string; privacy?: Privacy; onChanged: () => void | Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const me = useMe(), masked = !!me?.masked; // admin tools off: only what a member could do (#22)
   if (!privacy) return null;
   async function act(method: "POST" | "DELETE", what: "hide" | "unhide" | "sensitive") {
     setBusy(true);
@@ -141,7 +145,7 @@ export function PrivacyControls({ id, privacy, onChanged }: { id: string; privac
       {privacy.hidden ? (
         <>
           <p className="sub">Hidden{privacy.hidden_by ? ` by ${privacy.hidden_by}` : ""}. Only you and the admins can see it; it is hidden everywhere else and can't be shared.</p>
-          {privacy.can_unhide && <button className="big" disabled={busy} onClick={() => act("POST", "unhide")}>Unhide</button>}
+          {privacy.can_unhide && (!masked || privacy.hidden_by === me?.email) && <button className="big" disabled={busy} onClick={() => act("POST", "unhide")}>Unhide</button>}
         </>
       ) : (
         <>
@@ -151,7 +155,7 @@ export function PrivacyControls({ id, privacy, onChanged }: { id: string; privac
       )}
       <p className="sub">Sensitive: blurred in lists until tapped, and never shared or downloaded. Only an admin can clear it.</p>
       {privacy.sensitive ? (
-        privacy.can_clear_sensitive && <button className="big" disabled={busy} onClick={() => act("DELETE", "sensitive")}>Clear sensitive</button>
+        privacy.can_clear_sensitive && !masked && <button className="big" disabled={busy} onClick={() => act("DELETE", "sensitive")}>Clear sensitive</button>
       ) : (
         <button className="big" disabled={busy} onClick={() => act("POST", "sensitive")}>Mark as sensitive</button>
       )}

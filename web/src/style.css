@@ -1001,4 +1001,5 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
   display:flex; align-items:center; justify-content:center; gap:.35rem; background:var(--ai-soft); color:var(--ai); border-bottom:1px dashed var(--ai); font-size:.95rem; }
 .asmember .linkish { color:var(--ai); font-weight:700; min-height:2.75rem; }
 :root:has(.asmember) body { padding-top:calc(2.75rem + env(safe-area-inset-top)); }
-:root:has(.asmember) .page.photo, :root:has(.asmember) .feed { top:2.75rem; }
+:root:has(.asmember) { scroll-padding-top:calc(2.75rem + env(safe-area-inset-top)); }
+:root:has(.asmember) .page.photo, :root:has(.asmember) .feed, :root:has(.asmember) .slideshow, :root:has(.asmember) .viewer { top:2.75rem; }

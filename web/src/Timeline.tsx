@@ -148,7 +148,7 @@ export function PlaceMap() {
   const xy = (p: { lat: number; lon: number }) => [W / 2 + (p.lon - (lo0 + lo1) / 2) * k * scale, H / 2 - (p.lat - (la0 + la1) / 2) * scale];
   const picked = on.find((p) => p.id === pick);
   const shown = people.filter((p) => (p.confirmed_count ?? 1) > 0 || p.id === who);
-  const label = displayNames(shown);
+  const label = displayNames(people); // from everyone, not just those listed (#8)
 
   return (
     <main className="page">

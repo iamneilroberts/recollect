@@ -1827,8 +1827,7 @@ export function mockApi(): Plugin {
           const facets = Object.fromEntries(K.map((k) => {
             const n = new Map(sp.getAll(k).map((v) => [v, 0]));
             for (const h of hits) for (const v of h.k[k]) n.set(v, (n.get(v) ?? 0) + 1);
-            const who = (id: string) => { const pe = people.find((x) => x.id === id); return pe ? { birth_year: pe.birth_year, relation_to_me: pe.relation_to_me } : {}; };
-            return [k, [...n].map(([id, c]) => ({ id, name: name(k, id), n: c, ...(k === "person" ? who(id) : {}) })).sort((a, b) => (k === "decade" ? Number(a.id) - Number(b.id) : b.n - a.n))];
+            return [k, [...n].map(([id, c]) => ({ id, name: name(k, id), n: c })).sort((a, b) => (k === "decade" ? Number(a.id) - Number(b.id) : b.n - a.n))];
           }));
           const g = new Map<string | null, string[]>();
           if (grp) for (const h of hits) for (const v of h.k[grp].length ? h.k[grp] : [null]) g.set(v, [...(g.get(v) ?? []), h.p.id]);

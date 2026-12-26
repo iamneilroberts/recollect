@@ -64,14 +64,6 @@ async function place(name: string) {
 const count = (facets: any[], id: string) => facets.find((f) => f.id === id)?.n ?? 0;
 
 describe("GET /api/explore", () => {
-  it("gives each person's birth year and relation, so two people with one name can be told apart (#8)", async () => {
-    const [a, b] = [await person("Bea"), await person("Bea")];
-    await E.DB.prepare("UPDATE people SET birth_year = 1990, relation_to_me = 'daughter' WHERE id = ?").bind(a).run();
-    await photo({ people: [a, b] });
-    const r = await getJ("/api/explore");
-    expect(r.facets.person).toEqual(expect.arrayContaining([
-      { id: a, name: "Bea", n: 1, birth_year: 1990, relation_to_me: "daughter" }, { id: b, name: "Bea", n: 1, birth_year: null, relation_to_me: null }]));
-  });
   it("counts every facet over all listed photos, with labels", async () => {
     const ella = await person("Ella"), lake = await place("The lake");
     await photo({ year: "1964", place: lake, tags: ["Beach"], people: [ella] });
@@ -79,7 +71,7 @@ describe("GET /api/explore", () => {
     await photo();
     const r = await getJ("/api/explore");
     expect(r.total).toBe(3);
-    expect(r.facets.person).toEqual([{ id: ella, name: "Ella", n: 1, birth_year: null, relation_to_me: null }]);
+    expect(r.facets.person).toEqual([{ id: ella, name: "Ella", n: 1 }]);
     expect(r.facets.decade.map((d: any) => [d.id, d.name, d.n])).toEqual([["1960", "1960s", 1], ["1970", "1970s", 1]]);
     expect(r.facets.place).toEqual([{ id: lake, name: "The lake", n: 1 }]);
     expect(r.facets.tag.map((t: any) => [t.id, t.n])).toEqual([["beach", 2], ["dog", 1]]);

@@ -2,13 +2,13 @@
 // each is in. Tapping one narrows the photos to those matching every pick (kept in the URL) and the counts follow.
 // Phones get one scrolling row per kind instead of the cloud.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, displayNames, plural, setPhotoList, useMe, type ImgInfo, type ListMeta } from "./api";
+import { api, plural, setPhotoList, useMe, usePeopleLabels, type ImgInfo, type ListMeta } from "./api";
 import { Capped } from "./Capped";
 import { TileBody } from "./Details";
 import { ViewTabs } from "./Timeline";
 
 type Kind = "person" | "decade" | "place" | "event" | "tag" | "batch";
-type Facet = { id: string; name: string; n: number; birth_year?: number | null; relation_to_me?: string | null };
+type Facet = { id: string; name: string; n: number };
 type Res = { facets: Record<Kind, Facet[]>; photos: (ImgInfo & ListMeta)[]; total: number; groups?: { key: string | null; label: string; photo_ids: string[] }[] };
 
 const KINDS: [Kind, string][] = [["person", "People"], ["decade", "Decades"], ["place", "Places"], ["event", "Events"], ["tag", "Tags"], ["batch", "Batches"]];
@@ -50,7 +50,7 @@ function useFlip(box: React.RefObject<HTMLElement | null>, dep: unknown, layout:
 export function Explore({ query }: { query: string }) {
   const [d, setD] = useState<(Res & { q: string }) | null>(null); // q: the query these results answer
   const names = useRef(new Map<string, string>()); // "kind:id" -> label, from every answer so far
-  const who = useRef(new Map<string, Facet>()); // every person seen so far, to tell two with one name apart (#8)
+  const label = usePeopleLabels(); // from everyone, so two people with one name are told apart the same way everywhere (#8)
   const admin = useMe()?.role === "admin";
   const [moreKinds, setMoreKinds] = useState(false);
   const [error, setError] = useState("");
@@ -63,7 +63,6 @@ export function Explore({ query }: { query: string }) {
     api<Res>("GET", `/api/explore?${query}`).then((r) => {
       if (!live) return;
       for (const [k] of KINDS) for (const f of r.facets[k]) names.current.set(`${k}:${f.id}`, f.name);
-      for (const f of r.facets.person) if (f.n || !who.current.has(f.id)) who.current.set(f.id, f);
       setD({ ...r, q: query });
     }).catch((e) => live && setError(`Could not load (${e.message})`));
     return () => { live = false; };
@@ -79,7 +78,6 @@ export function Explore({ query }: { query: string }) {
     go(p);
   };
   const setGroup = (g: string) => { const p = new URLSearchParams(query); if (g) p.set("group", g); else p.delete("group"); go(p); };
-  const label = displayNames([...who.current.values()].map((f) => ({ ...f, display_name: f.name })));
   const nameOf = (k: Kind, id: string) => (k === "person" && label.get(id)) || names.current.get(`${k}:${id}`) || id;
   const picked = KINDS.flatMap(([k]) => params.getAll(k).map((v) => ({ k, v, name: nameOf(k, v) })));
   // members: no Batches or Group by (#16); phones: People and Decades until "More filters"
@@ -90,11 +88,12 @@ export function Explore({ query }: { query: string }) {
   const size = (n: number) => Math.min(4, 1 + Math.floor((3 * Math.log(n)) / Math.log(max)));
 
   const byId = new Map(d?.photos.map((p) => [p.id, p]));
-  const sections = d?.groups ? d.groups.map((g) => ({ key: g.key ?? "", label: g.label, ps: g.photo_ids.map((i) => byId.get(i)!) })) : [{ key: "", label: null, ps: d?.photos ?? [] }];
+  const groups = admin ? d?.groups : undefined; // Group by is an admin tool: a member's ?group= link shows the plain list (#16)
+  const sections = groups ? groups.map((g) => ({ key: g.key ?? "", label: g.label, ps: g.photo_ids.map((i) => byId.get(i)!) })) : [{ key: "", label: null, ps: d?.photos ?? [] }];
   const order = sections.flatMap((s) => s.ps.map((p) => p.id));
-  const cols = !narrow && !!d?.groups && d.groups.length <= 6;
+  const cols = !narrow && !!groups && groups.length <= 6;
   const stale = !!d && d.q !== query; // new picks, answer not back yet: the old results stay, dimmed
-  useFlip(box, d, `${narrow}/${cols && d!.groups!.length}`);
+  useFlip(box, d, `${narrow}/${cols && groups!.length}`);
 
   return (
     <main className="page explore">
@@ -142,7 +141,7 @@ export function Explore({ query }: { query: string }) {
             )}
           </div>
           {!d.total && <p className="empty">No photos have all of these.</p>}
-          <div ref={box} className={cols ? "ecols" : undefined} style={cols ? { gridTemplateColumns: `repeat(${d.groups!.length}, minmax(0, 1fr))` } : undefined}>
+          <div ref={box} className={cols ? "ecols" : undefined} style={cols ? { gridTemplateColumns: `repeat(${groups!.length}, minmax(0, 1fr))` } : undefined}>
             {sections.map((s) => (
               <section key={s.key}>
                 {s.label && <h3>{s.label} <span className="sub">· {plural(s.ps.length, "photo")}</span></h3>}
