@@ -51,3 +51,8 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [x] Connections (#/connections): reviewed, fixed (default centre, keyboard, zoom, Back, CSS leak), merged 9487c53
 - [x] Deployed Worker c586f006 (no migrations); filed #38–#42 for Lifelines, Similarity map, Map slider, This year, Then-and-now
 - [ ] Neil: try all three on a phone
+- [x] Wall shows single unnamed faces (Worker 6ee5fd11); Connections fills the window + "← Whole family" (00b2b119)
+- [x] American spelling in UI + AI prompts (7b19b9d2)
+- [x] Auto re-read of out-of-date photos after 10 quiet min (migration 0034, Worker d5be64fb)
+- [x] Family section uses "Who are they to you?" + one-tap links (Worker b2abbc65)
+- [ ] Neil: create a fine-grained GitHub token (Issues: read/write on recollect) and `wrangler secret put GITHUB_TOKEN`
