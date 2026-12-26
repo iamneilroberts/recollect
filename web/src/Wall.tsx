@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, plural, type Crop, type PersonRow } from "./api";
 import { FaceCrop } from "./Faces";
-import { NamePicker } from "./Feed";
+import { forget, NamePicker } from "./Feed";
 import { PeopleViews } from "./PeopleViews";
 import { RecordTabs } from "./Records";
 import type { GroupTotals } from "./Unknown";
@@ -29,6 +29,8 @@ export function Wall() {
   const [open, setOpen] = useState<Group | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const opener = useRef<HTMLElement | null>(null); // the tile that opened the sheet, to give focus back
+  const close = () => { setOpen(null); opener.current?.focus(); };
 
   const load = useCallback(async () => {
     try {
@@ -64,7 +66,7 @@ export function Wall() {
       <div className="wall">
         {wallOrder(tiles).map(({ t, size }) => {
           const cls = "wt " + ["l", "m", "s"][size];
-          const label = t.person ? `${t.person.display_name}, ${plural(t.n, "photo")}` : `Unnamed, looks like the same person in ${plural(t.n, "photo")}`;
+          const label = t.person ? `${t.person.display_name}, ${plural(t.n, "photo")}` : `Unnamed: ${plural(t.n, "face")} that look like the same person`;
           const inner = (
             <>
               <FaceCrop crop={t.crop} className="fill" />
@@ -74,29 +76,34 @@ export function Wall() {
           return t.person ? (
             <a key={t.key} className={cls} href={`#/people/${t.person.id}`} title={label} aria-label={label}>{inner}</a>
           ) : (
-            <button key={t.key} className={cls + " unk"} onClick={() => setOpen(t.group!)} title={label} aria-label={label}>{inner}</button>
+            <button key={t.key} className={cls + " unk"} onClick={(e) => { opener.current = e.currentTarget; setOpen(t.group!); }} title={label} aria-label={label}>{inner}</button>
           );
         })}
       </div>
-      {open && <NameSheet g={open} people={people ?? []} onClose={() => setOpen(null)}
-        onNamed={async (msg) => { setOpen(null); setNote(msg); await load(); }} />}
+      {open && <NameSheet g={open} people={people ?? []} onClose={close}
+        onDone={async (msg, ok) => { close(); setNote(ok ? msg : ""); await load(); if (!ok) setError(msg); }} />}
     </main>
   );
 }
 
 /** Name an unknown look-alike group from the wall: one answer for all its faces, the same call the Unknown faces page makes. */
-function NameSheet({ g, people, onClose, onNamed }: { g: Group; people: PersonRow[]; onClose: () => void; onNamed: (msg: string) => Promise<void> }) {
+function NameSheet({ g, people, onClose, onDone }: { g: Group; people: PersonRow[]; onClose: () => void; onDone: (msg: string, ok: boolean) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const draft = `wall|${g.id}`;
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
   async function save(target: object, name: string) {
     setBusy(true);
-    setError("");
     try {
-      const r = await api<{ named: number }>("POST", "/api/face-groups/name", { face_ids: g.faces.map((f) => f.face_id), ...target });
-      await onNamed(`Named ${plural(r.named, "face")} as ${name}.`);
+      const r = await api<{ named: number; skipped: number }>("POST", "/api/face-groups/name", { face_ids: g.faces.map((f) => f.face_id), ...target });
+      forget(draft);
+      await onDone(`Named ${plural(r.named, "face")} as ${name}.` + (r.skipped ? ` ${plural(r.skipped, "face")} left as they were (already named, or someone said they aren't ${name}).` : ""), true);
     } catch (e) {
-      setError(`That did not work (${(e as Error).message})`);
-      setBusy(false);
+      // the group may have changed under us (409 when none of its faces can be named now): close and reload the wall
+      await onDone(`That did not work (${(e as Error).message}). The faces have been reloaded.`, false);
     }
   }
   return (
@@ -106,16 +113,15 @@ function NameSheet({ g, people, onClose, onNamed }: { g: Group; people: PersonRo
           <FaceCrop crop={g.faces[0]} className="med" />
           <div>
             <strong>Who is this?</strong>
-            <p className="sub">Looks like the same person in {plural(g.size, "photo")}.</p>
+            <p className="sub">{plural(g.size, "face")} that look like the same person.</p>
           </div>
           <button className="close-x" onClick={onClose} aria-label="Close">×</button>
         </div>
         {g.faces.length > 1 && <div className="wallgroup">{g.faces.slice(0, 12).map((f) => <FaceCrop key={f.face_id} crop={f} className="sm" />)}</div>}
         <div className="stack">
-          <NamePicker draft={`wall|${g.id}`} people={people} count={g.faces.length} busy={busy} focus onSave={save} />
+          <NamePicker draft={draft} people={people} count={g.faces.length} busy={busy} focus onSave={save} />
           <a href="#/review/unknown">One of these isn't the same person? Check them one by one →</a>
         </div>
-        {error && <p className="error">{error}</p>}
       </div>
     </div>
   );
