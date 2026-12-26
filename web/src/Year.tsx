@@ -74,7 +74,7 @@ export function YearPage({ year }: { year: number | null }) {
 /** Home card: a random year that has photos (a new one on each load), a few thumbnails and a link. */
 export function YearCard() {
   const [d, setD] = useState<YearData | null>(null);
-  useEffect(() => { api<YearData>("GET", "/api/year?pick=random").then(setD).catch(() => {}); }, []);
+  useEffect(() => { api<YearData>("GET", "/api/year?pick=random&limit=6").then(setD).catch(() => {}); }, []);
   if (!d || !d.photos.length) return null;
   return (
     <section className="card yearcard" aria-label="This year in the family">

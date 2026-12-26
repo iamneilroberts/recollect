@@ -957,3 +957,5 @@ button.chip.ec:hover { background:var(--card); }
 .yearnav h2 { margin:0; }
 .yearnav button.chip:disabled { opacity:.4; cursor:default; }
 .yearpage section { margin-top:1rem; }
+.yearpage a.chip { gap:.35rem; }
+.yearpage a.chip .n { color:var(--muted); font-size:.8rem; }

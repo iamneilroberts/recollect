@@ -51,9 +51,9 @@ async function photo(o: Opts = {}) {
       .bind(newId(), id, p).run();
   return id;
 }
-async function person(name: string, birth: number | null = null) {
+async function person(name: string, birth: number | null = null, death: number | null = null) {
   const id = newId();
-  await E.DB.prepare("INSERT INTO people (id, display_name, birth_year, created_by, created_at, updated_at) VALUES (?, ?, ?, 'x', 0, 0)").bind(id, name, birth).run();
+  await E.DB.prepare("INSERT INTO people (id, display_name, birth_year, death_year, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'x', 0, 0)").bind(id, name, birth, death).run();
   return id;
 }
 async function place(name: string) {
@@ -79,6 +79,17 @@ describe("GET /api/year/:y", () => {
     expect((await getJ("/api/year/1975")).prev).toBe(1970);
     expect((await getJ("/api/year")).year).toBe(1964); // busiest year when none is asked for (ties: the later year)
     expect((await get("/api/year/abc")).status).toBe(400);
+  });
+
+  it("leaves out broad date guesses and gives no age after a death year", async () => {
+    const otto = await person("Otto", 1900, 1950);
+    await photo({ from: "1940", to: "1979" });
+    await photo({ from: "1955", to: "1958", people: [otto] });
+    const r = await getJ("/api/year/1956");
+    expect(r.total).toBe(1);
+    expect(r.people).toEqual([{ id: otto, name: "Otto", n: 1, age: null }]);
+    expect(r.years.map((y: any) => y.year)).toEqual([1955, 1956, 1957, 1958]);
+    expect((await getJ("/api/year/1956?limit=1")).photos).toHaveLength(1);
   });
 
   it("never shows a hidden photo in the photos, people or places", async () => {
