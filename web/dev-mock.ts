@@ -1830,8 +1830,18 @@ export function mockApi(): Plugin {
         if (path === "/api/map") {
           const home = places.find((x) => x.city === "Thornton");
           if (home && home.lat === undefined) { home.lat = 30.548; home.lon = -88.175; }
-          return send({ places: places.map((pl) => { const ps = linkedTo("place", pl.id); return { id: pl.id, name: pl.name, city: pl.city, state: pl.state, country: pl.country, lat: pl.lat ?? null, lon: pl.lon ?? null, photo_count: ps.length, cover: ps[0] ? img(ps[0]) : null }; })
-            .filter((x) => x.photo_count > 0 || x.lat !== null) });
+          const sp = url.searchParams;
+          const from = sp.get("from") ? Number(sp.get("from")) : null, to = sp.get("to") ? Number(sp.get("to")) : null, who = sp.get("person");
+          const span = fronts().map(years).filter(Boolean) as { year_lo: number; year_hi: number }[];
+          const keep = (p: P) => {
+            if (who && !faces.some((f) => f.photo_id === p.id && f.person_id === who && f.status === "confirmed")) return false;
+            if (from === null && to === null) return true;
+            const y = years(p);
+            return !!y && y.year_hi >= (from ?? -Infinity) && y.year_lo <= (to ?? Infinity);
+          };
+          return send({ years: span.length ? { min: Math.min(...span.map((y) => y.year_lo)), max: Math.max(...span.map((y) => y.year_hi)) } : null,
+            places: places.map((pl) => { const ps = linkedTo("place", pl.id).filter(keep); return { id: pl.id, name: pl.name, city: pl.city, state: pl.state, country: pl.country, lat: pl.lat ?? null, lon: pl.lon ?? null, photo_count: ps.length, cover: ps[0] ? img(ps[0]) : null }; })
+              .filter((x) => x.photo_count > 0 || x.lat !== null) });
         }
         if ((r = path.match(/^\/api\/places\/(\w+)\/position$/)) && m === "PUT") {
           const pl = places.find((x) => x.id === r![1]);
