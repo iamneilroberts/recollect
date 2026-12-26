@@ -84,5 +84,5 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] join: request access + admin approve/decline + invite links (0038 applied after backup pre-0038-2026-12-26.sql) — security-reviewed, fixed, merged
 - [x] home-feed: members Home = scroll feed, compact people line, to-dos in Review, goals/news/year feed cards — reviewed, fixed, merged
 - [x] photo-tags: caption edit + admin restore, @mentions (0040 applied after backup pre-0040-2026-12-26.sql), compact chips, face boxes — reviewed, fixed, merged
-- [ ] photo-adjust lane: auto-adjust + detailed adjustments + crop, by tagged people/admins, original kept, revert
+- [x] photo-adjust lane: auto-adjust + detailed adjustments + crop, by tagged people/admins, original kept, revert — shipped (0041, 8984977e); admin switch off for now
 - [x] feed-games: score strip + leaderboard (0042 applied after backup pre-0042-2026-12-26.sql; homelab scans credited) — reviewed, fixed, merged
