@@ -29,6 +29,7 @@ import { PetPage, PetsList } from "./Pets";
 import { GedcomImport } from "./Family";
 import { VoiceReview } from "./VoiceReview";
 import { Wall } from "./Wall";
+import { Connections } from "./Connections";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -120,6 +121,8 @@ export function App() {
         <EventPage key={ev[1]} id={decodeURIComponent(ev[1])} />
       ) : pt ? (
         <PetPage key={pt[1]} id={decodeURIComponent(pt[1])} />
+      ) : path === "#/connections" ? (
+        <Connections query={query} />
       ) : path === "#/pets" ? (
         <PetsList />
       ) : path === "#/family-tree/import" ? (
