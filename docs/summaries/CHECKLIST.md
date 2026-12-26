@@ -85,4 +85,4 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] home-feed: members Home = scroll feed, compact people line, to-dos in Review, goals/news/year feed cards — reviewed, fixed, merged
 - [x] photo-tags: caption edit + admin restore, @mentions (0040 applied after backup pre-0040-2026-12-26.sql), compact chips, face boxes — reviewed, fixed, merged
 - [ ] photo-adjust lane: auto-adjust + detailed adjustments + crop, by tagged people/admins, original kept, revert
-- [ ] feed-games lane: score strip + leaderboard cards in the feed; full leaderboard page by category with explanations and links to raise your score
+- [x] feed-games: score strip + leaderboard (0042 applied after backup pre-0042-2026-12-26.sql; homelab scans credited) — reviewed, fixed, merged
