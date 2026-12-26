@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, placeName, placeWhere, plural, type Crop } from "./api";
+import { api, placeName, placeWhere, plural, useMe, type Crop } from "./api";
 import { FaceCrop } from "./Faces";
 import { RecordTabs } from "./Records";
 
@@ -17,11 +17,12 @@ const personLine = (p: PersonSide) =>
   [p.full_name !== p.display_name ? p.full_name : null, p.nicknames.length ? `also “${p.nicknames.join("”, “")}”` : null, p.relation_to_me,
     p.birth_year ? `born ${p.birth_year}` : null, plural(p.photo_count, "photo")].filter(Boolean).join(" · ");
 
-/** "Possible duplicates (3)" for the top of the People, Places and Events lists; nothing when there are none. */
+/** "Possible duplicates (3)" for the top of the People, Places and Events lists, for admins (#13); nothing when there are none. */
 export function TidyLink() {
   const [n, setN] = useState(0);
-  useEffect(() => { api<{ total: number }>("GET", "/api/hygiene/count").then((r) => setN(r.total)).catch(() => {}); }, []);
-  return n && !location.hash.startsWith("#/tidy") ? <p><a className="big btnlink" href="#/tidy">Possible duplicates ({n})</a></p> : null;
+  const admin = useMe()?.role === "admin";
+  useEffect(() => { if (admin) api<{ total: number }>("GET", "/api/hygiene/count").then((r) => setN(r.total)).catch(() => {}); }, [admin]);
+  return admin && n && !location.hash.startsWith("#/tidy") ? <p><a className="big btnlink" href="#/tidy">Possible duplicates ({n})</a></p> : null;
 }
 
 /** Places and people that look like the same one: keep one (the other merges into it), or say they are not the same. */

@@ -894,9 +894,6 @@ header .themehead:hover { color:var(--fg); }
 .kbadges li { position:relative; display:flex; flex-direction:column; padding:.35rem .7rem .35rem .9rem; font-size:.95rem; line-height:1.3; background:var(--card); border-radius:6px; max-width:16rem; }
 .kbadges li::before { content:""; position:absolute; left:0; top:0; width:.6rem; height:.6rem; background:var(--primary); clip-path:polygon(0 0,100% 0,0 100%); }
 .kbadges .sub { font-size:.8rem; color:var(--muted); margin:0; }
-.fbadge { position:fixed; left:50%; top:calc(4rem + env(safe-area-inset-top)); transform:translateX(-50%); z-index:22; width:min(26rem, calc(100% - 2rem)); display:flex; flex-direction:column; gap:.15rem; background:var(--primary); color:var(--on-primary); padding:.7rem 3rem .7rem 1rem; border-radius:12px; box-shadow:0 2px 12px #0005; }
-.fbadge > span:first-child { font:600 1.05rem/1.2 var(--font-head); }
-.fbadge button { position:absolute; right:.25rem; top:.25rem; width:2.75rem; height:2.75rem; border:0; background:none; color:inherit; font-size:1.4rem; cursor:pointer; }
 .fend .fdone { overflow-y:auto; justify-content:safe center; }
 
 /* family goals (Home, batch page) and credits on a photo */
@@ -1009,3 +1006,10 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
 .composer textarea { box-sizing:border-box; margin-top:.5rem; }
 .pmore { display:block; width:100%; margin:.75rem 0; }
 @media (max-width:699px) { .stagetools .tool.dl { display:none; } }
+/* #25: the feed's toast sits at the bottom, off the face, and lets taps through; a saved answer pulses the "N today" pill
+   (badges earned in a round show on the end card) */
+.ftoast { top:auto; bottom:calc(.75rem + env(safe-area-inset-bottom)); pointer-events:none; }
+.ftoday.bump { animation:bump .6s ease-out; }
+@keyframes bump { 40% { transform:scale(1.25); background:var(--primary); color:var(--on-primary); } }
+@media (prefers-reduced-motion:reduce) { .ftoday.bump { animation:none; } }
+@media (min-width:700px) and (pointer:fine) { .ftoast { bottom:4.5rem; } }
