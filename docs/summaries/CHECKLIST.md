@@ -74,6 +74,6 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] ui-cleanup: UI review 1, 2, 3, 4, 6 (Allow / Decline), 7, 9, 18, 20, 21; scanners keep Batches + scan card — reviewed, fixed, merged a045665, Worker 0253441e
 - [x] ui-cleanup-2: UI review 5, 8, 12, 16, 17, 22 (admin tools switch, same-name labels, Looks right, privacy banner, calmer Explore/Map) — reviewed, fixed, merged 9246d7e, Worker db72d7e2
 - [x] ui-pages: UI review 10, 11, 14, 19 (More as short list, one composer, person page view-first, one face count incl. sensitive) — reviewed, fixed, merged afbef21, Worker c6fff818
-- [ ] ui-members lane: UI review 13, 25 (deploy first)
-- [ ] ui-admin lane: UI review 15, 23 (built in parallel, deploy after ui-members)
+- [x] ui-members: UI review 13, 25 (People opens on Faces, Pets segment, members Review → feed, lighter wall, badges on end card) — merged d414327, Worker 1584dc54
+- [x] ui-admin: UI review 15, 23 (changes as one card per photo, batch tabs Photos · Scan · About) — merged eabe17e, Worker 2adba603
 - [ ] ui-desktop lane: UI review 24 (after both; touches People + Home)
