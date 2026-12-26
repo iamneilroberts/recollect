@@ -60,6 +60,11 @@ captionsApi.post("/photos/:id/caption/restore", async (c) => {
     "SELECT value FROM assertions WHERE id = ? AND subject_type = 'photo' AND subject_id = ? AND field = 'caption' AND source = 'user'",
   ).bind(b.assertion_id, id).first<{ value: string }>();
   if (!row) return c.json({ error: "not a caption of this photo" }, 400);
+  // already the caption showing: nothing to write, no new version, no activity line
+  const now = await db.prepare(
+    "SELECT value FROM assertions WHERE subject_type = 'photo' AND subject_id = ? AND field = 'caption' AND source = 'user' AND status != 'superseded' ORDER BY id DESC LIMIT 1",
+  ).bind(id).first<{ value: string }>();
+  if (now?.value === row.value) return c.json({ caption: JSON.parse(row.value), unchanged: true });
   await db.batch(captionStatements(db, id, JSON.parse(row.value), c.get("email")));
   return c.json({ caption: JSON.parse(row.value) });
 });

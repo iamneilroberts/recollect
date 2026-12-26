@@ -888,7 +888,7 @@ export function mockApi(): Plugin {
   const activity = () => {
     const min = 60_000, hr = 60 * min, ph = (...ids: string[]) => ids.map((id) => img(photos.find((p) => p.id === id)!));
     const all = [
-      { key: "mention:107", kind: "mention", at: actStart - 10 * min, text: "Kat mentioned you on a photo", quote: "@[Neil](neil@example.com) do you remember who took this one?", emojis: [], actors: ["Kat"], person_id: null, photos: ph("p3"), photo_count: 1, pref: "activity_mention" },
+      { key: "mention:107", kind: "mention", at: actStart - 10 * min, text: "Kat mentioned you on a photo", quote: "@neil do you remember who took this one?", emojis: [], actors: ["Kat"], person_id: null, photos: ph("p3"), photo_count: 1, pref: "activity_mention" },
       { key: "face_confirmed:106", kind: "face_confirmed", at: actStart - 20 * min, text: "3 new photos of you, tagged by Kat", quote: null, emojis: [], actors: ["Kat"], person_id: "otto", photos: ph("p1", "p2", "p5"), photo_count: 3, pref: "activity_face_confirmed" },
       { key: "reaction:105", kind: "reaction", at: actStart - 2 * hr, text: "Sal and 2 others reacted to a photo of you", quote: null, emojis: ["❤️", "😂"], actors: ["Sal", "Nell", "Bea"], person_id: null, photos: ph("p2"), photo_count: 1, pref: "activity_reaction" },
       { key: "comment:104", kind: "comment", at: actStart - 5 * hr, text: "Nell commented on a photo of you", quote: "That's the old blue car! We drove it to the lake every summer.", emojis: [], actors: ["Nell"], person_id: null, photos: ph("p5"), photo_count: 1, pref: "activity_comment" },
@@ -929,10 +929,12 @@ export function mockApi(): Plugin {
   [0.1, 0.24, 0.38, 0.62, 0.76, 0.9].forEach((x, i) => addFace(groupPhoto, x, i % 2 ? 0.35 : 0.55, 0.16));
   addFace(groupPhoto, 0.5, 0.45, 0.18, "confirmed", "ella-r");
   // @mentions (comments.ts): the members the app knows, and each photo's typed captions, newest last (caption history)
-  const members = () => [...logins, { email: "otto@example.com", person: "otto" }, { email: "nell@example.com", person: "nell" }].map((a) => {
+  const members = () => [...logins, { email: "otto@example.com", person: "otto" }, { email: "nell@example.com", person: "nell" }].map((a, i) => {
     const pe = people.find((x) => x.id === (a.email === ME ? myPerson : a.person));
-    return { email: a.email, name: pe?.display_name ?? a.email.split("@")[0], person_id: pe?.id ?? null, birth_year: pe?.birth_year ?? null, relation_to_me: pe?.relation_to_me ?? null };
+    return { id: i + 1, name: pe?.display_name ?? a.email.split("@")[0], person_id: pe?.id ?? null, birth_year: pe?.birth_year ?? null, relation_to_me: pe?.relation_to_me ?? null, me: a.email === ME };
   });
+  const MENTION = /@\[([^\]\n]{1,100})\]\(u:(\d{1,12})\)/g;
+  const plainMentions = (t: string) => t.replace(MENTION, (_x, l: string) => `@${l}`);
   const capHist = new Map<string, { id: number; caption: string; by: string; created_at: number }[]>();
   let capN = 0;
   const pushCaption = (pid: string, caption: string, by: string) => capHist.set(pid, [...(capHist.get(pid) ?? []), { id: ++capN, caption, by, created_at: Date.now() }]);
@@ -1250,7 +1252,7 @@ export function mockApi(): Plugin {
               id: p.id, copies_v: p.copies_v, rotation: p.rotation, width: x.width, height: x.height, caption: x.caption, date_label: x.date_label, sensitive: sens.has(p.id),
               people: [...new Map(fs.filter((f) => f.status === "confirmed").sort((a, b) => a.x - b.x).map((f) => [f.person_id!, { id: f.person_id!, name: pname(f.person_id) }])).values()],
               reactions: EMOJIS.map((e) => ({ emoji: e, count: rs.filter((y) => y.emoji === e).length, mine: rs.some((y) => y.emoji === e && y.who === ME) })).filter((y) => y.count),
-              comments: { count: cs.length, newest: cs[0] ? { author_name: cs[0].author_name ?? cs[0].author.split("@")[0], text: cs[0].text, created_at: cs[0].created_at, mine: cs[0].author === ME } : null },
+              comments: { count: cs.length, newest: cs[0] ? { author_name: cs[0].author_name ?? cs[0].author.split("@")[0], text: plainMentions(cs[0].text), created_at: cs[0].created_at, mine: cs[0].author === ME } : null },
               question: sens.has(p.id) ? null : sg ? { kind: "face", face: crop(sg), person: { id: sg.person_id, name: pname(sg.person_id) } }
                 : !dateLabel(p) && !skipped(`date:${p.id}`) ? { kind: "date" } : uk ? { kind: "who", face: crop(uk) } : null,
             };
@@ -1332,10 +1334,10 @@ export function mockApi(): Plugin {
           }
           if (!r[2] && m === "POST") {
             const t = String(body.text ?? "").trim();
-            if (!t || t.length > 1000) return send({ error: "invalid body" }, 400);
-            const known = members().map((x) => x.email);
-            const kept = [...new Set([...t.matchAll(/@\[([^\]\n]{1,100})\]\(([^()\s]{3,254})\)/g)].map((x) => x[2].toLowerCase()))].filter((e) => known.includes(e)).slice(0, 10);
-            const text = t.replace(/@\[([^\]\n]{1,100})\]\(([^()\s]{3,254})\)/g, (_x, l: string, e: string) => (kept.includes(e.toLowerCase()) ? `@[${l}](${e.toLowerCase()})` : `@${l}`));
+            if (!t || plainMentions(t).length > 1000 || t.length > 2000) return send({ error: "invalid body" }, 400);
+            const known = members().map((x) => x.id);
+            const kept = [...new Set([...t.matchAll(MENTION)].map((x) => Number(x[2])))].filter((id) => known.includes(id)).slice(0, 10);
+            const text = t.replace(MENTION, (x, l: string, id: string) => (kept.includes(Number(id)) ? x : `@${l}`));
             const c: Cm = { id: `c${++cn}`, photo: p.id, author: ME, author_name: "Neil", text, created_at: Date.now(), noted: false };
             comments.push(c);
             return send(out(c));
@@ -1602,6 +1604,7 @@ export function mockApi(): Plugin {
           if (r[2] === "restore" && m === "POST") {
             const h = hs.find((x) => x.id === body.assertion_id);
             if (!h) return send({ error: "not a caption of this photo" }, 400);
+            if (best(p, "caption")?.source === "user" && best(p, "caption")?.value === h.caption) return send({ caption: h.caption, unchanged: true });
             p.facts = [...(p.facts ?? []).filter((a: any) => a.field !== "caption"), { field: "caption", value: h.caption, source: "user", locked: true }];
             pushCaption(p.id, h.caption, "Neil");
             return send({ caption: h.caption });

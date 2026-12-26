@@ -46,6 +46,7 @@ export function pushMessage(items: Item[], evs: Ev[]) {
   const kinds = uniq(evs.map((e) => (e.kind === "answer" ? "comment" : e.kind)));
   const body = kinds.length > 1 ? `${actors}: ${items.length} new things on ${noun} ${of}`
     : kinds[0] === "face_confirmed" ? `${actors} tagged you in ${noun}`
+    : kinds[0] === "mention" ? `${actors} mentioned you on ${noun}`
     : `${actors} ${VERB[kinds[0]]} ${noun} ${of}`;
   return { title: "Recollect", body, url };
 }

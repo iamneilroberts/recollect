@@ -13,6 +13,7 @@ import { MEMBER, NAME } from "./goals";
 import { tzOf } from "./help";
 import { prefsOf } from "./notify";
 import { notFlagged } from "./visibility";
+import { plainMentions } from "./mentions";
 
 export const ACTIVITY_KINDS = ["reaction", "comment", "edit", "face_confirmed", "answer", "mention"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
@@ -54,9 +55,10 @@ export type Ev = {
 /** ?2 (the user's person) is confirmed in the event's photo. */
 const IN_PHOTO = "(?2 IS NOT NULL AND EXISTS (SELECT 1 FROM faces mf WHERE mf.photo_id = a.photo_id AND mf.person_id = ?2 AND mf.status = 'confirmed'))";
 
-/** A mention row (detail: the comment id) goes only to the members its comment mentions (comments.ts), whether or not
- * they are in the photo or commented on it; the photo rules (ready, kept, not hidden or sensitive) still apply. */
-const MENTIONED = "EXISTS (SELECT 1 FROM comments mc WHERE mc.id = a.detail AND instr(mc.text, '](' || ?1 || ')') > 0)";
+/** The comment a.detail mentions this user (comment_mentions, 0040: only the members the server checked). A mention row
+ * goes only to them, whether or not they are in the photo or commented on it; the photo rules (ready, kept, not hidden
+ * or sensitive) still apply. */
+const MENTIONED = "EXISTS (SELECT 1 FROM comment_mentions cm JOIN users mu ON mu.id = cm.user_id WHERE cm.comment_id = a.detail AND mu.email = ?1)";
 
 /** A place in the newest-first order: events strictly older than it come next. Ties on `at` (one bulk action stamps
  * every row with the same time) are broken by id. */
@@ -81,10 +83,12 @@ export async function visibleEvents(db: D1Database, email: string, o: { before?:
        AND p.status = 'ready' AND p.discarded = 0 AND ${notFlagged("p")}
        AND CASE WHEN a.kind = 'face_confirmed' THEN a.person_id IS ?2 AND ${IN_PHOTO}
            WHEN a.kind = 'mention' THEN ${MENTIONED}
+           -- a comment that mentions you is one line ("mentioned you"), not two, while mentions are on for this list
+           WHEN a.kind = 'comment' AND 'mention' IN (SELECT value FROM json_each(?3)) AND ${MENTIONED} THEN 0
            ELSE ${IN_PHOTO} OR EXISTS (SELECT 1 FROM comments mc WHERE mc.photo_id = a.photo_id AND mc.author = ?1 AND mc.created_at <= a.at) END
      ORDER BY a.at DESC, a.id DESC LIMIT ?6`,
   ).bind(email, me.person_id, JSON.stringify(kinds), o.before?.at ?? Number.MAX_SAFE_INTEGER, o.after ?? -1, o.limit, o.before?.id ?? Number.MAX_SAFE_INTEGER).all<Ev>();
-  return results;
+  return results.map((e) => (e.quote ? { ...e, quote: plainMentions(e.quote) } : e)); // no mention tokens leave here
 }
 
 export type Item = {

@@ -10,6 +10,7 @@ import { MAX_NOTE, noteStatements } from "./notes";
 import { photoVisitorComments } from "./sharecomments";
 import { shownValues } from "./shown";
 import { newId } from "./ulid";
+import { MAX_STORED, plainMentions, withMentions } from "./mentions";
 import { isSensitive, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -23,43 +24,15 @@ const readyPhoto = (db: D1Database, id: string) =>
 
 const NAME = (col: string) => `(SELECT pe.display_name FROM users u JOIN people pe ON pe.id = u.person_id WHERE u.email = ${col})`;
 
-// ---- @mentions ----
-// A mention is kept in the comment's text as a token, @[Kat](kat@example.com): the place in the text and the member it
-// points at, by email (the key users, comments and activity all use). The app shows the member's name as it is now, so
-// renaming a person or relinking an account never breaks old comments, and no second table can drift from the text.
-// Activity finds who was mentioned by looking for "](their email)" in the comment (activity.ts), so a deleted comment
-// takes its mentions with it.
-export const MAX_MENTIONS = 10;
-const MENTION_RE = /@\[([^\]\n]{1,100})\]\(([^()\s]{3,254})\)/g;
-
-/** The text with each mention written as plain "@Name" (for the photo's note, which the AI reads: no emails there). */
-export const plainMentions = (text: string) => text.replace(MENTION_RE, (_m, label: string) => `@${label}`);
-
-/**
- * Keep the tokens that point at a member (emails lowercased), at most MAX_MENTIONS different members; any other token
- * becomes plain "@Name", so only users of the app can ever be mentioned. Returns the text to store and whether it
- * mentions anyone besides the author.
- */
-async function withMentions(db: D1Database, text: string, author: string): Promise<{ text: string; others: boolean }> {
-  const asked = [...new Set([...text.matchAll(MENTION_RE)].map((m) => m[2].toLowerCase()))];
-  if (!asked.length) return { text, others: false };
-  const { results } = await db.prepare("SELECT email FROM users WHERE email IN (SELECT value FROM json_each(?))").bind(JSON.stringify(asked)).all<{ email: string }>();
-  const users = new Set(results.map((r) => r.email));
-  const kept = asked.filter((e) => users.has(e)).slice(0, MAX_MENTIONS);
-  const out = text.replace(MENTION_RE, (_m, label: string, email: string) =>
-    kept.includes(email.toLowerCase()) ? `@[${label}](${email.toLowerCase()})` : `@${label}`);
-  return { text: out, others: kept.some((e) => e !== author) };
-}
-
-/** Everyone who uses the app, for @mention suggestions and for showing a mention's name: the linked person's name, else
- *  the email's first part (as activity names them). Members see each other's emails already (comment authors). */
+/** Everyone who uses the app, for @mention suggestions and for showing a mention's name: id and the linked person's
+ *  name, else the email's first part (as activity names them); `me` marks the caller. No emails. */
 commentsApi.get("/members", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT u.email, COALESCE(pe.display_name, substr(u.email, 1, instr(u.email, '@') - 1)) AS name, u.person_id,
-            pe.birth_year, pe.relation_to_me
-     FROM users u LEFT JOIN people pe ON pe.id = u.person_id ORDER BY name COLLATE NOCASE`,
-  ).all();
-  return c.json({ members: results });
+    `SELECT u.id, COALESCE(pe.display_name, substr(u.email, 1, instr(u.email, '@') - 1)) AS name, u.person_id,
+            pe.birth_year, pe.relation_to_me, u.email = ? AS me
+     FROM users u LEFT JOIN people pe ON pe.id = u.person_id ORDER BY name COLLATE NOCASE, u.id`,
+  ).bind(c.get("email")).all<any>();
+  return c.json({ members: results.map((r) => ({ ...r, me: !!r.me })) });
 });
 
 async function reactionsOf(db: D1Database, photoId: string, email: string) {
@@ -95,13 +68,18 @@ commentsApi.post("/photos/:id/comments", async (c) => {
   if (!photo) return c.json({ error: "not found" }, 404);
   const b: any = await c.req.json().catch(() => null);
   const text = typeof b?.text === "string" ? b.text.trim() : "";
-  if (!text || text.length > MAX_COMMENT) return c.json({ error: "invalid body" }, 400);
+  // the limit is on what people read (mentions as "@Name"); the stored tokens may run longer, up to MAX_STORED
+  if (!text || plainMentions(text).length > MAX_COMMENT || text.length > MAX_STORED) return c.json({ error: "invalid body" }, 400);
   const id = newId(), now = Date.now();
-  const m = await withMentions(db, text, email);
+  const m = await withMentions(db, text);
   await db.batch([
     db.prepare("INSERT INTO comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, photo.id, email, m.text, now),
     logActivity(db, email, "comment", photo.id, id, now),
-    ...(m.others ? [logActivity(db, email, "mention", photo.id, id, now)] : []),
+    ...(m.ids.length ? [
+      db.prepare("INSERT INTO comment_mentions (comment_id, user_id) SELECT ?, value FROM json_each(?)").bind(id, JSON.stringify(m.ids)),
+      // one mention event per comment; activity.ts sends it to the members in comment_mentions, never the author
+      logActivity(db, email, "mention", photo.id, id, now),
+    ] : []),
   ]);
   const row = await db.prepare(`SELECT c.*, ${NAME("c.author")} AS author_name FROM comments c WHERE c.id = ?`).bind(id).first();
   return c.json(commentOut(row, email));
@@ -117,6 +95,7 @@ commentsApi.delete("/photos/:id/comments/:cid", async (c) => {
   if (cm.author !== c.get("email") && c.get("role") !== "admin") return c.json({ error: "only its writer or an admin can delete a comment" }, 403);
   await db.batch([
     db.prepare("DELETE FROM comments WHERE id = ?").bind(cid),
+    db.prepare("DELETE FROM comment_mentions WHERE comment_id = ?").bind(cid),
     db.prepare("DELETE FROM activity WHERE photo_id = ? AND kind IN ('comment', 'mention') AND detail = ?").bind(id, cid), // no ghost line
   ]);
   return c.json({ ok: true });

@@ -25,7 +25,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await E.DB.exec(
-    "DELETE FROM activity; DELETE FROM comments; DELETE FROM assertions; DELETE FROM settings; DELETE FROM notify_prefs; DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people;",
+    "DELETE FROM activity; DELETE FROM comment_mentions; DELETE FROM comments; DELETE FROM assertions; DELETE FROM settings; DELETE FROM notify_prefs; DELETE FROM faces; DELETE FROM photos; DELETE FROM users; DELETE FROM people;",
   );
   for (const [email, role, name] of [[ELLA, "admin", "Ella"], [KAT, "member", "Kat"], [SAL, "member", "Sal"], [OTTO, "member", null]] as const) {
     let p: string | null = null;
@@ -80,6 +80,15 @@ describe("caption history and restore", () => {
     expect((await activityRows()).filter((r) => r.kind === "edit").map((r) => r.actor_email)).toEqual([KAT, SAL, ELLA]);
   });
 
+  it("restoring the caption already showing changes nothing", async () => {
+    const p = await photo();
+    await ok("PATCH", `/api/photos/${p}`, KAT, { caption: "Picnic" });
+    const h = (await ok("GET", `/api/photos/${p}/caption/history`, ELLA)).history;
+    expect(await ok("POST", `/api/photos/${p}/caption/restore`, ELLA, { assertion_id: h[0].id })).toMatchObject({ unchanged: true });
+    expect((await ok("GET", `/api/photos/${p}/caption/history`, ELLA)).history).toHaveLength(1);
+    expect((await activityRows()).filter((r) => r.kind === "edit")).toHaveLength(1);
+  });
+
   it("restores only a caption of the same photo", async () => {
     const [a, b] = [await photo(), await photo()];
     await ok("PATCH", `/api/photos/${a}`, KAT, { caption: "Picnic" });
@@ -89,54 +98,79 @@ describe("caption history and restore", () => {
   });
 });
 
+const uid = async (email: string) => (await E.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first()).id as number;
+const tok = async (name: string, email: string) => `@[${name}](u:${await uid(email)})`;
+const mentionRows = async () => (await E.DB.prepare("SELECT comment_id, user_id FROM comment_mentions ORDER BY user_id").all()).results as any[];
+
 describe("@mentions", () => {
-  it("stores the token, tells the mentioned member even when they are not in the photo, never the author or others", async () => {
+  it("stores the token and the member, tells them even when not in the photo, never the author or others", async () => {
     const p = await photo();
-    const c = await ok("POST", `/api/photos/${p}/comments`, KAT, { text: "Ask @[Sal](SAL@example.com), not @[Kat](kat@example.com)" });
-    expect(c.text).toBe("Ask @[Sal](sal@example.com), not @[Kat](kat@example.com)");
-    expect(await activityRows()).toEqual([{ kind: "comment", actor_email: KAT, detail: c.id }, { kind: "mention", actor_email: KAT, detail: c.id }]);
-    expect(await feed(SAL)).toMatchObject([{ kind: "mention", text: "Kat mentioned you on a photo", quote: c.text }]);
+    const text = `Ask ${await tok("Sal", SAL)}, not ${await tok("Kat", KAT)}`;
+    const c = await ok("POST", `/api/photos/${p}/comments`, KAT, { text });
+    expect(c.text).toBe(text);
+    expect(await mentionRows()).toEqual([{ comment_id: c.id, user_id: await uid(KAT) }, { comment_id: c.id, user_id: await uid(SAL) }].sort((a, b) => a.user_id - b.user_id));
+    expect((await activityRows()).map((r) => r.kind)).toEqual(["comment", "mention"]);
+    // the quote reaches Activity as plain text, no tokens
+    expect(await feed(SAL)).toMatchObject([{ kind: "mention", text: "Kat mentioned you on a photo", quote: "Ask @Sal, not @Kat" }]);
     expect(await feed(KAT)).toEqual([]);
     expect(await feed(OTTO)).toEqual([]);
     expect(await feed(ELLA)).toEqual([]);
-    // deleting the comment takes the mention away
-    await ok("DELETE", `/api/photos/${p}/comments/${c.id}`, KAT);
+    await ok("DELETE", `/api/photos/${p}/comments/${c.id}`, KAT); // deleting the comment takes the mention away
     expect(await feed(SAL)).toEqual([]);
+    expect(await mentionRows()).toEqual([]);
   });
 
-  it("only users can be mentioned; mentioning only yourself tells nobody", async () => {
+  it("only users can be mentioned; raw '](u:N)' text reaches nobody", async () => {
     const p = await photo();
-    const c = await ok("POST", `/api/photos/${p}/comments`, KAT, { text: "Hi @[Zed](zed@example.com) and @[Kat](kat@example.com)" });
-    expect(c.text).toBe("Hi @Zed and @[Kat](kat@example.com)");
-    expect((await activityRows()).map((r) => r.kind)).toEqual(["comment"]);
+    const c = await ok("POST", `/api/photos/${p}/comments`, KAT, { text: `Hi @[Zed](u:99999) ](u:${await uid(OTTO)}) ${await tok("Sal", SAL)}` });
+    expect(c.text).toBe(`Hi @Zed ](u:${await uid(OTTO)}) ${await tok("Sal", SAL)}`);
+    expect((await mentionRows()).map((r) => r.user_id)).toEqual([await uid(SAL)]);
+    expect(await feed(OTTO)).toEqual([]);
+    expect((await feed(SAL)).map((i) => i.kind)).toEqual(["mention"]);
   });
 
-  it("keeps at most 10 members per comment", async () => {
+  it("keeps at most 10 members per comment; the length limit counts names, not tokens", async () => {
     const p = await photo();
     const many = Array.from({ length: 12 }, (_, i) => `m${i}@example.com`);
     for (const m of many) await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES (?, 'member', 0)").bind(m).run();
-    const c = await ok("POST", `/api/photos/${p}/comments`, KAT, { text: many.map((m, i) => `@[M${i}](${m})`).join(" ") });
+    const toks = await Promise.all(many.map((m, i) => tok(`M${i}`, m)));
+    const c = await ok("POST", `/api/photos/${p}/comments`, KAT, { text: toks.join(" ") });
     expect(c.text.match(/@\[/g)).toHaveLength(10);
     expect(c.text.endsWith("@M10 @M11")).toBe(true);
+    expect(await mentionRows()).toHaveLength(10);
     expect((await feed("m9@example.com")).map((i) => i.kind)).toEqual(["mention"]);
     expect(await feed("m10@example.com")).toEqual([]);
+    // 995 letters plus a mention reads as 1000 characters: allowed, though the stored text is longer
+    const long = "x".repeat(995) + " " + (await tok("Sal", SAL));
+    expect((await call("POST", `/api/photos/${p}/comments`, KAT, { text: long })).status).toBe(200);
+    expect((await call("POST", `/api/photos/${p}/comments`, KAT, { text: "x".repeat(1001) })).status).toBe(400);
+  });
+
+  it("someone in the photo who is mentioned gets one line, not two", async () => {
+    const p = await photo();
+    const f = newId();
+    await E.DB.prepare("INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, created_at, updated_at) VALUES (?, ?, 0.1, 0.1, 0.2, 0.2, 0.9, 'confirmed', ?, 0, 0)").bind(f, p, pid[SAL]).run();
+    await ok("POST", `/api/photos/${p}/comments`, KAT, { text: `${await tok("Sal", SAL)} that's you` });
+    expect((await feed(SAL)).map((i) => i.text)).toEqual(["Kat mentioned you on a photo"]);
   });
 
   it("hidden and sensitive photos tell nobody", async () => {
     for (const o of [{ hidden: true }, { sensitive: true }]) {
       const p = await photo(o);
-      await ok("POST", `/api/photos/${p}/comments`, ELLA, { text: "@[Sal](sal@example.com) look" }); // an admin can open a hidden photo
+      await ok("POST", `/api/photos/${p}/comments`, ELLA, { text: `${await tok("Sal", SAL)} look` }); // an admin can open a hidden photo
     }
     expect((await activityRows()).filter((r) => r.kind === "mention")).toHaveLength(2);
     expect(await feed(SAL)).toEqual([]);
   });
 
-  it("turning a comment into a note writes names, not emails; members lists everyone by name", async () => {
+  it("turning a comment into a note writes names; members lists everyone by id and name, no emails", async () => {
     const p = await photo();
-    const c = await ok("POST", `/api/photos/${p}/comments`, KAT, { text: "That is @[Sal](sal@example.com)" });
+    const c = await ok("POST", `/api/photos/${p}/comments`, KAT, { text: `That is ${await tok("Sal", SAL)}` });
     expect((await ok("POST", `/api/photos/${p}/comments/${c.id}/note`, KAT)).note).toBe("Kat said: That is @Sal");
-    expect((await ok("GET", "/api/members", SAL)).members.map((m: any) => [m.email, m.name])).toEqual([
-      [ELLA, "Ella"], [KAT, "Kat"], [OTTO, "otto"], [SAL, "Sal"],
+    const members = (await ok("GET", "/api/members", SAL)).members;
+    expect(members.map((m: any) => [m.id, m.name, m.me])).toEqual([
+      [await uid(ELLA), "Ella", false], [await uid(KAT), "Kat", false], [await uid(OTTO), "otto", false], [await uid(SAL), "Sal", true],
     ]);
+    expect(JSON.stringify(members)).not.toContain("@example.com");
   });
 });

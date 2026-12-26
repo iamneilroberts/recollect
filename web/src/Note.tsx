@@ -59,10 +59,14 @@ export function NoteBox({ photoId, note, status, facts, label = "Note about this
 }
 
 /** The caption shown with a photo, for anyone to change. Saved as typed and locked: the app never rewrites it. Admins
- *  also get its history, with each earlier version's writer and time, and can put one back (as a new version). */
-export function CaptionBox({ photoId, caption, ai, onSaved }: { photoId: string; caption: string | null; ai?: string | null; onSaved: () => void }) {
+ *  also get its history, with each earlier version's writer and time, and can put one back (as a new version).
+ *  `onClose` (the feed card): only the edit box, open at once; Save and Cancel close it. */
+export function CaptionBox({ photoId, caption, ai, onSaved, onClose }: {
+  photoId: string; caption: string | null; ai?: string | null; onSaved: (caption: string | null) => void; onClose?: () => void;
+}) {
   const [text, setText] = useState(caption ?? ai ?? "");
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditingState] = useState(!!onClose);
+  const setEditing = (v: boolean) => { setEditingState(v); if (!v) onClose?.(); };
   const [history, setHistory] = useState(false);
   const admin = useMe()?.role === "admin";
   const [busy, setBusy] = useState(false);
@@ -74,7 +78,7 @@ export function CaptionBox({ photoId, caption, ai, onSaved }: { photoId: string;
       await api("PATCH", `/api/photos/${photoId}`, { caption: text });
       setErr("");
       setEditing(false);
-      onSaved();
+      onSaved(text.trim() || null);
     } catch (e) {
       setErr(`Could not save the caption (${(e as Error).message})`);
     } finally {
@@ -90,7 +94,7 @@ export function CaptionBox({ photoId, caption, ai, onSaved }: { photoId: string;
           <button className="linkish" onClick={() => setEditing(true)}>{caption || ai ? "Edit caption" : "+ Add a caption"}</button>
           {admin && <> <button className="linkish" aria-expanded={history} onClick={() => setHistory(!history)}>Caption history</button></>}
         </p>
-        {admin && history && <CaptionHistory photoId={photoId} onRestored={onSaved} />}
+        {admin && history && <CaptionHistory photoId={photoId} current={caption} onRestored={onSaved} />}
       </>
     );
   return (
@@ -117,7 +121,7 @@ export function CaptionBox({ photoId, caption, ai, onSaved }: { photoId: string;
 type CaptionVersion = { id: number; caption: string; by: string | null; created_at: number; current: boolean };
 
 /** Admins: every caption people typed for this photo, newest first, each with "Restore this one" (POST .../restore). */
-function CaptionHistory({ photoId, onRestored }: { photoId: string; onRestored: () => void }) {
+function CaptionHistory({ photoId, current, onRestored }: { photoId: string; current: string | null; onRestored: (caption: string) => void }) {
   const [list, setList] = useState<CaptionVersion[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -131,7 +135,7 @@ function CaptionHistory({ photoId, onRestored }: { photoId: string; onRestored: 
       await api("POST", `/api/photos/${photoId}/caption/restore`, { assertion_id: v.id });
       setErr("");
       await load();
-      onRestored();
+      onRestored(v.caption);
     } catch (e) {
       setErr(`Could not restore it (${(e as Error).message})`);
     } finally {
@@ -150,6 +154,7 @@ function CaptionHistory({ photoId, onRestored }: { photoId: string; onRestored: 
               <span className="capv">{v.caption}</span>
               <span className="sub">{v.by ?? "Someone"} · {when(v.created_at)}</span>
               {v.current ? <span className="src">Showing now</span>
+                : v.caption === current ? null // the same words as now: restoring changes nothing
                 : <button className="linkish" disabled={busy} onClick={() => restore(v)}>Restore this one</button>}
             </li>
           ))}

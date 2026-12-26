@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { api, day, imgUrl, setPhotoList } from "./api";
 import { tz } from "./Kudos";
 import { EmailPrompt } from "./Notifications";
-import { MentionText } from "./Mention";
 
 /** One line of GET /api/activity: what others did to photos of you (or photos you commented on), grouped by the server. */
 type Item = {
@@ -119,7 +118,7 @@ export function Activity() {
                 </span>
                 <span className="acttext">
                   <span>{i.text}{i.emojis.length > 0 && <span className="actemoji"> {i.emojis.join(" ")}</span>}</span>
-                  {i.quote && <q><MentionText text={i.quote} link={false} /></q>}
+                  {i.quote && <q>{i.quote}</q>}
                   <span className="sub">{ago(i.at)}{i.photo_count > 3 && ` · ${i.photo_count} photos`}</span>
                 </span>
                 {i.unread && <span className="actdot" aria-label="new" />}

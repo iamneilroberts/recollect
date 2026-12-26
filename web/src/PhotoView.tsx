@@ -254,7 +254,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const guesses = faces.filter((f) => (f.status === "suggested" || f.status === "auto") && f.person_id); // Yes / No on each
   const namedFaces = [...new Map(faces.filter((f) => f.status === "confirmed" && f.person_id).map((f) => [f.person_id, f])).values()];
   // answering "who is this?" turns the face boxes on and marks the face asked about (the boxes then stay on)
-  const ask = (fid: string) => { setShowOrig(false); setShowFaces(true); setSheetId(fid); };
+  // (phones: the details sheet drops to half, so the photo and the marked face show above it)
+  const ask = (fid: string) => { setShowOrig(false); setShowFaces(true); setFull(false); setSheetId(fid); };
   const boxAt = (cx: number, cy: number, w: number, h: number): Box =>
     ({ w, h, x: Math.min(Math.max(cx - w / 2, 0), 1 - w), y: Math.min(Math.max(cy - h / 2, 0), 1 - h) });
   const placeAt = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -388,6 +389,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
               <button
                 key={f.id}
                 className={"fbox " + cls(f) + (f.id === sheetId ? " asked" : "")}
+                data-face={f.id}
                 style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
                 aria-label={f.person_name ? `Face: ${f.person_name}` : "Face"}
                 onClick={() => setSheetId(f.id)}
@@ -492,10 +494,12 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           </button>
         )}
         {guesses.map((f) => <button key={f.id} className={"chip " + cls(f)} onClick={() => ask(f.id)}>{chipText(f)}</button>)}
+        {/* naming: every named face as a chip too, since a box can be tiny in a group photo */}
+        {naming && faces.filter((f) => f.status === "confirmed").map((f) => <button key={f.id} className="chip ok" onClick={() => ask(f.id)}>{chipText(f)}</button>)}
         {showIgnored && faces.filter((f) => f.status === "ignored").map((f) => <button key={f.id} className="chip ign" onClick={() => ask(f.id)}>Ignored</button>)}
         <span className="plinks">
           {!placing && <button className="linkish" onClick={() => { setNaming(false); setShowOrig(false); setPlacing(true); setFull(false); }}>+ Tag someone missed</button>}
-          {namedFaces.length > 0 && !naming && <button className="linkish" onClick={() => { setNaming(true); setShowOrig(false); setShowFaces(true); }}>Fix names</button>}
+          {namedFaces.length > 0 && !naming && <button className="linkish" onClick={() => { setNaming(true); setShowOrig(false); setShowFaces(true); setFull(false); }}>Fix names</button>}
           {ignored > 0 && <button className="linkish" aria-pressed={showIgnored} onClick={() => setShowIgnored(!showIgnored)}>{showIgnored ? "Hide ignored" : `${ignored} ignored`}</button>}
         </span>
       </div>
@@ -589,6 +593,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           face={sheetFace}
           photo={photo}
           onClose={() => setSheetId(null)}
+          onSwitch={setSheetId}
           onChanged={async (keepOpen) => {
             await load();
             if (keepOpen) return;
@@ -656,8 +661,8 @@ function DetailSheet({ full, setFull, children }: { full: boolean; setFull: (v: 
   );
 }
 
-function FaceSheet({ face, draft, photo, onClose, onChanged }: {
-  face: Face; draft?: Box; photo: PhotoDetail; onClose: () => void; onChanged: (keepOpen: boolean) => Promise<void>;
+function FaceSheet({ face, draft, photo, onClose, onSwitch, onChanged }: {
+  face: Face; draft?: Box; photo: PhotoDetail; onClose: () => void; onSwitch?: (faceId: string) => void; onChanged: (keepOpen: boolean) => Promise<void>;
 }) {
   const [mode, setMode] = useState<"main" | "pick" | "new">("main");
   const [people, setPeople] = useState<PersonRow[]>([]);
@@ -695,7 +700,11 @@ function FaceSheet({ face, draft, photo, onClose, onChanged }: {
   const label = displayNames(people);
 
   return (
-    <div className="backdrop light" onClick={onClose}>
+    <div className="backdrop light" onClick={(e) => {
+      // a tap on another face box behind the sheet switches to that face in one tap, instead of only closing
+      const box = onSwitch && document.elementsFromPoint(e.clientX, e.clientY).find((el): el is HTMLElement => el instanceof HTMLElement && !!el.dataset.face);
+      if (box) onSwitch!(box.dataset.face!); else onClose();
+    }}>
       <div className="sheet" role="dialog" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <FaceCrop crop={crop} className="med" />

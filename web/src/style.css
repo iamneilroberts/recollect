@@ -1147,3 +1147,6 @@ a.mention { text-decoration:underline; text-decoration-color:var(--line); text-u
 .caphist li { display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem .75rem; padding:.5rem 0; border-top:1px solid var(--line); }
 .caphist .capv { flex-basis:100%; }
 .caphist .sub { margin:0; font-size:.85rem; }
+.sc-add .mention-box { flex:1; min-width:0; }
+.sc-add .mention-box textarea { margin:0; resize:none; }
+.sc-capedit { font-size:.85rem; padding:.2rem 0; }
