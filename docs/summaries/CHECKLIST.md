@@ -1,6 +1,6 @@
 # Checklist: backlog
 
-_Updated: 2026-12-26 — main; photo interfaces + face shot live; next: triage backlog_
+_Updated: 2026-12-26 — main; triage done, building #41 #40 #38_
 
 ## Wave 1 (parallel lanes)
 - [x] A faces: #9 — deployed 0a637fc, migration 0011, Worker 72b01812, recollectd restarted (46 faces in 16 groups live)
@@ -57,4 +57,9 @@ _Updated: 2026-12-26 — main; photo interfaces + face shot live; next: triage b
 - [x] Family section uses "Who are they to you?" + one-tap links (Worker b2abbc65)
 - [x] Choose a person's face shot (migration 0035, Worker 743734e1); Neil confirmed it works
 - [ ] DEFERRED (Neil, 2026-12-26): GitHub token for "File as GitHub issue" — fine-grained, Issues read/write on recollect, then `wrangler secret put GITHUB_TOKEN`
-- [ ] Next session: triage open issues + ideas (handoff pause-2026-12-26-triage-backlog.md)
+- [x] Triage (Neil picked #41, #40, #38); 11 stale worktrees removed
+
+## Lanes (2026-12-26)
+- [x] this-year: #41 This year — reviewed, fixed (broad guesses out, no age after death, Home card limit, chip spacing), merged aebe3d2, Worker 6e4866ca
+- [ ] map-slider: #40 Map timeline slider + person filter — build, opus review, fix, merge, deploy
+- [ ] lifelines: #38 Lifelines — build, opus review, fix, merge, deploy
