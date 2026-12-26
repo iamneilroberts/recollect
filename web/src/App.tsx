@@ -30,6 +30,7 @@ import { GedcomImport } from "./Family";
 import { VoiceReview } from "./VoiceReview";
 import { Wall } from "./Wall";
 import { Connections } from "./Connections";
+import { Lifelines } from "./Lifelines";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -69,7 +70,7 @@ export function App() {
   const pt = path.match(/^#\/pets\/([^/]+)$/);
   const gal = path.match(/^#\/galleries\/([^/]+)$/);
   const feed = path.match(/^#\/feed\/(\w+)$/);
-  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree|wall|connections)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map|explore)/.test(path) ? "gallery" : "home";
+  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree|wall|connections|lifelines)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map|explore)/.test(path) ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   // faces still to name, for the badge on Review (refreshed when you change tabs)
@@ -129,6 +130,8 @@ export function App() {
         <GedcomImport />
       ) : path === "#/voice" ? (
         <VoiceReview key={query} batch={new URLSearchParams(query).get("batch") ?? undefined} />
+      ) : path === "#/lifelines" ? (
+        <Lifelines />
       ) : path === "#/wall" ? (
         <Wall />
       ) : path === "#/settings" ? (

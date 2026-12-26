@@ -1803,6 +1803,15 @@ export function mockApi(): Plugin {
             .sort((a, b) => (a.key === null ? 1 : b.key === null ? -1 : grp === "decade" ? Number(a.key) - Number(b.key) : b.photo_ids.length - a.photo_ids.length)) : undefined;
           return send({ facets, photos: hits.map((h) => pub(h.p)), total: hits.length, groups });
         }
+        // Lifelines: dated photos per person (confirmed faces on listed photos)
+        if (path === "/api/lifelines") {
+          const ph = fronts().flatMap((p) => { const y = years(p); return y ? [{ p, y }] : []; });
+          const photos = ph.map(({ p, y }) => ({ id: p.id, copies_v: p.copies_v, rotation: p.rotation, sensitive: sens.has(p.id), ...y,
+            person_ids: [...new Set(faces.filter((f) => f.photo_id === p.id && f.status === "confirmed" && f.person_id).map((f) => f.person_id!))] })).filter((p) => p.person_ids.length);
+          const dated = new Set(photos.flatMap((p) => p.person_ids));
+          const shown = people.filter((x) => x.birth_year != null || dated.has(x.id));
+          return send({ people: shown.map((x) => ({ id: x.id, name: x.display_name, birth_year: x.birth_year, death_year: x.death_year })), photos, not_shown: people.length - shown.length });
+        }
         // Connections: who appears with whom (confirmed faces on listed photos)
         if (path === "/api/connections" || path === "/api/connections/photos") {
           const seen = new Set(fronts().map((p) => p.id));
