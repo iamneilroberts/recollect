@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, day, plural, type Origin, type Removal, type Share, type VisitorComment } from "./api";
+import { api, day, plural, useMe, type Origin, type Removal, type Share, type VisitorComment } from "./api";
 import { fieldLabel, fmt } from "./Details";
 
 /** "From a shared album · Visitor: Pat": what a visitor to a share link said, never a family member's word. */
@@ -71,6 +71,7 @@ function useRemoval(onChanged: () => void | Promise<void>) {
 export function VisitorCommentList({ list, onChanged, inShare }: { list: VisitorComment[]; onChanged: () => void | Promise<void>; inShare?: boolean }) {
   const { toast, busy, err, run, show, undo, close } = useRemoval(onChanged);
   const [asking, setAsking] = useState<string | null>(null);
+  const masked = !!useMe()?.masked; // admin tools off: no admin-only removal (#22)
 
   const remove = async (c: VisitorComment, drop: boolean) => {
     setAsking(null);
@@ -118,7 +119,7 @@ export function VisitorCommentList({ list, onChanged, inShare }: { list: Visitor
                 <p>A family member confirmed {plural(confirmed, "fact")} from this comment. Keep {confirmed === 1 ? "it" : "them"}?</p>
                 <div className="row">
                   <button className="big primary" disabled={busy} onClick={() => remove(c, false)}>Keep confirmed, remove the rest</button>
-                  {c.can_manage && <button className="big danger" disabled={busy} onClick={() => remove(c, true)}>Remove everything</button>}
+                  {c.can_manage && !masked && <button className="big danger" disabled={busy} onClick={() => remove(c, true)}>Remove everything</button>}
                   <button className="big" disabled={busy} onClick={() => setAsking(null)}>Cancel</button>
                 </div>
               </div>
@@ -136,6 +137,7 @@ export function VisitorCommentList({ list, onChanged, inShare }: { list: Visitor
 export function ShareVisitorComments({ s, live, onChanged }: { s: Share; live: boolean; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [d, setD] = useState<{ allow_comments: boolean; can_manage: boolean; comments: VisitorComment[] } | null>(null);
+  const me = useMe();
   const load = useCallback(async () => {
     setD(await api("GET", `/api/shares/${s.id}/visitor-comments`));
     onChanged();
@@ -164,7 +166,7 @@ export function ShareVisitorComments({ s, live, onChanged }: { s: Share; live: b
       {open && d && (
         <>
           <VisitorCommentList list={d.comments} onChanged={load} inShare />
-          {d.can_manage && d.comments.length > 0 && (
+          {d.can_manage && (!me?.masked || s.created_by === me.email) && d.comments.length > 0 && (
             <button className="big danger" disabled={busy} onClick={removeAll}>Remove all visitor comments and changes from this link</button>
           )}
         </>

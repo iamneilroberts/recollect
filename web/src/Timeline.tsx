@@ -1,7 +1,7 @@
 // #14 timeline and map. The map draws only the family's own places as dots (SVG, no map tiles), so no map
 // company learns which places the family has; positions are typed in by a person, never looked up.
 import { useEffect, useRef, useState } from "react";
-import { api, imgUrl, placeName, plural, setPhotoList, type ImgInfo, type ListMeta } from "./api";
+import { api, displayNames, imgUrl, placeName, plural, setPhotoList, useMe, type ImgInfo, type ListMeta } from "./api";
 import { TileBody } from "./Details";
 import { Blur } from "./Sensitive";
 
@@ -70,14 +70,45 @@ function parsePos(s: string): { lat: number; lon: number } | null {
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
 }
 
+/** #17: a place's map position, typed in by hand on the place's page (never looked up, so addresses don't go to a map company). */
+export function PositionEditor({ id, lat, lon, onSaved }: { id: string; lat: number | null; lon: number | null; onSaved: () => void }) {
+  const [pos, setPos] = useState<string | null>(null); // null: not editing
+  const [error, setError] = useState("");
+  async function save(clear = false) {
+    const p = clear ? { lat: null, lon: null } : parsePos(pos ?? "");
+    if (!p) return setError("Type the position as two numbers, like 30.55, -88.17");
+    try {
+      await api("PUT", `/api/places/${id}/position`, p);
+      setPos(null);
+      setError("");
+      onSaved();
+    } catch (e) {
+      setError(`Could not save (${(e as Error).message})`);
+    }
+  }
+  return pos === null ? (
+    <button className="big" onClick={() => setPos(lat !== null ? `${lat}, ${lon}` : "")}>{lat !== null ? "Move on the map" : "Put on the map"}</button>
+  ) : (
+    <>
+      <p className="hint">In a maps app, press and hold the spot and copy its two numbers.</p>
+      <div className="row">
+        <input aria-label="Position" placeholder="30.55, -88.17" value={pos} onChange={(e) => setPos(e.target.value)} autoFocus />
+        <button className="big primary" onClick={() => save()}>Save</button>
+        {lat !== null && <button className="big" onClick={() => save(true)}>Remove</button>}
+        <button className="big" onClick={() => { setPos(null); setError(""); }}>Cancel</button>
+      </div>
+      {error && <p className="error">{error}</p>}
+    </>
+  );
+}
+
 const W = 360, H = 300, PAD = 28;
 
 export function PlaceMap() {
   const [places, setPlaces] = useState<MapPlace[] | null>(null);
   const [error, setError] = useState("");
   const [pick, setPick] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [pos, setPos] = useState("");
+  const admin = useMe()?.role === "admin";
   // #40: year range and person, kept in the hash (#/map?from=1970&to=1979&person=<id>) so the view can be linked
   const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const num = (k: string) => (/^\d{4}$/.test(q.get(k) ?? "") ? Number(q.get(k)) : null);
@@ -87,7 +118,7 @@ export function PlaceMap() {
   const [from, setFrom] = useState<number | null>(swap ? b0 : a0);
   const [to, setTo] = useState<number | null>(swap ? a0 : b0);
   const [who, setWho] = useState(q.get("person") ?? "");
-  const [people, setPeople] = useState<{ id: string; display_name: string; confirmed_count?: number }[]>([]);
+  const [people, setPeople] = useState<{ id: string; display_name: string; birth_year?: number | null; relation_to_me?: string | null; confirmed_count?: number }[]>([]);
   const lo = Math.max(span?.min ?? 0, from ?? 0), hi = Math.min(span?.max ?? 9999, to ?? 9999);
   const yearsOn = !!span && (lo > span.min || hi < span.max);
   const filtered = !!who || yearsOn;
@@ -103,21 +134,8 @@ export function PlaceMap() {
     return api<{ places: MapPlace[]; years: { min: number; max: number } | null }>("GET", `/api/map${s ? `?${s}` : ""}`)
       .then((r) => { if (mine === latest.current) { setPlaces(r.places); setSpan(r.years); } }).catch((e) => { if (mine === latest.current) setError(`Could not load the map (${e.message})`); });
   };
-  useEffect(() => { api<{ id: string; display_name: string; confirmed_count?: number }[]>("GET", "/api/people").then(setPeople).catch(() => {}); }, []);
+  useEffect(() => { api<typeof people>("GET", "/api/people").then(setPeople).catch(() => {}); }, []);
   useEffect(() => { const t = setTimeout(load, 150); return () => clearTimeout(t); }, [from, to, who]);
-
-  async function save(id: string, clear = false) {
-    const p = clear ? { lat: null, lon: null } : parsePos(pos);
-    if (!p) return setError("Type the position as two numbers, like 30.55, -88.17");
-    try {
-      await api("PUT", `/api/places/${id}/position`, p);
-      setEditing(null);
-      setError("");
-      load();
-    } catch (e) {
-      setError(`Could not save (${(e as Error).message})`);
-    }
-  }
 
   const on = (places ?? []).filter((p) => p.lat !== null && p.lon !== null) as (MapPlace & { lat: number; lon: number })[];
   const off = (places ?? []).filter((p) => p.lat === null);
@@ -129,16 +147,8 @@ export function PlaceMap() {
   const scale = Math.min((W - 2 * PAD) / ((lo1 - lo0) * k), (H - 2 * PAD) / (la1 - la0));
   const xy = (p: { lat: number; lon: number }) => [W / 2 + (p.lon - (lo0 + lo1) / 2) * k * scale, H / 2 - (p.lat - (la0 + la1) / 2) * scale];
   const picked = on.find((p) => p.id === pick);
-  const editor = (p: MapPlace) => editing === p.id ? (
-    <div className="row">
-      <input aria-label="Position" placeholder="30.55, -88.17" value={pos} onChange={(e) => setPos(e.target.value)} autoFocus />
-      <button className="big primary" onClick={() => save(p.id)}>Save</button>
-      {p.lat !== null && <button className="big" onClick={() => save(p.id, true)}>Remove</button>}
-      <button className="big" onClick={() => setEditing(null)}>Cancel</button>
-    </div>
-  ) : (
-    <button className="big" onClick={() => { setEditing(p.id); setPos(p.lat !== null ? `${p.lat}, ${p.lon}` : ""); }}>{p.lat !== null ? "Move" : "Set position"}</button>
-  );
+  const shown = people.filter((p) => (p.confirmed_count ?? 1) > 0 || p.id === who);
+  const label = displayNames(people); // from everyone, not just those listed (#8)
 
   return (
     <main className="page">
@@ -159,7 +169,7 @@ export function PlaceMap() {
                 );
               })}
             </svg>
-          ) : <p className="empty">No places on the map yet. Give a place a position below.</p>}
+          ) : <p className="empty">No places on the map yet. Open a place to put it on the map.</p>}
           <div className="mapfilter">
             {span && <>
               <label>From {lo}<input type="range" min={span.min} max={span.max} value={lo} onChange={(e) => { const v = Number(e.target.value); setFrom(v); if (v > hi) setTo(v); }} /></label>
@@ -167,28 +177,28 @@ export function PlaceMap() {
             </>}
               <select className={"chip" + (who ? " on" : "")} aria-label="Person" value={who} onChange={(e) => setWho(e.target.value)}>
                 <option value="">Everyone</option>
-                {people.filter((p) => (p.confirmed_count ?? 1) > 0 || p.id === who).map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+                {shown.map((p) => <option key={p.id} value={p.id}>{label.get(p.id)}</option>)}
             </select>
           </div>
-          <p className="hint">Positions are typed in here, never looked up, so family addresses don't go to a map company. In a maps app, press and hold the spot and copy its two numbers.</p>
+          <p className="hint">Positions are typed in by hand, so family addresses stay private.</p>
           {picked && (
             <div className="card">
               <strong><a href={`#/places/${picked.id}`}>{placeName(picked)}</a></strong>
               <p className="sub">{plural(picked.photo_count, "photo")}</p>
               {filtered && picked.photo_count > 0 && (!yearsOn || Math.floor(lo / 10) === Math.floor(hi / 10)) && <p className="sub"><a href={`#/explore?place=${picked.id}${who ? `&person=${who}` : ""}${yearsOn ? `&decade=${Math.floor(lo / 10) * 10}` : ""}`}>See them in Explore</a></p>}
               {picked.cover && <a href={`#/places/${picked.id}`}><Blur on={!!picked.cover.sensitive} box><img className="mapcover" src={imgUrl("thumb", picked.cover)} alt="" style={{ transform: `rotate(${picked.cover.rotation}deg)` }} /></Blur></a>}
-              {editor(picked)}
             </div>
           )}
-          {off.length > 0 && <h3>Not on the map yet</h3>}
-          <ul className="maplist">
-            {off.map((p) => (
-              <li key={p.id}>
-                <div><a href={`#/places/${p.id}`}>{placeName(p)}</a><span className="sub"> · {[p.city, p.state].filter(Boolean).join(", ")} · {plural(p.photo_count, "photo")}</span></div>
-                {editor(p)}
-              </li>
-            ))}
-          </ul>
+          {admin && off.length > 0 && <>{/* a chore: each place's page has "Put on the map" */}
+            <h3>Not on the map yet</h3>
+            <ul className="maplist">
+              {off.map((p) => (
+                <li key={p.id}>
+                  <div><a href={`#/places/${p.id}`}>{placeName(p)}</a><span className="sub"> · {[p.city, p.state].filter(Boolean).join(", ")} · {plural(p.photo_count, "photo")}</span></div>
+                </li>
+              ))}
+            </ul>
+          </>}
         </>
       )}
     </main>

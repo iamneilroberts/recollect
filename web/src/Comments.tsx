@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, day } from "./api";
+import { api, day, useMe } from "./api";
 import { appendText, MicButton } from "./Dictation";
 import type { VisitorComment } from "./api";
 import { VisitorCommentList } from "./VisitorComments";
@@ -19,7 +19,7 @@ type Data = { comments: Comment[]; reactions: Reaction[]; emojis: string[]; visi
 /** Family comments and emoji reactions on one photo, then what visitors left on a shared link (in their own style). */
 export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () => void | Promise<void> }) {
   const [d, setD] = useState<Data | null>(null);
-  const [admin, setAdmin] = useState(false);
+  const admin = useMe()?.role === "admin";
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -27,10 +27,7 @@ export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () =>
   const load = useCallback(async () => {
     try { setD(await api<Data>("GET", `/api/photos/${photoId}/comments`)); } catch (e) { setErr(`Could not load comments (${(e as Error).message})`); }
   }, [photoId]);
-  useEffect(() => {
-    load();
-    api<{ role?: string }>("GET", "/api/users/me").then((m) => setAdmin(m.role === "admin")).catch(() => {});
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
 
   async function run(fn: () => Promise<unknown>, fail: string) {
     setBusy(true);

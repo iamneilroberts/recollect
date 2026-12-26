@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, imgUrl, plural, type Crop, type ImgInfo, type Pending, type PersonRow } from "./api";
+import { api, displayNames, imgUrl, plural, type Crop, type ImgInfo, type Pending, type PersonRow } from "./api";
 import { ChangeItem, groupChanges, isoDay, Picks } from "./Details";
 import { FaceCrop } from "./Faces";
 import { appendText, MicButton } from "./Dictation";
@@ -246,7 +246,7 @@ function SuggestedBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" 
         <p className="fq big">Is this {who}?</p>
         <p className="sub">It looks like photos where {who} is already named. Only you can say for sure.</p>
         {other ? (
-          <NamePicker draft={c.key} people={people.filter((p) => p.id !== c.person!.id)} count={1} busy={busy} focus
+          <NamePicker draft={c.key} people={people.filter((p) => p.id !== c.person!.id)} all={people} count={1} busy={busy} focus
             onSave={(t, name) => act("person_id" in t ? { action: "confirm", ...t } : { action: "new_person", ...t }, `Named ${name}. Saved.`)} />
         ) : (
           <button className="big pill" data-key="/" disabled={busy} onClick={() => setOther(true)}>Someone else? Type a name</button>
@@ -264,15 +264,18 @@ function SuggestedBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" 
 /** Type a name or tap someone already added. `count` is how many faces the name goes to.
  *  Typing narrows the people already added; when only one matches, Enter (or the big button) picks them. Unless the
  *  typed name is exactly someone already added, "Add <name> as a new person" stays one tap away. */
-export function NamePicker({ draft, people, count, busy, focus, onSave }: { draft: string; people: PersonRow[]; count: number; busy: boolean; focus?: boolean; onSave: (target: object, name: string) => void }) {
+export function NamePicker({ draft, people, all, count, busy, focus, onSave }: { draft: string; people: PersonRow[]; all?: PersonRow[]; count: number; busy: boolean; focus?: boolean; onSave: (target: object, name: string) => void }) {
   const [q, setQ] = useDraft(`${draft}|name`, "");
   const [chosen, setChosen] = useState<PersonRow | null>(null);
   const typed = q.trim();
-  const matches = typed ? people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(typed.toLowerCase())).slice(0, 5) : people.slice(0, 5);
-  const exact = typed ? people.find((p) => p.display_name.toLowerCase() === typed.toLowerCase()) ?? null : null;
+  // a typed name that two people share picks neither: tap the one you mean (#8); exact names come first so none is cut off
+  const same = typed ? people.filter((p) => p.display_name.toLowerCase() === typed.toLowerCase()) : [];
+  const matches = typed ? [...same, ...people.filter((p) => !same.includes(p) && (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(typed.toLowerCase()))].slice(0, 5) : people.slice(0, 5);
+  const exact = same.length === 1 ? same[0] : null;
   const pick = chosen ?? exact ?? (typed && matches.length === 1 ? matches[0] : null);
-  const name = pick?.display_name ?? typed;
-  const canAdd = !!typed && !chosen && !exact;
+  const label = displayNames(all ?? people); // labels from everyone, so "Change to someone else" still says which Bea
+  const name = (pick && label.get(pick.id)) ?? typed;
+  const canAdd = !!typed && !chosen && !same.length;
   return (
     <>
       <input value={q} onChange={(e) => { setQ(e.target.value); setChosen(null); }} placeholder="Type a name" autoFocus={focus}
@@ -284,14 +287,15 @@ export function NamePicker({ draft, people, count, busy, focus, onSave }: { draf
       {matches.length > 0 && (
         <div className="chips">
           {matches.map((p) => (
-            <button key={p.id} type="button" className={"chip" + (pick?.id === p.id ? " on" : "")} onClick={() => { setChosen(p); setQ(p.display_name); }}>{p.display_name}</button>
+            <button key={p.id} type="button" className={"chip" + (pick?.id === p.id ? " on" : "")} onClick={() => { setChosen(p); setQ(p.display_name); }}>{label.get(p.id)}</button>
           ))}
         </div>
       )}
       {typed && !count && <button className="big primary" disabled>Every face is marked as not this person</button>}
+      {typed && count > 0 && !pick && same.length > 1 && <button className="big primary" disabled>Tap the {typed} you mean</button>}
       {typed && count > 0 && pick && (
         <button className="big primary" disabled={busy} onClick={() => onSave({ person_id: pick.id }, pick.display_name)}>
-          {count === 1 ? `This is ${pick.display_name}` : `These ${count} are ${pick.display_name}`}<kbd>Enter</kbd>
+          {count === 1 ? `This is ${name}` : `These ${count} are ${name}`}<kbd>Enter</kbd>
         </button>
       )}
       {count > 0 && canAdd && (

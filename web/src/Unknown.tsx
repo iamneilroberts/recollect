@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, plural, setPhotoList, type Crop, type PersonRow } from "./api";
+import { api, displayNames, plural, setPhotoList, type Crop, type PersonRow } from "./api";
 import { FaceCrop } from "./Faces";
 
 type Tile = Crop & { face_id: string };
@@ -56,9 +56,11 @@ function GroupCard({ g, people, onNamed }: { g: Group; people: PersonRow[]; onNa
   const typed = q.trim();
   const matches = typed ? people.filter((p) => (p.display_name + " " + (p.relation_to_me ?? "")).toLowerCase().includes(typed.toLowerCase())).slice(0, 6) : [];
   // a typed name that is exactly someone already added means them, not a second person with the same name
-  const pick = chosen ?? (typed ? people.find((p) => p.display_name.toLowerCase() === typed.toLowerCase()) ?? null : null);
+  const same = typed ? people.filter((p) => p.display_name.toLowerCase() === typed.toLowerCase()) : [];
+  const pick = chosen ?? (same.length === 1 ? same[0] : null); // two people with this name: tap the one you mean (#8)
+  const label = displayNames(people);
   const yes = g.faces.filter((f) => !out.has(f.face_id)).map((f) => f.face_id);
-  const name = pick?.display_name ?? typed;
+  const name = (pick && label.get(pick.id)) ?? typed;
 
   async function save() {
     setBusy(true);
@@ -96,15 +98,15 @@ function GroupCard({ g, people, onNamed }: { g: Group; people: PersonRow[]; onNa
         <div className="chips">
           {matches.map((p) => (
             <button key={p.id} type="button" className={"chip" + (pick?.id === p.id ? " on" : "")} onClick={() => { setPick(p); setQ(p.display_name); }}>
-              {p.display_name}{p.relation_to_me ? ` (${p.relation_to_me})` : ""}
+              {label.get(p.id)}{label.get(p.id) === p.display_name && p.relation_to_me ? ` (${p.relation_to_me})` : ""}
             </button>
           ))}
         </div>
       )}
       {error && <p className="error">{error}</p>}
       {typed && (
-        <button className="big primary" disabled={busy || !yes.length} onClick={save}>
-          {!yes.length ? "Every face is marked as not this person" : pick ? (yes.length === 1 ? `This one is ${name}` : `These ${yes.length} are ${name}`) : `Add ${name} as a new person (${plural(yes.length, "face")})`}
+        <button className="big primary" disabled={busy || !yes.length || (!pick && same.length > 1)} onClick={save}>
+          {!yes.length ? "Every face is marked as not this person" : !pick && same.length > 1 ? `Tap the ${typed} you mean` : pick ? (yes.length === 1 ? `This one is ${name}` : `These ${yes.length} are ${name}`) : `Add ${name} as a new person (${plural(yes.length, "face")})`}
         </button>
       )}
     </section>

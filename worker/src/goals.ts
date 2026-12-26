@@ -17,8 +17,8 @@ const RECENT = 7 * 86_400_000; // a done goal stays on Home this long
 const COUNTED = `${FRONT} AND ${notHidden("p")}`;
 
 /** SQL: the display name of user `u` (joined to people `pe` on u.person_id). */
-const NAME = "COALESCE(pe.display_name, substr(u.email, 1, instr(u.email, '@') - 1))";
-const MEMBER = (col: string) => `JOIN users u ON u.email = ${col} LEFT JOIN people pe ON pe.id = u.person_id`;
+export const NAME = "COALESCE(pe.display_name, substr(u.email, 1, instr(u.email, '@') - 1))";
+export const MEMBER = (col: string) => `JOIN users u ON u.email = ${col} LEFT JOIN people pe ON pe.id = u.person_id`;
 const FIELDS: Record<Exclude<Kind, "faces">, string> = { dates: "'date_earliest','date_latest'", places: "'place'" };
 
 const title = (kind: Kind, batch: string) =>

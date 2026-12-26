@@ -83,9 +83,9 @@ export function mockApi(): Plugin {
   addFace("p6", 0.5, 0.85, 0.12); // f16
   // wall of faces (#/wall): more named people, in 1 to 6 photos each, and a third unknown group
   const fronts0 = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p9", "p11"];
-  ([["ella", "Ella", 6], ["rollins", "Rollins", 5], ["june", "June", 4], ["otto", "Otto", 3], ["bea", "Bea", 2], ["max", "Maximilian-Alexander", 2], ["ivy", "Ivy", 1], ["cal", "Cal", 1]] as const)
+  ([["ella", "Ella", 6], ["rollins", "Rollins", 5], ["june", "June", 4], ["otto2", "Otto", 3], ["bea", "Bea", 2], ["max", "Maximilian-Alexander", 2], ["ivy", "Ivy", 1], ["cal", "Cal", 1]] as const)
     .forEach(([id, name, k], i) => {
-      people.push({ id, display_name: name, full_name: null, nicknames: [], relation_to_me: null, birth_year: null, death_year: null, notes: null });
+      people.push({ id, display_name: name, full_name: null, nicknames: [], relation_to_me: null, birth_year: id === "bea" ? 1990 : null, death_year: null, notes: null });
       for (let j = 0; j < k; j++) addFace(fronts0[(i * 2 + j) % fronts0.length], 0.15 + 0.08 * (i % 6), 0.12 + 0.12 * j, 0.1, "confirmed", id);
     });
   addFace("p7", 0.8, 0.2, 0.12);
@@ -204,7 +204,7 @@ export function mockApi(): Plugin {
   };
   const shownOf = (p: P) => {
     const o: Record<string, any> = {};
-    for (const f of FIELDS) { const a = best(p, f); if (a) o[f] = { value: valueOf(a), source: a.source, locked: a.locked, assertion_id: a.id, confidence: a.confidence, evidence: a.evidence, ref_id: a.ref ?? null, origin: originOf(a) }; }
+    for (const f of FIELDS) { const a = best(p, f); if (a) o[f] = { value: valueOf(a), source: a.source, locked: a.locked, assertion_id: a.id, confidence: a.confidence, evidence: a.evidence, ref_id: a.ref ?? null, origin: originOf(a), by: a.locked ? "Kat" : null }; } // by: who confirmed it (#5); the mock keeps no author
     return o;
   };
   const cur = (p: P, field: string) => { const a = best(p, field); return a ? { value: valueOf(a), source: a.source } : null; };
@@ -884,7 +884,7 @@ export function mockApi(): Plugin {
   // Connections: two family lines that mostly stay apart, joined by a wedding photo and one other (fictional people)
   for (const [id, name, rel] of [["cn-ella", "Ella", "daughter"], ["cn-june", "June", "sister-in-law"], ["cn-otis", "Otis", null], ["cn-rollins", "Rollins", "father-in-law"],
     ["cn-nora", "Nora", null], ["cn-hal", "Hal", null], ["cn-ivy", "Ivy", null], ["cn-bea", "Bea", null]] as const)
-    people.push({ id, display_name: name, full_name: null, nicknames: [], relation_to_me: rel, birth_year: null, death_year: null, notes: null });
+    people.push({ id, display_name: name, full_name: null, nicknames: [], relation_to_me: rel, birth_year: id === "cn-bea" ? 1962 : null, death_year: null, notes: null }); // two Beas, told apart by year (#8)
   for (const who of [["kat", "cn-ella", "cn-june"], ["kat", "cn-ella"], ["kat", "cn-ella", "sal"], ["cn-june", "cn-otis"], ["cn-june", "cn-otis", "cn-ella"], ["ruby", "kat", "cn-june"],
     ["kat", "cn-ella", "sal", "cn-june"], ["cn-rollins", "cn-nora"], ["cn-rollins", "cn-nora", "cn-hal"], ["cn-hal", "cn-ivy"], ["cn-nora", "cn-ivy", "cn-bea"],
     ["cn-rollins", "cn-nora", "cn-bea"], ["cn-hal", "cn-ivy", "cn-bea"], ["kat", "cn-rollins", "cn-nora"], ["sal", "cn-hal"], ["cn-ella", "kat"]]) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, imgUrl, plural, type ImgInfo, type PersonRow } from "./api";
+import { api, displayNames, imgUrl, plural, type ImgInfo, type PersonRow } from "./api";
 import { fmt, isoDay, Picks } from "./Details";
 import { Blur } from "./Sensitive";
 
@@ -36,7 +36,8 @@ export function BulkSheet({ ids, onDone, only }: { ids: string[]; onDone: (note:
   const [replaced, setReplaced] = useState(0);
 
   useEffect(() => { api<PersonRow[]>("GET", "/api/people").then(setPeople).catch(() => setPeople([])); }, []);
-  const who = people.find((p) => p.id === person)?.display_name ?? null;
+  const label = displayNames(people);
+  const who = label.get(person) ?? null;
 
   function values(): Record<string, unknown> | string {
     const v: Record<string, unknown> = {};
@@ -159,7 +160,7 @@ export function BulkSheet({ ids, onDone, only }: { ids: string[]; onDone: (note:
         Someone in all of them
         <select value={person} onChange={(e) => setPerson(e.target.value)}>
           <option value="">Nobody to add</option>
-          {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+          {people.map((p) => <option key={p.id} value={p.id}>{label.get(p.id)}</option>)}
         </select>
       </label>}
       {err && <p className="error">{err}</p>}

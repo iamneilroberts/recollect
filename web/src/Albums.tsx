@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, day, imgUrl, plural, setPhotoList, type AlbumPhoto, type AlbumRow, type Share } from "./api";
+import { api, day, imgUrl, plural, setPhotoList, useMe, type AlbumPhoto, type AlbumRow, type Share } from "./api";
 import { TileBody } from "./Details";
 import { useSelection } from "./Move";
 import { useSearch } from "./Search";
@@ -14,11 +14,10 @@ export function Albums() {
   const [error, setError] = useState("");
   const [title, setTitle] = useState("");
   const [adding, setAdding] = useState(false);
-  const [admin, setAdmin] = useState(false);
+  const admin = useMe()?.role === "admin";
   const [made, setMade] = useState("");
 
   useEffect(() => {
-    api<{ role: string }>("GET", "/api/me").then((r) => setAdmin(r.role === "admin")).catch(() => {});
     api<{ albums: AlbumRow[] }>("GET", "/api/albums").then((r) => setAlbums(r.albums)).catch((e) => setError(`Could not load albums (${e.message})`));
   }, []);
 
@@ -82,7 +81,7 @@ export function Album({ id }: { id: string }) {
   const [note, setNote] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
-  const [admin, setAdmin] = useState(false);
+  const admin = useMe()?.role === "admin";
   const sel = useSelection();
   const search = useSearch();
 
@@ -95,7 +94,6 @@ export function Album({ id }: { id: string }) {
     }
   }, [id]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { api<{ role: string }>("GET", "/api/me").then((r) => setAdmin(r.role === "admin")).catch(() => {}); }, []);
   useEffect(() => { const n = sessionStorage.getItem("albumNote"); if (n) { setNote(n); sessionStorage.removeItem("albumNote"); } }, []);
 
   if (!d) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;

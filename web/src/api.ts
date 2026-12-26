@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 export async function api<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
+  if (method !== "GET") labelsP = null; // any change may add, rename or merge someone: ask for the labels again
   const r = await fetch(url, {
     method,
     headers: body === undefined ? undefined : { "content-type": "application/json" },
@@ -78,7 +79,7 @@ export function useHash() {
 
 /** GET /api/me, asked once per page load and shared by every useMe(). A failure is not kept, so the next getMe() asks
  * again. The error's message is the server's (e.g. "not_a_member", with `email` on the error). */
-export type Me = { email: string; role: string; has_scanned?: boolean };
+export type Me = { email: string; role: string; has_scanned?: boolean; masked?: boolean };
 let meP: Promise<Me> | null = null, last: Me | null = null;
 const subs = new Set<(m: Me) => void>();
 async function fetchMe(): Promise<Me> {
@@ -91,12 +92,23 @@ export const getMe = () => (meP ??= fetchMe().then((m) => { last = m; subs.forEa
 /** After a new batch, key or upload: ask again if this person didn't count as scanning yet, so the Batches tab and
  * Home's scan card appear without a reload. */
 export const refreshMe = () => { if (!scans(last)) { meP = null; getMe().catch(() => {}); } };
+/** #22: an admin can switch "Show admin tools" off on this device. useMe() then reports them as a member who never
+ * scanned, so every admin and scanner gate hides its tools; `masked` says so (for the banner and the switch itself).
+ * UI only: the server still checks every request. */
+let adminTools = localStorage.getItem("adminTools") !== "off";
+const mask = (m: Me | null): Me | null => (m && !adminTools && m.role === "admin" ? { ...m, role: "member", has_scanned: false, masked: true } : m);
+export const setAdminTools = (on: boolean) => {
+  adminTools = on;
+  try { localStorage.setItem("adminTools", on ? "on" : "off"); } catch { /* private mode: this page load only */ }
+  if (last) subs.forEach((f) => f(last!));
+};
 export function useMe() {
-  const [m, setM] = useState<Me | null>(last);
+  const [m, setM] = useState<Me | null>(() => mask(last));
   useEffect(() => {
-    subs.add(setM);
-    getMe().then(setM).catch(() => {});
-    return () => { subs.delete(setM); };
+    const f = (x: Me) => setM(mask(x));
+    subs.add(f);
+    getMe().then(f).catch(() => {});
+    return () => { subs.delete(f); };
   }, []);
   return m;
 }
@@ -156,6 +168,30 @@ export function ageLabel(lo: number | null, hi: number | null, birth: number | n
 }
 export const counts = (p: Counts) => p.unidentified_count ?? 0;
 
+type Named = { id: string; display_name: string; birth_year?: number | null; relation_to_me?: string | null };
+/** #8: what to call each person (id -> label). Only a name two or more people share gets more: "Bea (b. 1990)", or the
+ * relation when the birth year is unknown ("Ella (daughter)"), or nothing when neither is known. */
+export function displayNames(people: Named[]): Map<string, string> {
+  const key = (p: Named) => p.display_name.trim().toLowerCase();
+  const uniq = [...new Map(people.map((p) => [p.id, p])).values()];
+  const n = new Map<string, number>();
+  for (const p of uniq) n.set(key(p), (n.get(key(p)) ?? 0) + 1);
+  return new Map(uniq.map((p) => [p.id, (n.get(key(p)) ?? 0) < 2 ? p.display_name
+    : p.birth_year ? `${p.display_name} (b. ${p.birth_year})` : p.relation_to_me ? `${p.display_name} (${p.relation_to_me})` : p.display_name]));
+}
+/** displayNames over everyone, so a label never depends on which people a screen happens to list. Cached until the
+ *  next change (any non-GET api() call); `dep` asks again when it changes (e.g. a photo's faces). */
+let labelsP: Promise<Map<string, string>> | null = null;
+export function usePeopleLabels(dep?: unknown) {
+  const [m, setM] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    let live = true;
+    (labelsP ??= api<PersonRow[]>("GET", "/api/people").then(displayNames, (e) => { labelsP = null; throw e; })).then((x) => live && setM(x)).catch(() => {});
+    return () => { live = false; };
+  }, [dep]);
+  return m;
+}
+
 // ---- Enrichment (M3) ----
 export type EnrichStatus = "queued" | "running" | "done" | "failed" | null;
 /** What a grid tile shows under the thumbnail. */
@@ -164,7 +200,9 @@ export type Privacy = { hidden: boolean; hidden_by: string | null; hidden_at: nu
 /** A fact read from a visitor's comment on a shared album (lane Q): who wrote it and on which link. */
 export type Origin = { comment_id: string; visitor: string; share_id: string; share_title: string | null };
 /** The value a photo shows for one field, and where it came from. */
-export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: string; confidence: number | null; evidence: string[] | null; ref_id?: string | null; origin?: Origin | null };
+export type Shown = { value: unknown; source: string; locked: boolean; assertion_id: string; confidence: number | null; evidence: string[] | null; ref_id?: string | null; origin?: Origin | null;
+  /** the member who typed or accepted a locked value, for its "✓ Kat" chip (#5) */
+  by?: string | null };
 /** A re-run value held for confirmation. */
 export type Pending = { assertion_id: string; field: string; value: unknown; evidence: string[] | null; current: { value: unknown; source: string } | null; origin?: Origin | null };
 export type Change = Pending & { photo_id: string; confidence: number | null; photo: ImgInfo };
@@ -209,7 +247,7 @@ export const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { 
 export type Item = ImgInfo & Counts & ListMeta;
 type RecordBase = { id: string; aliases: string[]; notes: string | null; status: "proposed" | "confirmed"; created_by: string; created_at: number; updated_at: number; photo_count: number };
 export type Place = RecordBase & { name: string | null; address: string | null; city: string | null; state: string | null; country: string | null };
-export type PlaceDetail = Place & { events: { id: string; name: string; date_earliest: string | null; date_latest: string | null }[]; photos: Item[] };
+export type PlaceDetail = Place & { lat?: number | null; lon?: number | null; events: { id: string; name: string; date_earliest: string | null; date_latest: string | null }[]; photos: Item[] };
 export type Event = RecordBase & {
   name: string; date_earliest: string | null; date_latest: string | null; place_id: string | null;
   place: { id: string; name: string | null; city: string | null; state: string | null } | null;

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { api, type ImgInfo, type ListMeta, type PersonRow } from "./api";
+import { api, displayNames, type ImgInfo, type ListMeta, type PersonRow } from "./api";
 import { saveGallery } from "./Galleries";
 
 export type Hit = ImgInfo & ListMeta & { ready_at: number; unidentified_count?: number };
@@ -117,7 +117,8 @@ export function useSearch({ browse = false } = {}) {
     } else if (e.key === "Enter") { e.preventDefault(); pick(rows[hi] ?? rows[rows.length - 1]); }
   };
   const [open, setOpen] = useState(false);
-  const personName = people.find((p) => p.id === person)?.display_name ?? named[person] ?? "Person";
+  const label = displayNames(people);
+  const personName = label.get(person) ?? named[person] ?? "Person";
   // the filters that are on, each with a way to turn it off (shown as a summary while the filter row is closed)
   const active = [
     starred && { label: "★ Starred", off: () => setStarred(false) },
@@ -194,7 +195,7 @@ export function useSearch({ browse = false } = {}) {
           {people.length > 0 && (
             <select className={"chip" + (person ? " on" : "")} aria-label="Only photos of" value={person} onChange={(e) => setPerson(e.target.value)}>
               <option value="">Person ▾</option>
-              {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+              {people.map((p) => <option key={p.id} value={p.id}>{label.get(p.id)}</option>)}
             </select>
           )}
           {active.filter((a) => a.picked).map((a) => <button key={a.label} className="chip on" onClick={a.off} aria-label={`Turn off filter: ${a.label}`}>{a.label} ✕</button>)}
