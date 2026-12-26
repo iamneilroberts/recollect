@@ -85,3 +85,4 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] home-feed: members Home = scroll feed, compact people line, to-dos in Review, goals/news/year feed cards — reviewed, fixed, merged
 - [ ] photo-tags lane: caption edit + admin revert; @mentions with autocomplete; compact people chips on photo view; face boxes on for who-is-this + face-box icon
 - [ ] photo-adjust lane: auto-adjust + detailed adjustments + crop, by tagged people/admins, original kept, revert
+- [ ] feed-games lane: score strip + leaderboard cards in the feed; full leaderboard page by category with explanations and links to raise your score
