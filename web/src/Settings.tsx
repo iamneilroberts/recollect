@@ -121,7 +121,7 @@ export function PrivacyBanner({ privacy }: { privacy?: Privacy }) {
   );
 }
 
-/** Hide / unhide and mark / clear sensitive, in the photo's "More" section. */
+/** Hide / unhide and mark / clear sensitive, on the photo's Privacy panel (under "More"). */
 export function PrivacyControls({ id, privacy, onChanged }: { id: string; privacy?: Privacy; onChanged: () => void | Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -141,7 +141,6 @@ export function PrivacyControls({ id, privacy, onChanged }: { id: string; privac
   }
   return (
     <>
-      <h4>Privacy</h4>
       {privacy.hidden ? (
         <>
           <p className="sub">Hidden{privacy.hidden_by ? ` by ${privacy.hidden_by}` : ""}. Only you and the admins can see it; it is hidden everywhere else and can't be shared.</p>

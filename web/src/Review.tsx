@@ -54,7 +54,7 @@ export function Review() {
     setNote(await recheck({ stale: true }));
     setCards((cs) => cs?.map((c) => (c.kind === "recheck" ? { ...c, count: 0 } : c)) ?? null);
   };
-  const left = photos?.reduce((n, p) => n + (p.unidentified_count ?? 0), 0) ?? 0;
+  const left = cards?.find((c) => c.kind === "faces")?.count ?? 0; // #19: the same number as the row above and the tab badge
   return (
     <main className="page">
       <h2>Review</h2>

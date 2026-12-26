@@ -713,7 +713,6 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
   .psheet.full { position:absolute; left:0; right:0; bottom:0; top:calc(3.25rem + env(safe-area-inset-top)); }
   .pgrab { display:flex; position:sticky; top:0; z-index:1; align-items:center; justify-content:center; width:calc(100% + 1.5rem); height:2.75rem; margin:0 -.75rem; padding:0; border:0; border-radius:18px 18px 0 0; background:var(--bg); cursor:grab; touch-action:none; }
   .pgrab span { width:44px; height:5px; border-radius:999px; background:var(--muted); }
-  .psheet details.more { scroll-margin-top:3rem; }
 }
 /* phone full screen (Neil request): the photo alone on black, pinch-zoom and swipe still work; a single tap shows the
    exit and the position. A phone on its side is wider than 700px and gets the desktop layout, so the button for it sits
@@ -1003,3 +1002,10 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
 :root:has(.asmember) body { padding-top:calc(2.75rem + env(safe-area-inset-top)); }
 :root:has(.asmember) { scroll-padding-top:calc(2.75rem + env(safe-area-inset-top)); }
 :root:has(.asmember) .page.photo, :root:has(.asmember) .feed, :root:has(.asmember) .slideshow, :root:has(.asmember) .viewer { top:2.75rem; }
+/* #10 photo "More" list and #11 the one composer (ui-pages lane) */
+.seg button { flex:1; min-height:2.75rem; padding:.55rem .4rem; border:0; background:none; color:var(--fg); font:inherit; font-size:.95rem; cursor:pointer; }
+.seg button + button { border-left:1px solid var(--muted); }
+.seg button.on { background:var(--fg); color:var(--bg); font-weight:600; }
+.composer textarea { box-sizing:border-box; margin-top:.5rem; }
+.pmore { display:block; width:100%; margin:.75rem 0; }
+@media (max-width:699px) { .stagetools .tool.dl { display:none; } }

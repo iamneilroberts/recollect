@@ -27,7 +27,8 @@ const done = (r: Restoration) =>
   [r.request.base === "plain" ? "plain scan" : "automatic fixes", ...r.request.fixes.filter((f) => !r.settings?.skipped?.[f]).map((f) => LABELS[f].split(/[:(,]/)[0].trim().toLowerCase()),
     ...(Object.keys(r.request.adjust ?? {}).length ? ["your adjustments"] : [])].join(", ");
 
-export function RestoreCard({ id, rotation, copiesV, sensitive, onChanged }: { id: string; rotation: number; copiesV: number; sensitive?: boolean; onChanged: () => void }) {
+/** `tools`: the restore choices (fixes, plain scan) for admins (#10); everyone gets Adjust and keep / undo. */
+export function RestoreCard({ id, rotation, copiesV, sensitive, tools, onChanged }: { id: string; rotation: number; copiesV: number; sensitive?: boolean; tools?: boolean; onChanged: () => void }) {
   const [st, setSt] = useState<State | null>(null);
   const [fixes, setFixes] = useState<string[]>([]);
   const [plain, setPlain] = useState(false);
@@ -89,7 +90,7 @@ export function RestoreCard({ id, rotation, copiesV, sensitive, onChanged }: { i
           <h4>Adjust</h4>
           {/* the preview starts from the plain web copy, like the saved copy starts from the original */}
           <AdjustPreview src={st.kept ? `/img/restore/${st.kept.id}/before` : `/img/web/${id}?v=${copiesV}`} rotation={rotation} values={adj} sensitive={sensitive} />
-          <p className="sub">Press and hold the picture to see it without your changes.{fixes.length || plain ? " The restore fixes ticked below are added when the copy is made." : ""}</p>
+          <p className="sub">Press and hold the picture to see it without your changes.{tools && (fixes.length || plain) ? " The restore fixes ticked below are added when the copy is made." : ""}</p>
           {SLIDERS.map((k) => (
             <div key={k} className="slider">
               <div className="slabel">
@@ -108,8 +109,8 @@ export function RestoreCard({ id, rotation, copiesV, sensitive, onChanged }: { i
           <p className="sub">Save makes a new copy from the original scan, shown below as a before/after to keep or not.</p>
         </div>
       )}
-      <h4>Restore</h4>
-      {open && <p className="sub">Once the new copy is ready, a before/after slider appears here so you can compare.</p>}
+      {(tools || !open || st.kept) && <h4>Restore</h4>}
+      {open && tools && <p className="sub">Once the new copy is ready, a before/after slider appears here so you can compare.</p>}
       {st.kept && (
         <>
           <p className="sub">Showing a restored copy ({done(st.kept)}). The original scan is unchanged.</p>
@@ -137,7 +138,7 @@ export function RestoreCard({ id, rotation, copiesV, sensitive, onChanged }: { i
           </div>
         </div>
       )}
-      {open && (
+      {open && tools && (
         <>
           <p className="sub">Makes a repaired copy from the original scan. The original never changes, and nothing changes in the gallery until you keep it.</p>
           {offered.map((f) => (

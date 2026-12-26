@@ -89,12 +89,12 @@ describe("attention", () => {
     expect(await cardsOf()).toEqual({ faces: 2, changes: 2, basics: 1, questions: 1 });
   });
 
-  it("hidden and sensitive photos are left out of the counts and the feed", async () => {
+  it("hidden photos are left out of the counts and the feed; sensitive ones count but stay out of the feed", async () => {
     const shown = await mkPhoto(), hid = await mkPhoto(), sens = await mkPhoto();
     await E.DB.prepare("UPDATE photos SET hidden_by = ?, hidden_at = 1 WHERE id = ?").bind(NEIL, hid).run();
     await E.DB.prepare("UPDATE photos SET sensitive_by = ?, sensitive_at = 1 WHERE id = ?").bind(NEIL, sens).run();
     for (const p of [shown, hid, sens]) await mkFace(p);
-    expect(await cardsOf()).toEqual({ faces: 1, basics: 1 });
+    expect(await cardsOf()).toEqual({ faces: 2, basics: 1 }); // #19: a sensitive photo's face is still one to name
     const { cards } = await get("/api/feed?kind=all");
     expect(new Set(cards.map((c: any) => c.photo.id))).toEqual(new Set([shown]));
     expect((await post("/api/questions", { photo_id: hid, text: "Hi?" })).status).toBe(404);
@@ -111,6 +111,30 @@ describe("attention", () => {
     expect(await cardsOf(NEIL)).toEqual({ asked: 1 });
     expect((await buildDigest(E.DB, SAL, 0))?.text).toContain("1 family question is waiting for you");
     expect(await buildDigest(E.DB, SAL, Date.now() + 1000)).toBeNull(); // nothing new since then
+  });
+});
+
+describe("one face count (#19)", () => {
+  it("Home, Review, the tab badge and the Faces wall all show the same faces-to-name number, for admins and members", async () => {
+    const kat = await mkPerson("Kat");
+    const a = await mkPhoto(), b = await mkPhoto(), hid = await mkPhoto(), sens = await mkPhoto(), gone = await mkPhoto({ discarded: 1 });
+    await E.DB.prepare("UPDATE photos SET hidden_by = ?, hidden_at = 1 WHERE id = ?").bind(NEIL, hid).run();
+    await E.DB.prepare("UPDATE photos SET sensitive_by = ?, sensitive_at = 1 WHERE id = ?").bind(NEIL, sens).run();
+    const g1 = await mkFace(a), g2 = await mkFace(b); // counted: no person yet, and a look-alike group of two
+    await mkFace(a, "suggested", kat); // counted: the matcher's guess still waits for a yes
+    for (const st of ["confirmed", "auto", "ignored"]) await mkFace(b, st, st === "ignored" ? null : kat); // not counted
+    const s = await mkFace(sens); // counted: sensitive photos are shown blurred and can be named
+    const h = await mkFace(hid); await mkFace(gone); // never counted
+    await E.DB.prepare("INSERT INTO face_groups (face_id, group_id, created_at) VALUES (?, 'g', 0), (?, 'g', 0), (?, 'g', 0), (?, 'g', 0)").bind(g1, g2, s, h).run();
+    for (const who of [NEIL, KAT]) {
+      forgetCounts();
+      const home = (await get("/api/attention", who)).cards.find((c: any) => c.kind === "faces").count;
+      const review = await get("/api/review", who), badge = await get("/api/face-groups/count", who), wall = await get("/api/face-groups", who);
+      const listed = review.photos.reduce((n: number, p: any) => n + p.unidentified_count, 0);
+      expect([home, review.totals.unidentified, listed, badge.to_name, wall.totals.to_name]).toEqual([4, 4, 4, 4, 4]);
+      expect(review.photos.map((p: any) => p.id)).not.toContain(hid);
+      expect([badge.groups, badge.grouped_faces]).toEqual([1, 3]); // groups are a different number; the hidden face is in neither
+    }
   });
 });
 

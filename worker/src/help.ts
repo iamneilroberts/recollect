@@ -11,7 +11,7 @@ import { samePrintCount } from "./duplicates";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { originsOf } from "./sharecomments";
 import { shownValues } from "./shown";
-import { notFlagged, notHidden } from "./visibility";
+import { FACES_TO_NAME, notFlagged, notHidden } from "./visibility";
 import { newId } from "./ulid";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
@@ -78,7 +78,7 @@ helpApi.get("/attention", async (c) => {
   const db = c.env.DB, email = c.get("email");
   const [[n, dups, prints], [asked, requests]] = await Promise.all([
     cached("all", () => Promise.all([db.prepare(
-      `SELECT (SELECT COALESCE(SUM(p.unidentified_count), 0) FROM photos p WHERE ${VISIBLE}) AS faces,
+      `SELECT ${FACES_TO_NAME} AS faces,
               (SELECT COUNT(DISTINCT a.subject_id || ':' || CASE WHEN a.field IN ('date_earliest','date_latest') THEN 'date' ELSE a.field END)
                  FROM assertions a JOIN photos p ON p.id = a.subject_id
                  WHERE a.subject_type = 'photo' AND a.pending = 1 AND a.status = 'proposed' AND ${VISIBLE}) AS changes,

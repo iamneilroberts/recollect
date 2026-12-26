@@ -9,6 +9,18 @@ export const notHidden = (t: string) =>
 export const notFlagged = (t: string) =>
   `NOT EXISTS (SELECT 1 FROM photos fx WHERE fx.id = COALESCE(${t}.back_of, ${t}.id) AND (fx.hidden_at IS NOT NULL OR fx.sensitive_at IS NOT NULL))`;
 
+/** SQL: photo `t` is a front whose faces count as "faces to name" (#19): ready, kept, not hidden. Sensitive photos
+ *  count (members see them blurred and can name them); only the help feed skips them. */
+export const toNameFront = (t: string) => `${t}.status = 'ready' AND ${t}.discarded = 0 AND ${t}.back_of IS NULL AND ${notHidden(t)}`;
+
+/**
+ * SQL subquery: the one "faces to name" count (#19) that Home, Review, the Review tab badge and the Faces wall show.
+ * A face counts while no person is confirmed for it: no one yet ('unknown') or only the matcher's guess ('suggested',
+ * which still waits for a yes). Auto-tags have a person and are checked under Auto-tags; ignored faces never count.
+ * Look-alike groups are a different number and are always labeled as groups.
+ */
+export const FACES_TO_NAME = `(SELECT COALESCE(SUM(tn.unidentified_count), 0) FROM photos tn WHERE ${toNameFront("tn")})`;
+
 /** SQL: 1 when photo `t` is sensitive (judged by its front), else 0. */
 export const isSensitive = (t: string) =>
   `EXISTS (SELECT 1 FROM photos sx WHERE sx.id = COALESCE(${t}.back_of, ${t}.id) AND sx.sensitive_at IS NOT NULL)`;

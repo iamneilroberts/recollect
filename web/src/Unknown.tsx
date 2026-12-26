@@ -36,7 +36,7 @@ export function UnknownFaces() {
       <p className="hint">Faces nobody has named yet that look like the same person. Tap any face that doesn't belong, then say who the rest are.</p>
       {error && <p className="error">{error}</p>}
       {note && <p className="note">{note}</p>}
-      {totals && totals.groups > 0 && <p className="sub">{plural(totals.groups, "group")} · {plural(totals.grouped_faces, "face")}</p>}
+      {totals && totals.groups > 0 && <p className="sub">{plural(totals.groups, "group")} of look-alikes · {plural(totals.grouped_faces, "face")} in them</p>}
       {groups && groups.length === 0 && (
         <p className="empty">No groups right now. New ones appear after new photos are checked for faces. Faces that show up only once are in <a href="#/review">Review</a>.</p>
       )}

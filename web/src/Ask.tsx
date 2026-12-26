@@ -6,29 +6,23 @@ type Q = {
   id: string; text: string; status: "open" | "answered"; asked_by: string; asked_by_name: string | null; ask_to: string | null; ask_to_name: string | null;
   answer: string | null; answered_by: string | null; answered_by_name: string | null;
 };
-type Recipient = { email: string; name: string | null };
 
 /**
  * #10 ask the family: questions about this photo, to one person or to everyone. They show up in that person's
  * Home and help feed. An answer is added to the photo's note, and the note reader takes the facts from it.
+ * New questions come from the photo's composer (#11); `v` changes when it posts.
  */
-export function AskFamily({ id, onAnswered }: { id: string; onAnswered: () => void }) {
+export function AskFamily({ id, v, onAnswered }: { id: string; v?: number; onAnswered: () => void }) {
   const [qs, setQs] = useState<Q[]>([]);
-  const [who, setWho] = useState<Recipient[]>([]);
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [to, setTo] = useState("");
   const [answering, setAnswering] = useState<string | null>(null);
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [note, setNote] = useState("");
 
   const load = useCallback(() => {
     api<{ questions: Q[] }>("GET", `/api/photos/${id}/questions`).then((r) => setQs(r.questions)).catch(() => {});
-  }, [id]);
+  }, [id, v]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (open && !who.length) api<{ recipients: Recipient[] }>("GET", "/api/questions/recipients").then((r) => setWho(r.recipients)).catch(() => {}); }, [open, who.length]);
 
   const label = (email: string | null, name: string | null) => (email ? name ?? email.split("@")[0] : "everyone");
   async function run(fn: () => Promise<void>) {
@@ -36,13 +30,6 @@ export function AskFamily({ id, onAnswered }: { id: string; onAnswered: () => vo
     setErr("");
     try { await fn(); } catch (e) { setErr(`That did not work (${(e as Error).message})`); } finally { setBusy(false); }
   }
-  const ask = () => run(async () => {
-    await api("POST", "/api/questions", { photo_id: id, text, to: to || null });
-    const r = who.find((x) => x.email === to);
-    setNote(`Asked ${to ? label(to, r?.name ?? null) : "everyone"}.`);
-    setText(""); setTo(""); setOpen(false);
-    load();
-  });
   const reply = (q: Q) => run(async () => {
     await api("POST", `/api/photos/${id}/answer`, { question_id: q.id, answer });
     setAnswering(null); setAnswer("");
@@ -50,9 +37,10 @@ export function AskFamily({ id, onAnswered }: { id: string; onAnswered: () => vo
     onAnswered();
   });
 
+  if (!qs.length) return null;
   return (
     <div className="card ask">
-      <h3>Ask the family</h3>
+      <h3>Questions for the family</h3>
       {qs.map((q) => (
         <div className="question" key={q.id}>
           <p>{q.text}</p>
@@ -73,26 +61,6 @@ export function AskFamily({ id, onAnswered }: { id: string; onAnswered: () => vo
           )}
         </div>
       ))}
-      {open ? (
-        <>
-          <textarea rows={2} maxLength={300} autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Who is this next to Grandpa?" aria-label="Your question" />
-          <MicButton onText={(t) => setText((x) => appendText(x, t))} />
-          <label>
-            Ask
-            <select className="pick" value={to} onChange={(e) => setTo(e.target.value)}>
-              <option value="">Everyone</option>
-              {who.map((r) => <option key={r.email} value={r.email}>{r.name ?? r.email}</option>)}
-            </select>
-          </label>
-          <div className="row">
-            <button className="big primary" disabled={busy || !text.trim()} onClick={ask}>{busy ? "Sending…" : "Ask"}</button>
-            <button className="big" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
-          </div>
-        </>
-      ) : (
-        <button className="big" onClick={() => { setOpen(true); setNote(""); }}>Ask a question about this photo</button>
-      )}
-      {note && <p className="note">{note}</p>}
       {err && <p className="error">{err}</p>}
     </div>
   );

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackBox, CameraLine } from "./Ingest";
-import { api, basisText, displayNames, imgUrl, photoList, setPhotoList, usePeopleLabels, usePoll, type Enrich, type Face, type Fix, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
+import { api, basisText, displayNames, imgUrl, photoList, setPhotoList, useMe, usePeopleLabels, usePoll, type Enrich, type Face, type Fix, type Pending, type PersonRow, type PhotoDetail, type Privacy, type Shown } from "./api";
 import { FixedOvernight } from "./Overnight";
 import { DetailsCard } from "./Details";
 import { FaceCrop } from "./Faces";
@@ -8,7 +8,8 @@ import { MoveBar } from "./Move";
 import { AlbumBar, ShareSheet } from "./Albums";
 import { PhotoSharing } from "./Sharing";
 import { AskFamily } from "./Ask";
-import { CaptionBox, NoteBox } from "./Note";
+import { CaptionBox } from "./Note";
+import { Composer } from "./Composer";
 import { PrivacyBanner, PrivacyControls } from "./Settings";
 import { reviewQueue, setReviewQueue } from "./Review";
 import { useKeys } from "./keys";
@@ -81,7 +82,10 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const [noteDirty, setNoteDirty] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [full, setFull] = useState(false); // phones: the details sheet pulled up over the photo
-  const more = useRef<HTMLDetailsElement>(null);
+  // #10: "More" is a short list of actions; the bigger tools open on their own panel
+  const [panel, setPanel] = useState<null | "menu" | "album" | "edit" | "privacy" | "sharing" | "move">(null);
+  const [posted, setPosted] = useState(0); // the composer posted: the comments and questions reload
+  const admin = useMe()?.role === "admin";
   const [fs, setFsState] = useState(fsOn);
   const [chrome, setChrome] = useState(false); // full screen: the exit and position, shown by a single tap
   const setFs = (v: boolean) => { fsOn = v; setFsState(v); setChrome(false); };
@@ -161,7 +165,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
     catch (e) { setError(`Could not confirm the faces (${(e as Error).message})`); }
     finally { yesBusy.current = false; }
   };
-  useKeys({ y: yesAll, ArrowRight: () => go(1), ArrowLeft: () => go(-1), "+": () => zoom.zoomBy(1.5), "=": () => zoom.zoomBy(1.5), "-": () => zoom.zoomBy(1 / 1.5), "0": zoom.reset, ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
+  useKeys(panel ? { Escape: () => setPanel(null) } // the More sheet: Esc closes it, other keys do nothing behind it
+    : { y: yesAll, ArrowRight: () => go(1), ArrowLeft: () => go(-1), "+": () => zoom.zoomBy(1.5), "=": () => zoom.zoomBy(1.5), "-": () => zoom.zoomBy(1 / 1.5), "0": zoom.reset, ...(fs ? { Escape: exitFs } : {}) }); // desktop: same as a swipe
 
   useEffect(() => {
     const el = stage.current;
@@ -333,12 +338,11 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         <button className="ptool" onClick={dlTap} disabled={saving} aria-label={saving ? "Preparing download" : ready ? "Save photo" : "Download this photo"}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
         </button>
-        <button className="ptool" aria-label="More: rotate, adjust, restore, move, albums, sharing, hide"
-          onClick={() => { setFull(true); if (more.current) { more.current.open = true; requestAnimationFrame(() => more.current?.scrollIntoView({ block: "start" })); } }}>
+        <button className="ptool" aria-label="More" onClick={() => { setNote(""); setPanel("menu"); }}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
         </button>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && !panel && <p className="error">{error}</p>}
       {!fs && <PrivacyBanner privacy={photo.privacy} />}
       {review && unknown === 0 && (
         <div className="card">
@@ -410,6 +414,9 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           <button className={"tool wide" + (showOrig ? " on" : "")} onClick={toggleOriginal} disabled={origBusy} aria-pressed={showOrig}
             aria-label={showOrig ? "Showing the original scan. Tap for the enhanced copy" : "Showing the enhanced copy. Tap for the original scan"}>
             {origBusy ? "Loading…" : showOrig ? "Original" : "Enhanced"}
+          </button>
+          <button className="tool dl" onClick={dlTap} disabled={saving} aria-label={saving ? "Preparing download" : ready ? "Save photo" : "Download this photo"}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
           </button>
           {faces.length > 0 && !review && (
             <button className={"tool" + (showFaces ? " on" : "")} onClick={() => setShowFaces(!showFaces)} aria-pressed={showFaces} aria-label={showFaces ? "Hide face boxes" : "Show face boxes"}>
@@ -485,39 +492,62 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       <CameraLine p={photo} />
       <Credits credits={m3.credits} />
       {!!m3.fixes?.length && <FixedOvernight id={photo.id} fixes={m3.fixes} onDone={load} />}
-      <NoteBox key={"note:" + (photo.note ?? "")} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} />
-      <Comments photoId={photo.id} onNoted={load} />
-      <AskFamily id={photo.id} onAnswered={load} />
+      <Composer key={photo.id} photoId={photo.id} note={photo.note} status={photo.note_status} facts={photo.assertions} onDirty={setNoteDirty} onSaved={load} onPosted={() => setPosted((n) => n + 1)} />
+      <Comments photoId={photo.id} v={posted} onNoted={load} />
+      <AskFamily id={photo.id} v={posted} onAnswered={load} />
       <BackBox id={photo.id} suggestedFront={photo.suggested_front} autoBack={photo.back?.back_auto ? photo.back : null} onChanged={load} />
-      <details className="card more" ref={more}>
-        <summary>More: rotate, adjust, restore, move, albums, sharing, hide</summary>
-        <button
-          className="big"
-          onClick={async () => {
-            try {
-              await api("PATCH", `/api/photos/${photo.id}`, { rotation: (rot + 90) % 360 });
-              setNote("Rotated. Faces are found again in about a minute.");
-              await load();
-            } catch (e) {
-              setError(`Could not rotate this photo (${(e as Error).message})`);
-            }
-          }}
-        >
-          ↻ Rotate
-        </button>
-        <button className="big" onClick={dlTap} disabled={saving}>{saving ? "Preparing…" : ready ? "Save photo" : "⬇ Download"}</button>
-        {error && <p className="error">{error}</p>}
-        {note && <p className="note">{note}</p>}
-        <RestoreCard id={photo.id} rotation={rot} copiesV={photo.copies_v} sensitive={photo.privacy?.sensitive} onChanged={load} />
-        <h4>Move this photo to another batch</h4>
-        <MoveBar ids={[photo.id]} onDone={setNote} />
-        <h4>Add to an album</h4>
-        <AlbumBar ids={[photo.id]} onDone={setNote} />
-        <PrivacyControls id={photo.id} privacy={photo.privacy} onChanged={load} />
-        <PhotoSharing key={faces.map((f) => f.id + f.status + f.person_id).join()} id={photo.id} />
-        <button className="big primary" onClick={() => setSharing(true)}>Share this photo</button>
-      </details>
+      <button className="big pmore" onClick={() => { setNote(""); setPanel("menu"); }}>⋯ More</button>
       </DetailSheet>
+      {panel && (
+        <div className="backdrop" onClick={() => setPanel(null)}>
+          <div className="sheet" role="dialog" aria-label={PANELS[panel]} onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <div><strong>{PANELS[panel]}</strong></div>
+              <button className="close-x" onClick={() => setPanel(null)} aria-label="Close">×</button>
+            </div>
+            {panel === "menu" ? (
+              <div className="stack">
+                <button className="big" onClick={() => setPanel("album")}>Add to album</button>
+                <button
+                  className="big"
+                  onClick={async () => {
+                    try {
+                      await api("PATCH", `/api/photos/${photo.id}`, { rotation: (rot + 90) % 360 });
+                      setNote("Rotated. Faces are found again in about a minute.");
+                      await load();
+                    } catch (e) {
+                      setError(`Could not rotate this photo (${(e as Error).message})`);
+                    }
+                  }}
+                >
+                  ↻ Rotate
+                </button>
+                <button className="big" onClick={() => setPanel("edit")}>Edit picture…</button>
+                <button className="big" onClick={() => setPanel("privacy")}>Privacy…</button>
+                <button className="big" onClick={() => setPanel("sharing")}>Sharing…</button>
+                {admin && <button className="big" onClick={() => setPanel("move")}>Move to batch</button>}
+                {error && <p className="error">{error}</p>}
+                {note && <p className="note">{note}</p>}
+              </div>
+            ) : (
+              <div className="stack">
+                {panel === "album" && <AlbumBar ids={[photo.id]} onDone={(t) => { setNote(t); setPanel("menu"); }} />}
+                {panel === "move" && <MoveBar ids={[photo.id]} onDone={(t) => { setNote(t); setPanel("menu"); }} />}
+                {panel === "edit" && <RestoreCard id={photo.id} rotation={rot} copiesV={photo.copies_v} sensitive={photo.privacy?.sensitive} tools={admin} onChanged={load} />}
+                {panel === "privacy" && <PrivacyControls id={photo.id} privacy={photo.privacy} onChanged={load} />}
+                {panel === "sharing" && <>
+                  <PhotoSharing key={faces.map((f) => f.id + f.status + f.person_id).join()} id={photo.id} />
+                  <button className="big primary" onClick={() => { setPanel(null); setSharing(true); }}>Share this photo</button>
+                </>}
+                <div className="row">
+                  <button className="big" onClick={() => setPanel("menu")}>Back</button>
+                  <button className="big primary" onClick={() => setPanel(null)}>Done</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {sharing && <ShareSheet target_type="photo" target_id={photo.id} title={aiCaption || typedCaption || "A photo"} onClose={() => setSharing(false)} />}
 
       {sheetFace && (
@@ -549,6 +579,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
 }
 
 type Box = { x: number; y: number; w: number; h: number };
+const PANELS = { menu: "More", album: "Add to an album", edit: "Edit picture", privacy: "Privacy", sharing: "Sharing", move: "Move this photo to another batch" };
 
 /** Phones: the details below the photo as a sheet that starts half open; its handle drags (or taps) to full and back.
  *  On wider screens it is display:contents, so the page reads as before. */
