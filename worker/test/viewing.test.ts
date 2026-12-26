@@ -236,6 +236,29 @@ describe("#14 timeline and map", () => {
   });
 });
 
+describe("#40 map slider and person filter", () => {
+  const at = (photoId: string, placeId: string) => E.DB.prepare(
+    "INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at, ref_id) VALUES ('photo', ?, 'place', ?, 'user', 'accepted', 1, 0, ?)",
+  ).bind(photoId, JSON.stringify("x"), placeId).run();
+  const mkPlace = async (name: string) => ((await (await send("POST", "/api/places", { name })).json()) as any).id as string;
+  it("narrows counts by overlapping years and a confirmed person; hidden photos never count", async () => {
+    const home = await mkPlace("Home"), lake = await mkPlace("Lake");
+    const ella = await person("Ella");
+    const a = await photo({ year: ["1972", "1972"] }), b = await photo({ year: ["1985", "1995"] }), c = await photo({ year: ["1972", "1972"] }), u = await photo(), h = await photo({ year: ["1972", "1972"] });
+    for (const id of [a, b, u, h]) await at(id, home);
+    await at(c, lake);
+    await tag(a, ella); await tag(c, ella, "suggested");
+    await E.DB.prepare("UPDATE photos SET hidden_at = 1 WHERE id = ?").bind(h).run();
+    const counts = (r: any) => Object.fromEntries(r.places.map((p: any) => [p.name, p.photo_count]));
+    const all = await getJ("/api/map");
+    expect(counts(all)).toEqual({ Home: 3, Lake: 1 });
+    expect(all.years).toEqual({ min: 1972, max: 1995 }); // only photos linked to a place
+    expect(counts(await getJ("/api/map?from=1990&to=1999"))).toEqual({ Home: 1 }); // b's range overlaps; undated left out
+    expect(counts(await getJ(`/api/map?person=${ella}&from=1970&to=1979`))).toEqual({ Home: 1 }); // c is only suggested
+    expect(counts(await getJ("/api/map?person=nope"))).toEqual({ Home: 3, Lake: 1 }); // a malformed id is ignored
+  });
+});
+
 describe("lane J review fixes", () => {
   const mkGallery = async (q: string) => ((await (await send("POST", "/api/galleries", { title: q, filters: { q } })).json()) as any).gallery.id as string;
   const form = (path: string, body: Record<string, string>, ip = "1.2.3.4") =>

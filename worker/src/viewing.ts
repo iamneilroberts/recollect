@@ -106,20 +106,47 @@ viewingApi.get("/timeline", async (c) => {
 });
 
 // #14 map: places with photos or a position. Positions are typed in by a person (see DESIGN.md "Map").
+// #40: ?from=&to= (years; a photo counts when its date range overlaps, undated ones are left out) and ?person=
+// (a confirmed face) narrow the counts. `years` is the span of every listed dated photo, for the slider.
 viewingApi.get("/map", async (c) => {
   const db = c.env.DB;
-  const [{ results }, links] = await Promise.all([
+  const yr = (v: string | undefined) => (v && /^\d{4}$/.test(v) ? Number(v) : null);
+  const from = yr(c.req.query("from")), to = yr(c.req.query("to"));
+  const person = c.req.query("person") ?? null;
+  const who = person && ID_RE.test(person) ? person : null; // a malformed id is ignored
+  const [{ results }, links, listed] = await Promise.all([
     db.prepare("SELECT id, name, city, state, country, lat, lon FROM places ORDER BY name IS NULL, name COLLATE NOCASE, city COLLATE NOCASE, id").all<any>(),
     shownLinks(db, "place"),
+    db.prepare(`SELECT p.id FROM photos p WHERE ${FRONT}`).all<{ id: string }>(),
   ]);
+  const yrs = await photoYears(db, listed.results.map((r) => r.id));
+  // the slider spans only photos linked to a place, so it never reaches years the map can't show
+  let min = Infinity, max = -Infinity;
+  for (const ids of links.values()) for (const id of ids) {
+    const y = yrs.get(id);
+    if (y?.year_lo == null || y.year_hi == null) continue;
+    if (y.year_lo < min) min = y.year_lo;
+    if (y.year_hi > max) max = y.year_hi;
+  }
+  const years = min <= max ? { min, max } : null;
+  let keep: Set<string> | null = null;
+  if (from !== null || to !== null || who) {
+    const seen = who ? new Set((await db.prepare(`SELECT DISTINCT f.photo_id FROM faces f JOIN photos p ON p.id = f.photo_id WHERE f.person_id = ? AND f.status = 'confirmed' AND ${FRONT}`).bind(who).all<{ photo_id: string }>()).results.map((r) => r.photo_id)) : null;
+    keep = new Set(listed.results.map((r) => r.id).filter((id) => {
+      if (seen && !seen.has(id)) return false;
+      if (from === null && to === null) return true;
+      const y = yrs.get(id);
+      return y?.year_lo != null && y.year_hi! >= (from ?? -Infinity) && y.year_lo <= (to ?? Infinity);
+    }));
+  }
   const places = [];
   for (const p of results) {
-    const ids = links.get(p.id) ?? [];
+    const ids = (links.get(p.id) ?? []).filter((id) => !keep || keep.has(id));
     if (!ids.length && p.lat === null) continue;
     const cover = ids.length ? await db.prepare(`SELECT id, copies_v, rotation, ${isSensitive("photos")} AS sensitive FROM photos WHERE id = ?`).bind(ids[0]).first() : null;
     places.push({ ...p, photo_count: ids.length, cover });
   }
-  return c.json({ places });
+  return c.json({ places, years });
 });
 
 viewingApi.put("/places/:id/position", async (c) => {
