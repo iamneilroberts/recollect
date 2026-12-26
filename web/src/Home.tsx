@@ -105,6 +105,8 @@ export function Home() {
 
           <HomeNotices />
 
+          <a className="sccard" href="#/feed"><span aria-hidden="true">📖</span> <strong>Scroll the family album</strong><span className="sc-go" aria-hidden="true">›</span></a>
+
           <h3>Waiting for you</h3>
           {cards && mine.length === 0 && <p className="sub">All done. Thank you!</p>}
           {cards && <TodoList cards={cards} admin={me?.role === "admin"} />}

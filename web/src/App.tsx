@@ -18,6 +18,7 @@ import { Tidy } from "./Tidy";
 import { Home } from "./Home";
 import { Admin, GearIcon, Hidden, Settings } from "./Settings";
 import { Feed } from "./Feed";
+import { Scroll } from "./Scroll";
 import { FeedbackLink } from "./Feedback";
 import { ThemeToggle } from "./Theme";
 import { GalleryPage } from "./Galleries";
@@ -107,7 +108,9 @@ export function App() {
           <span>Settings</span>
         </a>
       </header>
-      {feed ? (
+      {path === "#/feed" ? (
+        <Scroll />
+      ) : feed ? (
         <Feed key={hash} kind={feed[1]} batch={new URLSearchParams(query).get("batch")} />
       ) : ph ? (
         <PhotoView key={ph[1]} id={decodeURIComponent(ph[1])} review={query.includes("review=1")} />
