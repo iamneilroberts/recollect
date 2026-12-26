@@ -219,6 +219,15 @@ begin
   end;
 end;
 
+// Inno Setup has no constant for the Pictures folder: "userpics" does not exist and stopped setup with a runtime error.
+// Explorer keeps the real path, OneDrive redirection included, under Shell Folders; fall back to %USERPROFILE%\Pictures.
+function PicturesDir: String;
+begin
+  if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders', 'My Pictures', Result)
+     or (Result = '') then
+    Result := GetEnv('USERPROFILE') + '\Pictures';
+end;
+
 procedure InitializeWizard;
 var
   S: String;
@@ -242,7 +251,7 @@ begin
   if RegQueryStringValue(HKCU, 'Software\Recollect Scan', 'Folder', S) and (S <> '') then
     FolderPage.Values[0] := S
   else
-    FolderPage.Values[0] := ExpandConstant('{userpics}\Recollect Scans');
+    FolderPage.Values[0] := PicturesDir + '\Recollect Scans';
 
   HaveOldKey := FileExists(ExpandConstant('{userappdata}\Recollect Scan\settings.json'));
   if HaveOldKey then S := #13#10#13#10 + 'This computer already has a key. Leave the box empty to keep it.' else S := '';
