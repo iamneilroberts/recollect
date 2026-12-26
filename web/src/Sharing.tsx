@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, day, imgUrl, plural, setPhotoList, type EgressPerson, type EgressRequest, type PhotoEgress, type Pref } from "./api";
-import { decideMany } from "./Notices";
+import { api, day, imgUrl, setPhotoList, type EgressPerson, type EgressRequest, type PhotoEgress, type Pref } from "./api";
+import { decideMany, okToAllow, skippedNote } from "./Notices";
 
 const PREF: Record<Pref, string> = { allow: "Allow", ask: "Ask me", never: "Never" };
 const STATE = { allowed: "Can be shared", pending: "Waiting for an OK", blocked: "Won't be shared" } as const;
@@ -140,14 +140,15 @@ export function Requests() {
   }
 
   async function decideSelected(decision: "approve" | "deny") {
+    if (decision === "approve" && !okToAllow(picked.size)) return;
     setBusy("bulk");
     setError("");
     try {
       const r = await decideMany([...picked], decision);
-      const gone = new Set([...r.done, ...r.skipped.filter((s) => s.error === "already decided").map((s) => s.id)]);
+      const gone = new Set([...r.done, ...r.skipped.map((s) => s.id)]);
       setList((l) => l?.filter((x) => !gone.has(x.id)) ?? null);
       setPicked(new Set());
-      if (r.skipped.length) setError(`${plural(r.skipped.length, "request")} could not be changed.`);
+      setError(skippedNote(r));
     } catch (e) {
       setError(`That did not work (${(e as Error).message})`);
     } finally {

@@ -52,7 +52,7 @@ const seenKey = (email: string) => `home_seen:${email}`;
 homeApi.get("/home/notices", async (c) => {
   const db = c.env.DB, email = c.get("email");
   const [requests, questions, seen] = await Promise.all([
-    requestList(db, email, c.get("role")),
+    requestList(db, email, "member"), // an admin's own and stewarded requests only; the Requests page has the family's
     questionList(db, email),
     db.prepare("SELECT value FROM settings WHERE key = ?").bind(seenKey(email)).first<{ value: string }>().then((r) => Number(r?.value ?? 0)),
   ]);

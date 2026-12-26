@@ -43,7 +43,7 @@ export function mockApi(): Plugin {
   };
   const basis = (year: number, age: number | null) => ({ sample_face_id: "f1", sample_year: year, age_then: age, similarity: 0.6 });
   people.push({ id: "kat", display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife", birth_year: 1968, death_year: null, notes: "She grew up on Lake Morton" });
-  people.push({ id: "sal", display_name: "Sal", full_name: null, nicknames: [], relation_to_me: "son", birth_year: 1992, death_year: null, notes: null });
+  people.push({ id: "sal", display_name: "Sal", full_name: null, nicknames: [], relation_to_me: "son", birth_year: 1992, death_year: null, notes: null, steward_email: "neil@example.com" });
   people.push({ id: "ruby", display_name: "Ruby", full_name: null, nicknames: [], relation_to_me: "grandmother", birth_year: 1931, death_year: null, notes: null, egress_pref: "never" });
   people.push({ id: "otto", display_name: "Otto", full_name: null, nicknames: [], relation_to_me: "self", birth_year: 1966, death_year: null, notes: null });
   people.push({ id: "nell", display_name: "Nell", full_name: null, nicknames: [], relation_to_me: "Daughter", birth_year: 1995, death_year: null, notes: null });
@@ -1370,6 +1370,7 @@ export function mockApi(): Plugin {
             const q = requests.find((x) => x.id === id);
             if (!q) { skipped.push({ id, error: "not found" }); continue; }
             if (q.status !== "pending") { skipped.push({ id, error: "already decided" }); continue; }
+            if (body.decision === "approve" && !openRequests().includes(q)) { skipped.push({ id, error: "no longer waiting" }); continue; }
             q.status = body.decision === "approve" ? "approved" : "denied";
             overrides.set(`${q.photo_id}|${q.person_id}`, body.decision === "approve" ? "allow" : "deny");
             done.push(id);
@@ -1576,7 +1577,8 @@ export function mockApi(): Plugin {
           };
           if (path === "/api/home/notices" && m === "GET") {
             const items = [
-              ...openRequests().map((q) => ({ kind: "request", id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), person: { id: q.person_id, name: pname(q.person_id) }, purpose: q.purpose, share_title: q.share_id ? shareTitle(shares.find((s) => s.id === q.share_id)!) : null, requested_by: q.requested_by, from: accName(q.requested_by), created_at: q.created_at })),
+              // an admin's own and stewarded requests only, as on the server
+              ...openRequests().filter((q) => q.person_id === myPerson || people.find((x) => x.id === q.person_id)?.steward_email === ME).map((q) => ({ kind: "request", id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), person: { id: q.person_id, name: pname(q.person_id) }, purpose: q.purpose, share_title: q.share_id ? shareTitle(shares.find((s) => s.id === q.share_id)!) : null, requested_by: q.requested_by, from: accName(q.requested_by), created_at: q.created_at })),
               ...questions.filter((q) => forMe(q) && !((skips.get(`q:${q.id}`) ?? 0) > Date.now())).map((q) => ({ kind: "question", id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), text: q.text, from: accName(q.asked_by), created_at: q.created_at })),
             ].sort((a, b) => b.created_at - a.created_at).map((x) => ({ ...x, new: x.created_at > homeSeen }));
             return send({ seen: homeSeen, items });

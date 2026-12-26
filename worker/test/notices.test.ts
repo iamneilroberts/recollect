@@ -48,10 +48,10 @@ const post = async (path: string, body: unknown, email: string) =>
 const get = async (path: string, email: string) => (await call(path, { headers: await as(email) })).json() as Promise<any>;
 
 /** A ready photo with these people tagged (confirmed). */
-async function photo(people: string[], o: { hidden?: boolean } = {}) {
+async function photo(people: string[], o: { hidden?: boolean; sensitive?: boolean } = {}) {
   const id = newId();
-  await E.DB.prepare("INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, hidden_by, hidden_at) VALUES (?, ?, 'ready', 'png', 1, 1, 1, 0, 0, ?, ?)")
-    .bind(id, id, o.hidden ? ELLA : null, o.hidden ? 1 : null).run();
+  await E.DB.prepare("INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, hidden_by, hidden_at, sensitive_by, sensitive_at) VALUES (?, ?, 'ready', 'png', 1, 1, 1, 0, 0, ?, ?, ?, ?)")
+    .bind(id, id, o.hidden ? ELLA : null, o.hidden ? 1 : null, o.sensitive ? ELLA : null, o.sensitive ? 1 : null).run();
   for (const p of people)
     await E.DB.prepare("INSERT INTO faces (id, photo_id, x, y, w, h, det_score, status, person_id, created_at, updated_at) VALUES (?, ?, 0.1, 0.1, 0.2, 0.2, 0.9, 'confirmed', ?, 0, 0)")
       .bind(newId(), id, p).run();
@@ -98,10 +98,23 @@ describe("bulk request decisions", () => {
     expect((await get(`/api/photos/${q}/egress`, KAT)).state).toBe("blocked");
   });
 
+  it("won't approve for someone who has since chosen never, by either route", async () => {
+    const p = await photo([sal]);
+    const r = await request(p, sal);
+    await E.DB.prepare("UPDATE people SET egress_pref = 'never' WHERE id = ?").bind(sal).run();
+    const single = await post(`/api/requests/${r}`, { decision: "approve" }, SAL);
+    expect(single.status).toBe(409);
+    expect(await single.json()).toEqual({ error: "no longer waiting" });
+    expect(await (await post("/api/requests/bulk", { ids: [r], decision: "approve" }, SAL)).json()).toEqual({ done: [], skipped: [{ id: r, error: "no longer waiting" }] });
+    expect(await E.DB.prepare("SELECT COUNT(*) AS n FROM egress_overrides").first("n")).toBe(0);
+    expect(await statusOf(r)).toBe("pending");
+    expect((await get(`/api/photos/${p}/egress`, SAL)).state).toBe("blocked");
+  });
+
   it("rejects a bad or oversized batch", async () => {
     expect((await post("/api/requests/bulk", { ids: [], decision: "approve" }, KAT)).status).toBe(400);
     expect((await post("/api/requests/bulk", { ids: ["x"], decision: "maybe" }, KAT)).status).toBe(400);
-    expect((await post("/api/requests/bulk", { ids: Array.from({ length: 201 }, (_, i) => `id${i}`), decision: "deny" }, KAT)).status).toBe(400);
+    expect((await post("/api/requests/bulk", { ids: Array.from({ length: 51 }, (_, i) => `id${i}`), decision: "deny" }, KAT)).status).toBe(400);
   });
 });
 
@@ -129,12 +142,27 @@ describe("home notices", () => {
     expect(n.items.filter((x: any) => x.new).map((x: any) => x.id)).toEqual([later]);
   });
 
-  it("leaves out hidden photos and questions the person skipped", async () => {
-    const hidden = await photo([kat], { hidden: true }), ok = await photo([kat]);
-    await request(hidden, kat);
-    await question(hidden, KAT);
+  it("leaves out hidden and sensitive photos and questions the person skipped", async () => {
+    const hidden = await photo([kat], { hidden: true }), sensitive = await photo([kat], { sensitive: true }), ok = await photo([kat]);
+    for (const h of [hidden, sensitive]) { await request(h, kat); await question(h, KAT); }
     const skipped = await question(ok, KAT);
     expect((await post("/api/feed/skip", { key: `q:${skipped}` }, KAT)).status).toBe(200);
     expect((await get("/api/home/notices", KAT)).items).toEqual([]);
+  });
+
+  it("shows an admin only the requests they decide as themselves or as steward", async () => {
+    const r = await request(await photo([kat]), kat);
+    expect((await get("/api/home/notices", ELLA)).items).toEqual([]);
+    expect((await get("/api/requests", ELLA)).requests.map((x: any) => x.id)).toEqual([r]); // the family queue stays on the Requests page
+    await E.DB.prepare("UPDATE people SET steward_email = ? WHERE id = ?").bind(ELLA, kat).run();
+    expect((await get("/api/home/notices", ELLA)).items.map((x: any) => x.id)).toEqual([r]);
+  });
+
+  it("never records a seen time past now", async () => {
+    const before = Date.now();
+    expect((await post("/api/home/notices/seen", { at: before + 1e9 }, KAT)).status).toBe(200);
+    const { seen } = await get("/api/home/notices", KAT);
+    expect(seen).toBeGreaterThanOrEqual(before);
+    expect(seen).toBeLessThanOrEqual(Date.now());
   });
 });

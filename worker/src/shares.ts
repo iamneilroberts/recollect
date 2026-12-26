@@ -169,6 +169,9 @@ async function decideRequest(db: D1Database, id: string, decision: "approve" | "
   if (!r) return { error: "not found", status: 404 };
   if (!(await canDecide(db, r.person_id, email, role))) return { error: "forbidden", status: 403 };
   if (r.status !== "pending") return { error: "already decided", status: 409 };
+  // an OK only answers a person still waiting to be asked: one who has since chosen "never" stays never
+  if (decision === "approve" && (await egressPeople(db, [r.photo_id])).get(r.photo_id)?.find((p) => p.person_id === r.person_id)?.decision !== "ask")
+    return { error: "no longer waiting", status: 409 };
   const now = Date.now();
   const override = decision === "approve" ? "allow" : "deny";
   // one transaction, both writes guarded on the request still pending, so of two racing deciders only one wins
@@ -186,7 +189,7 @@ async function decideRequest(db: D1Database, id: string, decision: "approve" | "
   return { ok: true };
 }
 
-const MAX_BULK = 200;
+const MAX_BULK = 50; // each id is about five queries
 
 /** {ids, decision}: each id goes through the single decision above; ids this user can't decide are skipped, not applied. */
 egressApi.post("/requests/bulk", async (c) => {

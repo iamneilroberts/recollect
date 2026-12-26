@@ -7,16 +7,21 @@ type Notice = {
 };
 type Result = { done: string[]; skipped: { id: string; error: string }[] };
 
-/** Allow or decline sharing requests, 200 at a time (the server's cap). Returns the ids that went through. */
+/** Allow or decline sharing requests, 50 at a time (the server's cap). Returns the ids that went through and the rest. */
 export async function decideMany(ids: string[], decision: "approve" | "deny") {
   const out: Result = { done: [], skipped: [] };
-  for (let i = 0; i < ids.length; i += 200) {
-    const r = await api<Result>("POST", "/api/requests/bulk", { ids: ids.slice(i, i + 200), decision });
+  for (let i = 0; i < ids.length; i += 50) {
+    const r = await api<Result>("POST", "/api/requests/bulk", { ids: ids.slice(i, i + 50), decision });
     out.done.push(...r.done);
     out.skipped.push(...r.skipped);
   }
   return out;
 }
+
+/** Asks before more than one request is allowed at once. */
+export const okToAllow = (n: number) => n < 2 || confirm(`Allow ${n} requests? The photos can then leave the vault in a link or download.`);
+/** What to say about requests a bulk decision skipped (decided meanwhile, or no longer waiting on that person). */
+export const skippedNote = (r: Result) => (r.skipped.length ? `${r.skipped.length} ${r.skipped.length === 1 ? "was" : "were"} no longer waiting.` : "");
 
 const what = (n: Notice) =>
   n.kind === "question" ? `${n.from} asked: “${n.text}”`
@@ -46,12 +51,14 @@ export function HomeNotices() {
     try {
       const reqs = list.filter((x) => x.kind === "request").map((x) => x.id);
       const qs = decision === "deny" ? list.filter((x) => x.kind === "question").map((x) => x.id) : [];
+      if (decision === "approve" && !okToAllow(reqs.length)) return;
+      const drop = (ids: string[]) => setItems((l) => l.filter((x) => !ids.includes(x.id)));
       const r = reqs.length ? await decideMany(reqs, decision) : { done: [], skipped: [] };
+      drop([...r.done, ...r.skipped.map((s) => s.id)]); // skipped ones can't be decided here any more
+      setError(skippedNote(r));
       // a question has no "no": Dismiss skips it, as the help feed's Skip does
       await Promise.all(qs.map((id) => api("POST", "/api/feed/skip", { key: `q:${id}` })));
-      const gone = new Set([...r.done, ...qs, ...r.skipped.filter((s) => s.error === "already decided").map((s) => s.id)]);
-      setItems((l) => l.filter((x) => !gone.has(x.id)));
-      if (r.skipped.length) setError(`${plural(r.skipped.length, "request")} could not be changed.`);
+      drop(qs);
     } catch (e) {
       setError(`That did not work (${(e as Error).message})`);
     } finally {
