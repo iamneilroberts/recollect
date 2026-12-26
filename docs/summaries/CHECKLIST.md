@@ -73,4 +73,5 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] home-requests: Home notices panel then link + count; bulk allow / dismiss; Allow refuses after a later "never"; admins see only their own on Home — reviewed, fixed, merged f5985b4, Worker 680b18b6
 - [x] ui-cleanup: UI review 1, 2, 3, 4, 6 (Allow / Decline), 7, 9, 18, 20, 21; scanners keep Batches + scan card — reviewed, fixed, merged a045665, Worker 0253441e
 - [x] ui-cleanup-2: UI review 5, 8, 12, 16, 17, 22 (admin tools switch, same-name labels, Looks right, privacy banner, calmer Explore/Map) — reviewed, fixed, merged 9246d7e, Worker db72d7e2
-- [ ] Then: Neil picks from remaining UI review items 10, 11, 13, 14, 15, 19, 23, 24, 25
+- [ ] ui-pages lane: UI review 10, 11, 14, 19 — build, opus review, merge, deploy
+- [ ] Then: Neil picks from remaining UI review items 13, 15, 23, 24, 25
