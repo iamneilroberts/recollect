@@ -371,6 +371,9 @@ export function mockApi(): Plugin {
     { photo_id: "p5", from_id: "p2", field: "event", value: "Christmas", label: "Christmas", current: "Holiday", score: 0.84 },
   ];
   const fronts = () => photos.filter((p) => !p.discarded && !p.back_of && !hid.has(p.id));
+  // #19: the one "faces to name" count (worker FACES_TO_NAME): fronts that are neither hidden nor sensitive
+  const toNameFronts = () => fronts().filter((p) => !sens.has(p.id));
+  const facesToName = () => toNameFronts().reduce((t, p) => t + counts(p).unidentified_count, 0);
   // ---- family goals and credits (mock: a face or a person's value with no `by` was the dev user's) ----
   const memberName = (email: string) => { const u = users.find((x) => x.email === email); return (u?.person_id && pname(u.person_id)) || email.split("@")[0]; };
   const creditsOf = (p: P) => {
@@ -1523,8 +1526,8 @@ export function mockApi(): Plugin {
           return send({ ok: true });
         }
         if (path === "/api/review") {
-          const list = fronts().filter((p) => counts(p).unidentified_count > 0).sort((a, b) => counts(b).unidentified_count - counts(a).unidentified_count || b.ready_at - a.ready_at).map(pub);
-          return send({ photos: list, totals: { photos: list.length, unidentified: list.reduce((t, p) => t + p.unidentified_count, 0), auto: faces.filter((f) => f.status === "auto").length, requests: openRequests().length } });
+          const list = toNameFronts().filter((p) => counts(p).unidentified_count > 0).sort((a, b) => counts(b).unidentified_count - counts(a).unidentified_count || b.ready_at - a.ready_at).map(pub);
+          return send({ photos: list, totals: { photos: list.length, unidentified: facesToName(), auto: faces.filter((f) => f.status === "auto").length, requests: openRequests().length } });
         }
         // auto-tags: every suggestion scores 0.55 + a little; the level flips them between suggested and auto
         if (path === "/api/auto" && m === "GET") {
@@ -1541,7 +1544,7 @@ export function mockApi(): Plugin {
         };
         const groupTotals = () => {
           const gs = liveGroups();
-          return { groups: gs.length, grouped_faces: gs.reduce((t, g) => t + g.size, 0), to_name: photos.filter((p) => !p.discarded && !p.back_of).reduce((t, p) => t + counts(p).unidentified_count, 0) };
+          return { groups: gs.length, grouped_faces: gs.reduce((t, g) => t + g.size, 0), to_name: facesToName() };
         };
         if (path === "/api/face-groups/count") return send(groupTotals());
         if (path === "/api/face-groups/singles") {
@@ -1596,7 +1599,7 @@ export function mockApi(): Plugin {
             const dup = hygiene();
             const n = {
               asked: questions.filter(forMe).length, requests: openRequests().length,
-              faces: shown.reduce((t, p) => t + counts(p).unidentified_count, 0), changes: changeCards().length,
+              faces: facesToName(), changes: changeCards().length,
               basics: shown.filter((p) => missing(p, "date") || missing(p, "place")).length, questions: aiQs.length,
               duplicates: dup.places.length + dup.people.length,
             };

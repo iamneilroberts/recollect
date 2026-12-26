@@ -10,7 +10,7 @@ export const MEMBER_TODOS = new Set(["faces", "asked", "requests", "changes", "b
 /** The Review to-do list, built from the existing count endpoints. Also Home's fallback until /api/attention answers. */
 export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[] }> {
   const [rv, ch, fg, hy, sc, bf, sp, fb] = await Promise.all([
-    api<{ photos: ReviewPhoto[]; totals: { auto?: number; requests?: number } }>("GET", "/api/review"),
+    api<{ photos: ReviewPhoto[]; totals: { auto?: number; requests?: number; unidentified?: number } }>("GET", "/api/review"),
     api<{ changes: Change[]; stale: number }>("GET", "/api/changes").catch(() => ({ changes: [], stale: 0 })),
     api<{ groups: number; to_name: number }>("GET", "/api/face-groups/count").catch(() => ({ groups: 0, to_name: 0 })),
     api<{ total: number }>("GET", "/api/hygiene/count").catch(() => ({ total: 0 })),
@@ -20,7 +20,7 @@ export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[]
     api<{ feedback: { status: string }[] }>("GET", "/api/admin/feedback").catch(() => ({ feedback: [] })), // admins only; 403 for members
   ]);
   const fbNew = fb.feedback.filter((f) => f.status === "new").length;
-  const toName = rv.photos.reduce((n, p) => n + (p.unidentified_count ?? 0), 0);
+  const toName = rv.totals?.unidentified ?? 0; // the one faces-to-name count (#19), same as Home, the tab badge and the Faces wall
   const first = rv.photos[0];
   const cards: Card[] = [
     { kind: "faces", title: "Name faces", count: toName,

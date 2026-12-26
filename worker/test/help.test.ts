@@ -114,6 +114,28 @@ describe("attention", () => {
   });
 });
 
+describe("one face count (#19)", () => {
+  it("Home, Review, the tab badge and the Faces wall all show the same faces-to-name number, for admins and members", async () => {
+    const kat = await mkPerson("Kat");
+    const a = await mkPhoto(), b = await mkPhoto(), hid = await mkPhoto(), sens = await mkPhoto(), gone = await mkPhoto({ discarded: 1 });
+    await E.DB.prepare("UPDATE photos SET hidden_by = ?, hidden_at = 1 WHERE id = ?").bind(NEIL, hid).run();
+    await E.DB.prepare("UPDATE photos SET sensitive_by = ?, sensitive_at = 1 WHERE id = ?").bind(NEIL, sens).run();
+    const g1 = await mkFace(a), g2 = await mkFace(b); // counted: no person yet, and a look-alike group of two
+    await mkFace(a, "suggested", kat); // counted: the matcher's guess still waits for a yes
+    for (const st of ["confirmed", "auto", "ignored"]) await mkFace(b, st, st === "ignored" ? null : kat); // not counted
+    for (const p of [hid, sens, gone]) await mkFace(p); // never counted
+    await E.DB.prepare("INSERT INTO face_groups (face_id, group_id, created_at) VALUES (?, 'g', 0), (?, 'g', 0)").bind(g1, g2).run();
+    for (const who of [NEIL, KAT]) {
+      forgetCounts();
+      const home = (await get("/api/attention", who)).cards.find((c: any) => c.kind === "faces").count;
+      const review = await get("/api/review", who), badge = await get("/api/face-groups/count", who), wall = await get("/api/face-groups", who);
+      const listed = review.photos.reduce((n: number, p: any) => n + p.unidentified_count, 0);
+      expect([home, review.totals.unidentified, listed, badge.to_name, wall.totals.to_name]).toEqual([3, 3, 3, 3, 3]);
+      expect(badge.groups).toBe(1); // groups are a different number
+    }
+  });
+});
+
 describe("help feed", () => {
   it("#28: groups neighbouring scans of a batch missing the same thing, biggest batch first", async () => {
     await E.DB.prepare("INSERT INTO batches (id, title, created_by, created_at, updated_at) VALUES ('b1', 'Blue album', 'x', 0, 0), ('b2', 'Shoebox', 'x', 0, 0)").run();

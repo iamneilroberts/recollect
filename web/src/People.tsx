@@ -7,6 +7,7 @@ import { PersonSharing } from "./Sharing";
 import { SlideshowButton } from "./Slideshow";
 import { Family, type FamilyData } from "./Family";
 import { Badges, tz, type Badge } from "./Kudos";
+import { Capped } from "./Capped";
 import { PeopleViews } from "./PeopleViews";
 
 export function People() {
@@ -51,6 +52,7 @@ export function People() {
 type Detail = Partial<PersonRecord> & { person?: PersonRecord; confirmed: FaceTile[]; suggested: FaceTile[] } & Parameters<typeof PersonSharing>[0]["p"];
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
 const yr = (s: string) => (s.trim() === "" ? null : Number(s));
+const nicks = (p: PersonRecord) => (Array.isArray(p.nicknames) ? p.nicknames : p.nicknames ? (JSON.parse(p.nicknames) as string[]) : []);
 
 export function Person({ id }: { id: string }) {
   const [d, setD] = useState<Detail | null>(null);
@@ -60,24 +62,23 @@ export function Person({ id }: { id: string }) {
   const [mine, setMine] = useState<string | null | undefined>(undefined); // account's person_id
   const admin = useMe()?.role === "admin";
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [selecting, setSelecting] = useState(false); // #14: the bulk bar shows only after "Select"
+  const [editing, setEditing] = useState(false); // #14: About is read-only until "Edit"
   const [busy, setBusy] = useState(false);
   const [fromTree, setFromTree] = useState<string[]>([]);
   const [badges, setBadges] = useState<Badge[]>([]);
   const onFamily = useCallback((x: FamilyData) => setFromTree(x.gedcom_fields), []);
 
+  const fill = (p: PersonRecord) => setF({
+    display_name: p.display_name ?? "", full_name: p.full_name ?? "", nicknames: nicks(p).join(", "), relation_to_me: p.relation_to_me ?? "",
+    birth_year: p.birth_year?.toString() ?? "", death_year: p.death_year?.toString() ?? "", notes: p.notes ?? "",
+  });
   const load = useCallback(
     async (fillForm: boolean) => {
       try {
         const r = await api<Detail>("GET", `/api/people/${id}`);
         setD(r);
-        if (fillForm) {
-          const p = r.person ?? (r as PersonRecord);
-          const nick = Array.isArray(p.nicknames) ? p.nicknames : p.nicknames ? (JSON.parse(p.nicknames) as string[]) : [];
-          setF({
-            display_name: p.display_name ?? "", full_name: p.full_name ?? "", nicknames: nick.join(", "), relation_to_me: p.relation_to_me ?? "",
-            birth_year: p.birth_year?.toString() ?? "", death_year: p.death_year?.toString() ?? "", notes: p.notes ?? "",
-          });
-        }
+        if (fillForm) fill(r.person ?? (r as PersonRecord));
         setPicked((s) => new Set([...s].filter((x) => r.suggested.some((t) => t.face_id === x))));
         setError("");
       } catch (e) {
@@ -100,6 +101,7 @@ export function Person({ id }: { id: string }) {
         nicknames: f.nicknames.split(",").map((s) => s.trim()).filter(Boolean), birth_year: yr(f.birth_year), death_year: yr(f.death_year),
       });
       setMsg("Saved.");
+      setEditing(false);
       await load(false);
     } catch (e2) {
       setError(`Could not save (${(e2 as Error).message})`);
@@ -118,6 +120,7 @@ export function Person({ id }: { id: string }) {
     try {
       await api("POST", "/api/faces/bulk", { face_ids, action });
       setPicked(new Set());
+      setSelecting(false);
       await load(false);
     } catch (e) {
       setError(`That did not work (${(e as Error).message})`);
@@ -130,8 +133,17 @@ export function Person({ id }: { id: string }) {
   const name = f.display_name || "this person";
   const birth = d.person?.birth_year ?? d.birth_year ?? null;
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setF({ ...f, [k]: e.target.value }); setMsg(""); };
-  const toggle = (fid: string) => setPicked((s) => { const n = new Set(s); if (n.has(fid)) n.delete(fid); else n.add(fid); return n; });
+  const toggle = (fid: string) => { setSelecting(true); setPicked((s) => { const n = new Set(s); if (n.has(fid)) n.delete(fid); else n.add(fid); return n; }); };
   const all = d.suggested.map((t) => t.face_id);
+  const rec = d.person ?? (d as PersonRecord);
+  const fromFile = (k: string) => fromTree.includes(k) && <span className="sub"> · from family tree file</span>;
+  const about = [
+    rec.full_name && <li key="full">Full name: {rec.full_name}</li>,
+    nicks(rec).length > 0 && <li key="nick">Also called {nicks(rec).join(", ")}</li>,
+    rec.relation_to_me && <li key="rel">Who they are to you: {rec.relation_to_me}</li>,
+    rec.birth_year != null && <li key="born">Born {rec.birth_year}{fromFile("birth_year")}</li>,
+    rec.death_year != null && <li key="died">Died {rec.death_year}{fromFile("death_year")}</li>,
+  ].filter(Boolean);
 
   return (
     <main className="page">
@@ -167,14 +179,17 @@ export function Person({ id }: { id: string }) {
       {d.suggested.length > 0 && (
         <section>
           <h3>Is this {name}?</h3>
-          <div className="tools selecting">
-            <span>{picked.size} selected</span>
-            <button className="big" onClick={() => setPicked(new Set(all))}>Select all</button>
-            <button className="big primary" disabled={!picked.size || busy} onClick={() => bulk("confirm")}>Confirm</button>
-            <button className="big" disabled={!picked.size || busy} onClick={() => bulk("reject")}>Not {name}</button>
-          </div>
+          {selecting ? (
+            <div className="tools selecting">
+              <span>{picked.size} selected</span>
+              <button className="big" onClick={() => setPicked(new Set(all))}>Select all</button>
+              <button className="big primary" disabled={!picked.size || busy} onClick={() => bulk("confirm")}>Confirm</button>
+              <button className="big" disabled={!picked.size || busy} onClick={() => bulk("reject")}>Not {name}</button>
+              <button className="big" onClick={() => { setSelecting(false); setPicked(new Set()); }}>Cancel</button>
+            </div>
+          ) : d.suggested.length > 1 && <div className="tools"><button className="big" onClick={() => setSelecting(true)}>Select</button></div>}
           <div className="suggest">
-            {d.suggested.map((t) => (
+            <Capped limit={6} btn="big" items={d.suggested.map((t) => (
               <div key={t.face_id} className={"tile" + (picked.has(t.face_id) ? " picked" : "")}>
                 <button onClick={() => toggle(t.face_id)} aria-pressed={picked.has(t.face_id)} aria-label="Select face">
                   <FaceCrop crop={t} className="fill" />
@@ -186,7 +201,7 @@ export function Person({ id }: { id: string }) {
                 </span>
                 <a href={`#/photo/${t.photo_id}`} onClick={() => setPhotoList(d.suggested.map((x) => x.photo_id))}>View photo</a>
               </div>
-            ))}
+            ))} />
           </div>
         </section>
       )}
@@ -197,7 +212,7 @@ export function Person({ id }: { id: string }) {
 
       <PersonSharing id={id} name={name} p={d} admin={admin} onSaved={() => load(false)} />
 
-      <form className="card" onSubmit={save}>
+      <section className="card">
         <h3>About {name}</h3>
         {/* linking an account to a person is admin-only: it decides who can approve sharing for them */}
         {(admin || mine === d.id || mine === id) && (
@@ -207,6 +222,8 @@ export function Person({ id }: { id: string }) {
             <button type="button" className="big" onClick={() => setMe(true)} disabled={mine === undefined}>This is me</button>
           )
         )}
+        {editing ? (
+        <form onSubmit={save}>
         <label>Name<input value={f.display_name} onChange={set("display_name")} required maxLength={100} /></label>
         <label>Full name<input value={f.full_name} onChange={set("full_name")} maxLength={200} /></label>
         <label>Nicknames (separate with commas)<input value={f.nicknames} onChange={set("nicknames")} /></label>
@@ -216,9 +233,20 @@ export function Person({ id }: { id: string }) {
           <label>Died (year){fromTree.includes("death_year") && <span className="sub"> · from family tree file</span>}<input inputMode="numeric" value={f.death_year} onChange={set("death_year")} /></label>
         </div>
         <label>Notes<textarea rows={3} value={f.notes} onChange={set("notes")} maxLength={2000} /></label>
-        <button className="big primary" disabled={!f.display_name.trim()}>Save</button>
+        <div className="row">
+          <button className="big primary" disabled={!f.display_name.trim()}>Save</button>
+          <button type="button" className="big" onClick={() => { fill(rec); setEditing(false); setMsg(""); }}>Cancel</button>
+        </div>
+        </form>
+        ) : (
+          <>
+            {about.length > 0 ? <ul>{about}</ul> : !rec.notes && <p className="quiet">Nothing added yet.</p>}
+            {rec.notes && <p style={{ whiteSpace: "pre-wrap" }}>{rec.notes}</p>}
+            <button className="big" onClick={() => { setEditing(true); setMsg(""); }}>Edit</button>
+          </>
+        )}
         {msg && <p className="hint">{msg}</p>}
-      </form>
+      </section>
     </main>
   );
 }

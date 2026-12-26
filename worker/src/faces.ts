@@ -4,7 +4,7 @@ import { audit, canDecide, egressFields, myRequests, personEgress } from "./egre
 import { type AssertionRow, liveAssertions, markStale, resolve } from "./shown";
 import { newId } from "./ulid";
 import { forgetGedcom } from "./gedcom";
-import { isSensitive, notHidden } from "./visibility";
+import { FACES_TO_NAME, isSensitive, notHidden, toNameFront } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 
@@ -506,7 +506,7 @@ faceApi.post("/photos/:id/faces", async (c) => {
 
 faceApi.get("/review", async (c) => {
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "200", 10) || 200, 1), 500);
-  const where = `status = 'ready' AND discarded = 0 AND back_of IS NULL AND ${notHidden("photos")} AND unidentified_count > 0`;
+  const where = `${toNameFront("photos")} AND unidentified_count > 0`; // the photos FACES_TO_NAME counts, so the list adds up to it
   const [list, totals] = await Promise.all([
     c.env.DB.prepare(
       `SELECT id, ready_at, width, height, rotation, copies_v, batch_id, faces_total, identified_count, unidentified_count, ignored_count,
@@ -514,7 +514,7 @@ faceApi.get("/review", async (c) => {
        FROM photos WHERE ${where} ORDER BY unidentified_count DESC, ready_at DESC, id DESC LIMIT ?`,
     ).bind(limit).all(),
     c.env.DB.prepare(
-      `SELECT COUNT(*) AS photos, COALESCE(SUM(unidentified_count), 0) AS unidentified,
+      `SELECT COUNT(*) AS photos, ${FACES_TO_NAME} AS unidentified,
               (SELECT COALESCE(SUM(auto_count), 0) FROM photos WHERE status = 'ready' AND discarded = 0 AND ${notHidden("photos")}) AS auto
        FROM photos WHERE ${where}`,
     ).first(),
