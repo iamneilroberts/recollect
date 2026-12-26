@@ -8,12 +8,16 @@ import type { GroupTotals } from "./Unknown";
 
 type Group = { id: string; size: number; faces: (Crop & { face_id: string })[] };
 type Tile = { key: string; n: number; crop: Crop; person?: PersonRow; group?: Group };
+type Face = Group["faces"][number];
 
-/** Biggest third large, next third medium, the rest small; then each size spread evenly through
- *  the wall (unnamed ones spread among themselves), so big faces and unnamed ones are scattered, not bunched at one end. */
+/** Biggest third large, next third medium, the rest small (a single unnamed face is always small and isn't ranked);
+ *  then each size spread evenly through the wall (unnamed ones spread among themselves), so big faces and unnamed ones
+ *  are scattered, not bunched at one end. */
 function wallOrder(tiles: Tile[]) {
   const ranked = [...tiles].sort((a, b) => b.n - a.n);
-  const tier = new Map(ranked.map((t, i) => [t.key, i < ranked.length / 3 ? 0 : i < (ranked.length * 2) / 3 ? 1 : 2]));
+  const sized = ranked.filter((t) => t.person || t.n > 1);
+  const tier = new Map(ranked.map((t) => [t.key, 2]));
+  sized.forEach((t, i) => tier.set(t.key, i < sized.length / 3 ? 0 : i < (sized.length * 2) / 3 ? 1 : 2));
   const lists = new Map<string, Tile[]>();
   for (const t of ranked) { const k = t.group ? "g" : `${tier.get(t.key)}`; lists.set(k, [...(lists.get(k) ?? []), t]); }
   return [...lists.values()].flatMap((l) => l.map((t, i) => ({ t, size: tier.get(t.key)!, at: (i + 0.5) / l.length })))
@@ -24,6 +28,7 @@ function wallOrder(tiles: Tile[]) {
 export function Wall() {
   const [people, setPeople] = useState<PersonRow[] | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
+  const [singles, setSingles] = useState<Face[]>([]);
   const [toName, setToName] = useState(0);
   const [unnamed, setUnnamed] = useState(true);
   const [open, setOpen] = useState<Group | null>(null);
@@ -34,9 +39,11 @@ export function Wall() {
 
   const load = useCallback(async () => {
     try {
-      const [p, g] = await Promise.all([api<PersonRow[]>("GET", "/api/people"), api<{ groups: Group[]; totals: GroupTotals }>("GET", "/api/face-groups")]);
+      const [p, g, s] = await Promise.all([api<PersonRow[]>("GET", "/api/people"), api<{ groups: Group[]; totals: GroupTotals }>("GET", "/api/face-groups"),
+        api<{ faces: Face[] }>("GET", "/api/face-groups/singles")]);
       setPeople([...p].sort((a, b) => b.confirmed_count - a.confirmed_count || a.display_name.localeCompare(b.display_name)));
       setGroups(g.groups);
+      setSingles(s.faces);
       setToName(g.totals.to_name);
       setError("");
     } catch (e) {
@@ -49,6 +56,7 @@ export function Wall() {
   const tiles: Tile[] = [
     ...named.map((p) => ({ key: p.id, n: p.confirmed_count, crop: p.cover!, person: p })),
     ...(unnamed ? groups.map((g) => ({ key: "g" + g.id, n: g.size, crop: g.faces[0], group: g })) : []),
+    ...(unnamed ? singles.map((f) => ({ key: "s" + f.face_id, n: 1, crop: f, group: { id: f.face_id, size: 1, faces: [f] } })) : []),
   ];
 
   return (
@@ -66,7 +74,7 @@ export function Wall() {
       <div className="wall">
         {wallOrder(tiles).map(({ t, size }) => {
           const cls = "wt " + ["l", "m", "s"][size];
-          const label = t.person ? `${t.person.display_name}, ${plural(t.n, "photo")}` : `Unnamed: ${plural(t.n, "face")} that look like the same person`;
+          const label = t.person ? `${t.person.display_name}, ${plural(t.n, "photo")}` : t.n > 1 ? `Unnamed: ${plural(t.n, "face")} that look like the same person` : "Unnamed face";
           const inner = (
             <>
               <FaceCrop crop={t.crop} className="fill" />
@@ -86,7 +94,7 @@ export function Wall() {
   );
 }
 
-/** Name an unknown look-alike group from the wall: one answer for all its faces, the same call the Unknown faces page makes. */
+/** Name an unknown look-alike group (or a single unknown face) from the wall: one answer for all its faces, the same call the Unknown faces page makes. */
 function NameSheet({ g, people, onClose, onDone }: { g: Group; people: PersonRow[]; onClose: () => void; onDone: (msg: string, ok: boolean) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const draft = `wall|${g.id}`;
@@ -113,14 +121,15 @@ function NameSheet({ g, people, onClose, onDone }: { g: Group; people: PersonRow
           <FaceCrop crop={g.faces[0]} className="med" />
           <div>
             <strong>Who is this?</strong>
-            <p className="sub">{plural(g.size, "face")} that look like the same person.</p>
+            <p className="sub">{g.size > 1 ? `${plural(g.size, "face")} that look like the same person.` : "No one has named this face yet."}</p>
           </div>
           <button className="close-x" onClick={onClose} aria-label="Close">×</button>
         </div>
         {g.faces.length > 1 && <div className="wallgroup">{g.faces.slice(0, 12).map((f) => <FaceCrop key={f.face_id} crop={f} className="sm" />)}</div>}
         <div className="stack">
           <NamePicker draft={draft} people={people} count={g.faces.length} busy={busy} focus onSave={save} />
-          <a href="#/review/unknown">One of these isn't the same person? Check them one by one →</a>
+          {g.size > 1 ? <a href="#/review/unknown">One of these isn't the same person? Check them one by one →</a>
+            : <a href={`#/photo/${g.faces[0].photo_id}`}>See it in the photo →</a>}
         </div>
       </div>
     </div>

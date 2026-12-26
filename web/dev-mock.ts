@@ -1496,6 +1496,11 @@ export function mockApi(): Plugin {
           return { groups: gs.length, grouped_faces: gs.reduce((t, g) => t + g.size, 0), to_name: photos.filter((p) => !p.discarded && !p.back_of).reduce((t, p) => t + counts(p).unidentified_count, 0) };
         };
         if (path === "/api/face-groups/count") return send(groupTotals());
+        if (path === "/api/face-groups/singles") {
+          const grouped = new Set(liveGroups().flatMap((g: any) => g.faces.map((f: any) => f.face_id)));
+          const shown = new Set(fronts().map((p) => p.id));
+          return send({ faces: faces.filter((f) => f.status === "unknown" && shown.has(f.photo_id) && !grouped.has(f.id)).map(tile) });
+        }
         if (path === "/api/face-groups" && m === "GET") return send({ groups: liveGroups(), totals: groupTotals() });
         if (path === "/api/face-groups/name" && m === "POST") {
           let pid: string = body.person_id;

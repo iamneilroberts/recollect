@@ -117,6 +117,18 @@ describe("group jobs", () => {
     expect((await get("/api/face-groups/count")).groups).toBe(0);
   });
 
+  it("singles: unknown faces in no group of 2 or more, not on hidden photos, newest first", async () => {
+    const f = await unknownFaces(5);
+    await runGroupJob([[f[0], f[1]], [f[2], f[3]]]);
+    await E.DB.prepare("UPDATE faces SET status = 'ignored' WHERE id = ?").bind(f[3]).run(); // f[2]'s group is left with one face
+    const hiddenPhoto = (await E.DB.prepare("SELECT photo_id FROM faces WHERE id = ?").bind(f[4]).first() as any).photo_id;
+    const r = await get("/api/face-groups/singles");
+    expect(r.faces.map((x: any) => x.face_id).sort()).toEqual([f[2], f[4]].sort());
+    expect(Object.keys(r.faces[0]).sort()).toEqual(["copies_v", "face_id", "h", "photo_id", "rotation", "sensitive", "w", "x", "y"]);
+    await E.DB.prepare("UPDATE photos SET hidden_at = 1, hidden_by = 'kat@example.com' WHERE id = ?").bind(hiddenPhoto).run();
+    expect((await get("/api/face-groups/singles")).faces.map((x: any) => x.face_id)).toEqual([f[2]]);
+  });
+
   it("a queued group job waits while one runs and for a few minutes after one finishes", async () => {
     const f = await unknownFaces(2);
     const queue = () => E.DB.prepare("INSERT INTO jobs (id, kind, status, payload, created_at, updated_at) VALUES (?, 'group', 'queued', '{}', 0, 0)").bind(newId()).run();
