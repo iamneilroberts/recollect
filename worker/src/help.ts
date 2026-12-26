@@ -4,6 +4,7 @@
 // the photo's note and its reader. Nothing here names a face: face cards come from the matcher's suggestions and
 // the homelab's groups only.
 import { Hono } from "hono";
+import { logActivity } from "./activity";
 import type { HEnv } from "./batches";
 import { myRequests } from "./egress";
 import { duplicateCount } from "./hygiene";
@@ -397,6 +398,7 @@ helpApi.post("/photos/:id/answer", async (c) => {
          WHERE a.subject_type = 'photo' AND a.subject_id = ?1 AND a.field = 'open_questions' AND q.type = 'text' AND q.value = ?3
          HAVING MAX(a.status NOT IN ('superseded','rejected') AND a.pending = 0) = 1`,
       ).bind(photo.id, email, text, Date.now()).run();
+      await logActivity(db, email, "answer", photo.id).run();
       forgetCounts(email);
       return c.json({ ok: true, note, first });
     }

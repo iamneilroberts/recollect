@@ -4,6 +4,7 @@
 // photo's note (never straight into a field). Every route here sits under /api/photos/:id/*, so a hidden photo is
 // "not found" (photoGuard), except the voice review list, which leaves hidden photos out itself.
 import { Hono } from "hono";
+import { logActivity } from "./activity";
 import type { HEnv } from "./batches";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { photoVisitorComments } from "./sharecomments";
@@ -56,8 +57,11 @@ commentsApi.post("/photos/:id/comments", async (c) => {
   const b: any = await c.req.json().catch(() => null);
   const text = typeof b?.text === "string" ? b.text.trim() : "";
   if (!text || text.length > MAX_COMMENT) return c.json({ error: "invalid body" }, 400);
-  const id = newId();
-  await db.prepare("INSERT INTO comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, photo.id, email, text, Date.now()).run();
+  const id = newId(), now = Date.now();
+  await db.batch([
+    db.prepare("INSERT INTO comments (id, photo_id, author, text, created_at) VALUES (?, ?, ?, ?, ?)").bind(id, photo.id, email, text, now),
+    logActivity(db, email, "comment", photo.id, id, now),
+  ]);
   const row = await db.prepare(`SELECT c.*, ${NAME("c.author")} AS author_name FROM comments c WHERE c.id = ?`).bind(id).first();
   return c.json(commentOut(row, email));
 });
@@ -70,7 +74,10 @@ commentsApi.delete("/photos/:id/comments/:cid", async (c) => {
   const cm = await getComment(db, id, cid);
   if (!cm) return c.json({ error: "not found" }, 404);
   if (cm.author !== c.get("email") && c.get("role") !== "admin") return c.json({ error: "only its writer or an admin can delete a comment" }, 403);
-  await db.prepare("DELETE FROM comments WHERE id = ?").bind(cid).run();
+  await db.batch([
+    db.prepare("DELETE FROM comments WHERE id = ?").bind(cid),
+    db.prepare("DELETE FROM activity WHERE photo_id = ? AND kind = 'comment' AND detail = ?").bind(id, cid), // no ghost line
+  ]);
   return c.json({ ok: true });
 });
 
@@ -114,8 +121,16 @@ commentsApi.post("/photos/:id/reactions", async (c) => {
   const b: any = await c.req.json().catch(() => null);
   if (!EMOJIS.includes(b?.emoji)) return c.json({ error: "invalid body" }, 400);
   const del = await db.prepare("DELETE FROM reactions WHERE photo_id = ? AND email = ? AND emoji = ?").bind(photo.id, email, b.emoji).run();
-  if (!del.meta.changes)
-    await db.prepare("INSERT OR IGNORE INTO reactions (photo_id, email, emoji, created_at) VALUES (?, ?, ?, ?)").bind(photo.id, email, b.emoji, Date.now()).run();
+  // the reaction's activity row goes and comes with it, so taking a reaction back leaves no ghost line
+  const mark = db.prepare("DELETE FROM activity WHERE photo_id = ? AND kind = 'reaction' AND actor_email = ? AND detail = ?").bind(photo.id, email, b.emoji);
+  if (del.meta.changes) await mark.run();
+  else {
+    const now = Date.now();
+    await db.batch([
+      db.prepare("INSERT OR IGNORE INTO reactions (photo_id, email, emoji, created_at) VALUES (?, ?, ?, ?)").bind(photo.id, email, b.emoji, now),
+      mark, logActivity(db, email, "reaction", photo.id, b.emoji, now),
+    ]);
+  }
   return c.json({ reactions: await reactionsOf(db, photo.id, email) });
 });
 
