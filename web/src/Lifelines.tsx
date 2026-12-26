@@ -47,6 +47,8 @@ export function Lifelines() {
   const pick = (e: React.PointerEvent<HTMLElement>) => { const r = e.currentTarget.getBoundingClientRect(); const v = Math.floor((e.clientX - r.left - LABEL) / PX) + rows!.lo; setYr(v >= rows!.lo && v <= rows!.hi ? v : null); };
   const width = rows ? (rows.hi - rows.lo + 1) * PX : 0;
   const alive = yr && rows ? rows.list.filter((r) => yr >= r.start && yr <= r.end) : [];
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => { const el = scroller.current; if (el) el.scrollLeft = el.scrollWidth; }, [rows]); // open at today, where most photos are
   const ticks = rows ? Array.from({ length: Math.floor((rows.hi - rows.lo) / 10) + 1 }, (_, i) => rows.lo + i * 10) : [];
 
   return (
@@ -61,7 +63,7 @@ export function Lifelines() {
               : "Hover or tap a year to see who was alive and how old."}
             {d.not_shown > 0 && <> · {plural(d.not_shown, "person", "people")} not shown (no birth year or dated photos)</>}
           </p>
-          <div className="ll-scroll">
+          <div className="ll-scroll" ref={scroller}>
             <div className="ll" style={{ width: LABEL + width }} onPointerMove={pick} onKeyDown={() => { input.current = "key"; }}
               onPointerDown={(e) => { input.current = e.pointerType; pick(e); if (e.pointerType === "touch" && !(e.target as HTMLElement).closest(".ll-pic")) setPeek(null); }}
               onPointerLeave={(e) => { if (e.pointerType === "mouse") setYr(null); }}>
