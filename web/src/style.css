@@ -1008,3 +1008,22 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
 @keyframes bump { 40% { transform:scale(1.25); background:var(--primary); color:var(--on-primary); } }
 @media (prefers-reduced-motion:reduce) { .ftoday.bump { animation:none; } }
 @media (min-width:700px) and (pointer:fine) { .ftoast { bottom:4.5rem; } }
+/* #24 use the desktop width. Home: two columns (what needs you | what's new); on narrower screens the column
+   wrappers are display:contents, so the page reads exactly as before. People list: a face grid instead of rows. */
+.homecols, .homecol, .homenew { display:contents; }
+@media (min-width:1000px) {
+  .page.home { max-width:72rem; }
+  .homecols { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:0 2.5rem; align-items:start; }
+  .homemain { display:block; } /* margins collapse as on the phone */
+  .homeside { display:flex; flex-direction:column; }
+  .homenew { display:block; order:-1; } /* New this week tops the right column */
+  .homeside > *, .homeside > h3 { margin-bottom:0; } /* flex items don't collapse margins: keep only the top one, as collapsing would */
+  .homeside > .kweek > :first-child { margin-top:.3rem; } /* the h3's bottom margin it collapsed with */
+  .homemain > :first-child, .homenew > :first-child { margin-top:0; }
+  .homenew .hstrip { flex-wrap:wrap; margin:0; padding:0; }
+  .list.people { display:grid; grid-template-columns:repeat(auto-fill, minmax(7.5rem, 1fr)); gap:.75rem; }
+  .list.people a { flex-direction:column; align-items:stretch; gap:.4rem; height:100%; box-sizing:border-box; margin:0; padding:.5rem; text-align:center; overflow-wrap:anywhere; }
+  .list.people .facecrop.med { width:100%; height:auto; }
+  .list.people .facecrop.med:empty { background:var(--line); } /* no cover photo yet */
+  .list.people .sub { font-size:.85rem; }
+}
