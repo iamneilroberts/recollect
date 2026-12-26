@@ -1,0 +1,27 @@
+-- Phone push (Web Push) and per-kind email (#18 follow-up).
+
+-- One row per subscribed device. The endpoint is the push service's address for that device; a device belongs to
+-- whoever subscribed on it last. tz: the browser's IANA time zone, for quiet hours. Deleted when the push service
+-- answers 404 or 410.
+CREATE TABLE push_subs (
+  endpoint     TEXT PRIMARY KEY,
+  email        TEXT NOT NULL,
+  p256dh       TEXT NOT NULL,
+  auth         TEXT NOT NULL,
+  tz           TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  last_push_at INTEGER
+);
+CREATE INDEX push_subs_email ON push_subs (email);
+
+-- Per user: activity up to `through` (an activity.at) has been pushed; last_at is when the last push went out
+-- (at most one an hour).
+CREATE TABLE push_state (
+  email   TEXT PRIMARY KEY,
+  through INTEGER NOT NULL,
+  last_at INTEGER
+);
+
+-- A join-request email to an admin must not count as their daily digest.
+ALTER TABLE notify_outbox ADD COLUMN kind TEXT NOT NULL DEFAULT 'digest';
+CREATE INDEX notify_outbox_email ON notify_outbox (email, kind, created_at);

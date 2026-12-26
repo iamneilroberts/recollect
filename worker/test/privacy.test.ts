@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import { materializeStatements } from "../src/enrich";
-import { runNotifications, type Sender } from "../src/notify";
+import { localTime, runNotifications, type Sender } from "../src/notify";
 import { newId } from "../src/ulid";
 
 const TEAM = "https://test.cloudflareaccess.com";
@@ -310,12 +310,17 @@ describe("admin page (#29)", () => {
 
 describe("email notifications (#18)", () => {
   const captured: { to: string; subject: string }[] = [];
+  // the digest goes out between 8 am and 9 pm in the user's time zone (NOTIFY_TZ here): the next noon there
+  let DAYTIME = Date.now() - (Date.now() % 3_600_000);
+  while (localTime(DAYTIME, "America/Chicago").hour !== 12) DAYTIME += 3_600_000;
   const fake: Sender = { name: "fake", async send(m) { captured.push(m); } };
 
   it("saves choices per user, with defaults", async () => {
     expect(await get(KID, "/api/notify")).toEqual({ sending: false, prefs: {
-      share_request: true, question: true, new_photo_of_me: false, family_week: false,
+      share_request: true, question: true, family_week: false,
       activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true, // Activity page and bell (0036)
+      email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false, // opt-in (0039)
+      push_reaction: true, push_comment: true, push_edit: true, push_new_photo_of_me: true, // on once a device subscribes
     } });
     expect((await req(KID, "/api/notify", { bogus: true }, "PUT")).status).toBe(400);
     expect((await (await req(KID, "/api/notify", { share_request: false }, "PUT")).json() as any).prefs.share_request).toBe(false);
@@ -330,9 +335,9 @@ describe("email notifications (#18)", () => {
     await req(KID, "/api/shares", { target_type: "photo", target_id: p }); // asks Mom
     expect((await get(MOM, "/api/notify/preview")).subject).toBe("Recollect: 1 new thing for you");
     expect((await get(KID, "/api/notify/preview")).subject).toBeNull();
-    await runNotifications(E, Date.now(), fake);
+    await runNotifications(E, DAYTIME, fake);
     expect(captured.map((m) => m.to)).toEqual([MOM]);
-    await runNotifications(E, Date.now() + 1, fake);
+    await runNotifications(E, DAYTIME + 1, fake);
     expect(captured.length).toBe(1);
     expect(await E.DB.prepare("SELECT sent_via FROM notify_outbox").all().then((r: any) => r.results)).toEqual([{ sent_via: "fake" }]);
   });
@@ -341,7 +346,7 @@ describe("email notifications (#18)", () => {
     const p = await mkPhoto();
     await tag(p, await mkPerson("Mom", MOM));
     await req(KID, "/api/shares", { target_type: "photo", target_id: p });
-    await runNotifications(E, Date.now());
+    await runNotifications(E, DAYTIME);
     expect(await E.DB.prepare("SELECT email, sent_via FROM notify_outbox").all().then((r: any) => r.results)).toEqual([{ email: MOM, sent_via: "log" }]);
   });
 });

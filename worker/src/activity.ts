@@ -57,13 +57,16 @@ const IN_PHOTO = "(?2 IS NOT NULL AND EXISTS (SELECT 1 FROM faces mf WHERE mf.ph
  * every row with the same time) are broken by id. */
 export type Cursor = { at: number; id: number };
 
-/** The events this user may see, newest first: after `after` (an at) and before `before`, at most `limit`, only the kinds they keep on. */
-export async function visibleEvents(db: D1Database, email: string, o: { before?: Cursor; after?: number; limit: number }): Promise<Ev[]> {
+/**
+ * The events this user may see, newest first: after `after` (an at) and before `before`, at most `limit`, only the
+ * kinds they keep on in Activity, or only `kinds` when given (email and push have their own switches, notify.ts).
+ */
+export async function visibleEvents(db: D1Database, email: string, o: { before?: Cursor; after?: number; limit: number; kinds?: readonly ActivityKind[] }): Promise<Ev[]> {
   const [me, prefs] = await Promise.all([
     db.prepare("SELECT person_id FROM users WHERE email = ?").bind(email).first<{ person_id: string | null }>(),
-    prefsOf(db, email),
+    o.kinds ? null : prefsOf(db, email),
   ]);
-  const kinds = ACTIVITY_KINDS.filter((k) => prefs[PREF[k]]);
+  const kinds = o.kinds ?? ACTIVITY_KINDS.filter((k) => prefs![PREF[k]]);
   if (!me || !kinds.length) return [];
   const { results } = await db.prepare(
     `SELECT a.id, a.at, a.actor_email, ${NAME} AS actor_name, a.kind, a.photo_id, a.person_id, a.detail, p.copies_v, p.rotation, ${IN_PHOTO} AS mine,
@@ -86,7 +89,7 @@ export type Item = {
 
 const DAY = 86_400_000;
 const uniq = <T>(xs: T[]) => [...new Set(xs)];
-const who = (n: string[]) => (n.length === 1 ? n[0] : n.length === 2 ? `${n[0]} and ${n[1]}` : `${n[0]} and ${n.length - 1} others`);
+export const who = (n: string[]) => (n.length === 1 ? n[0] : n.length === 2 ? `${n[0]} and ${n[1]}` : `${n[0]} and ${n.length - 1} others`);
 const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /**

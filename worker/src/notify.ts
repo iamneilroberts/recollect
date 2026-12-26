@@ -1,27 +1,47 @@
-// Email notifications (#18). Each user picks which kinds they want. A scheduled run builds one digest email per user
-// with something new since their last one, puts it in notify_outbox, then hands waiting rows to the sender.
-// No email sending is configured for this Worker yet, so the sender is the log sender: it writes the email to the
-// Worker log and marks the row sent_via 'log'. To send real email, add a sender here and return it from senderFor.
+// Email notifications (#18). Each user picks which kinds they want. The scheduled run (every 10 minutes) builds at most
+// one digest email per user per day, between 8 am and 9 pm in their time zone, when something is new since their last
+// one; it puts it in notify_outbox, then hands waiting rows to the sender. A new request to join (join_requests) gets
+// one email to each admin who wants those, right away. The sender is Resend when RESEND_API_KEY is set, otherwise the
+// log sender, which writes the email to the Worker log and marks the row sent_via 'log'.
+// Emails are text only: no photos, no thumbnails, no image links (the bucket stays private). They link into the app.
 import { Hono } from "hono";
+import { groupActivity, visibleEvents, type ActivityKind } from "./activity";
 import type { HEnv } from "./batches";
 import type { Env } from "./env";
 import { questionsFor } from "./help";
 import { familyWeek, recapLines, weekStart } from "./kudos";
 import { myRequests } from "./egress";
-import { notHidden } from "./visibility";
 
-// activity_*: which kinds of activity (activity.ts) show on the Activity page and the bell; no email uses them yet
-export const KINDS = ["share_request", "question", "new_photo_of_me", "family_week",
-  "activity_reaction", "activity_comment", "activity_edit", "activity_face_confirmed"] as const;
+// activity_*: which kinds of activity (activity.ts) show on the Activity page and the bell. In-app only.
+// email_*: activity in the daily digest; off until the user turns them on. email_join_request: admins only, on for them.
+// push_*: phone notifications (push.ts); on, because subscribing a device is itself the opt-in.
+// The old new_photo_of_me switch (0016) became email_new_photo_of_me: a saved new_photo_of_me row still counts until
+// the new switch is saved, and PUT still takes the old name.
+export const KINDS = ["share_request", "question", "family_week",
+  "activity_reaction", "activity_comment", "activity_edit", "activity_face_confirmed",
+  "email_reaction", "email_comment", "email_edit", "email_new_photo_of_me", "email_join_request",
+  "push_reaction", "push_comment", "push_edit", "push_new_photo_of_me"] as const;
 type Kind = (typeof KINDS)[number];
 const DEFAULTS: Record<Kind, boolean> = {
-  share_request: true, question: true, new_photo_of_me: false, family_week: false,
+  share_request: true, question: true, family_week: false,
   activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true,
+  email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false,
+  push_reaction: true, push_comment: true, push_edit: true, push_new_photo_of_me: true,
 };
-const APP_URL = "https://recollect.family";
-const WEEK = 7 * 86_400_000;
+const LEGACY: Record<string, Kind> = { new_photo_of_me: "email_new_photo_of_me" };
+/** The activity kinds each email_ or push_ switch covers (an answer is a comment; a face confirmed is a new photo of you). */
+const COVERS: [string, ActivityKind[]][] = [["reaction", ["reaction"]], ["comment", ["comment", "answer"]], ["edit", ["edit"]], ["new_photo_of_me", ["face_confirmed"]]];
+export const activityKinds = (prefs: Record<Kind, boolean>, via: "email" | "push") =>
+  COVERS.flatMap(([k, ks]) => (prefs[`${via}_${k}` as Kind] ? ks : []));
 
-export type Email = { to: string; subject: string; text: string };
+export const APP_URL = "https://recollect.family";
+const DAY = 86_400_000;
+const WEEK = 7 * DAY;
+/** The digest goes out between these local hours, at most once per local day. */
+const DIGEST_FROM = 8, DIGEST_UNTIL = 21;
+const DIGEST_LINES = 8;
+
+export type Email = { to: string; subject: string; text: string; key?: string };
 export interface Sender { name: string; send(m: Email): Promise<void> }
 
 export const logSender: Sender = {
@@ -29,20 +49,66 @@ export const logSender: Sender = {
   async send(m) { console.log(`[notify] not sent (no email sender configured): to=${m.to} subject=${JSON.stringify(m.subject)}`); },
 };
 
-/** The sender for this deployment. Only the log sender exists until Cloudflare email sending is set up. */
-export const senderFor = (_env: Env): Sender => logSender;
+/** Resend (recollect.family is a verified domain there). `key` (the outbox id) keeps a retry from sending twice. */
+export const resendSender = (apiKey: string, from: string): Sender => ({
+  name: "resend",
+  async send(m) {
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", ...(m.key ? { "Idempotency-Key": m.key } : {}) },
+      body: JSON.stringify({ from, to: [m.to], subject: m.subject, text: m.text }),
+    });
+    if (!r.ok) throw new Error(`resend ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  },
+});
+
+/** The sender for this deployment: Resend when its key is set, otherwise the log sender. */
+export const senderFor = (env: Env): Sender =>
+  env.RESEND_API_KEY ? resendSender(env.RESEND_API_KEY, env.NOTIFY_FROM || "Recollect <notify@recollect.family>") : logSender;
 
 export async function prefsOf(db: D1Database, email: string): Promise<Record<Kind, boolean>> {
-  const { results } = await db.prepare("SELECT kind, enabled FROM notify_prefs WHERE email = ?").bind(email).all<{ kind: Kind; enabled: number }>();
-  const out = { ...DEFAULTS };
-  for (const r of results) if (r.kind in out) out[r.kind] = !!r.enabled;
+  const { results } = await db.prepare(
+    "SELECT kind, enabled FROM notify_prefs WHERE email = ?1 UNION ALL SELECT ':admin', 1 FROM users WHERE email = ?1 AND role = 'admin'",
+  ).bind(email).all<{ kind: string; enabled: number }>();
+  const saved = new Map(results.map((r) => [r.kind, !!r.enabled]));
+  const out = { ...DEFAULTS, email_join_request: saved.has(":admin") };
+  if (saved.has("new_photo_of_me")) out.email_new_photo_of_me = saved.get("new_photo_of_me")!;
+  for (const [k, v] of saved) if (k in out) out[k as Kind] = v;
   return out;
 }
 
+/** True when `tz` is an IANA time zone this runtime knows. */
+export const zoneOk = (tz: string) => {
+  if (tz.length > 64) return false;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; }
+};
+
+/** The local day ("2026-12-26"), hour, and offset in getTimezoneOffset minutes (UTC minus local) at `at` in `tz`. */
+export function localTime(at: number, tz: string) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(at).map((p) => [p.type, p.value]));
+  const wall = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, hour: +parts.hour, offset: Math.round((at - (at % 1000) - wall) / 60_000) };
+}
+
+/** The time zone for this user's digest: the one Settings last saved, else their newest phone's, else the family's. */
+async function userTz(db: D1Database, email: string, env: Env) {
+  const r = await db.prepare(
+    `SELECT COALESCE((SELECT value FROM settings WHERE key = 'notify_tz:' || ?1),
+                     (SELECT tz FROM push_subs WHERE email = ?1 ORDER BY created_at DESC LIMIT 1)) AS tz`,
+  ).bind(email).first<{ tz: string | null }>();
+  return pickTz(r?.tz, env);
+}
+const pickTz = (tz: string | null | undefined, env: Env) => (tz && zoneOk(tz) ? tz : env.NOTIFY_TZ && zoneOk(env.NOTIFY_TZ) ? env.NOTIFY_TZ : "UTC");
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** What the next email to this user would say: everything new since `since` for the kinds they want; null when nothing. */
-export async function buildDigest(db: D1Database, email: string, since: number, now = Date.now()): Promise<{ subject: string; text: string; items: number } | null> {
+/**
+ * What the next email to this user would say: everything new since `since` for the kinds they want; null when nothing.
+ * `tz` (getTimezoneOffset minutes) groups activity by the user's day.
+ */
+export async function buildDigest(db: D1Database, email: string, since: number, now = Date.now(), tz = 0): Promise<{ subject: string; text: string; items: number } | null> {
   const prefs = await prefsOf(db, email);
   const lines: string[] = [];
   let items = 0;
@@ -55,16 +121,17 @@ export async function buildDigest(db: D1Database, email: string, since: number, 
     const n = await questionsFor(db, email, since);
     if (n) { items += n; lines.push(`${plural(n, "family question is", "family questions are")} waiting for you: ${APP_URL}/#/feed/questions`); }
   }
-  if (prefs.new_photo_of_me) {
-    const r = await db.prepare(
-      `SELECT COUNT(DISTINCT f.photo_id) AS n FROM users u JOIN faces f ON f.person_id = u.person_id JOIN photos p ON p.id = f.photo_id
-       WHERE u.email = ? AND f.status IN ('confirmed','auto') AND f.updated_at > ?
-         AND p.status = 'ready' AND p.discarded = 0 AND ${notHidden("p")}`,
-    ).bind(email, since).first<{ n: number }>();
-    if (r?.n) {
-      items += r.n;
-      const me = await db.prepare("SELECT person_id FROM users WHERE email = ?").bind(email).first<{ person_id: string }>();
-      lines.push(`${plural(r.n, "new photo", "new photos")} of you: ${APP_URL}/#/people/${me!.person_id}`);
+  // activity the user asked to be emailed about, grouped and worded as the Activity page does (activity.ts decides who
+  // sees what: confirmed faces only, never their own actions, never hidden or sensitive photos)
+  const kinds = activityKinds(prefs, "email");
+  if (kinds.length) {
+    const groups = groupActivity(await visibleEvents(db, email, { after: since, limit: 200, kinds }), now, tz);
+    if (groups.length) {
+      items += groups.length;
+      const shown = groups.slice(0, DIGEST_LINES).map((g) =>
+        `- ${g.text}${g.emojis.length ? ` ${g.emojis.join(" ")}` : ""}: ${g.photo_count === 1 ? `${APP_URL}/#/photo/${g.photos[0].id}` : `${APP_URL}/#/activity`}`);
+      const more = groups.length - shown.length;
+      lines.push(`New on Recollect:\n${shown.join("\n")}${more > 0 ? `\n...and ${more} more` : ""}\nSee it all: ${APP_URL}/#/activity`);
     }
   }
   // the family's last week (Monday to Monday, UTC: the server has no family time zone), in the first email after it ends
@@ -75,31 +142,77 @@ export async function buildDigest(db: D1Database, email: string, since: number, 
     if (r.length) { recap = true; items += 1; lines.push(`${r.join(" ")}\nLend a hand: ${APP_URL}/#/feed/all`); }
   }
   if (!items) return null;
-  const text = `${lines.join("\n\n")}\n\nChoose what Recollect emails you about: ${APP_URL}/#/settings\n`;
+  const text = `${lines.join("\n\n")}\n\nChange what you get: ${APP_URL}/#/settings\n`;
   const subject = recap && items === 1 ? "Recollect: the family's week" : items === 1 ? "Recollect: 1 new thing for you" : `Recollect: ${items} new things for you`;
   return { subject, text, items };
 }
 
 /** Since when a user's next digest counts: their last digest, at most a week back. */
 async function sinceFor(db: D1Database, email: string, now: number) {
-  const last = await db.prepare("SELECT MAX(created_at) AS at FROM notify_outbox WHERE email = ?").bind(email).first<{ at: number | null }>();
+  const last = await db.prepare("SELECT MAX(created_at) AS at FROM notify_outbox WHERE email = ? AND kind = 'digest'").bind(email).first<{ at: number | null }>();
   return Math.max(last?.at ?? 0, now - WEEK);
 }
 
-/** The scheduled run: queue a digest for each user with something new, then send what waits in the outbox. */
+/** Queue today's digest for each user who is between 8 am and 9 pm, has had none today, and has something new. */
+async function queueDigests(env: Env, now: number) {
+  const db = env.DB;
+  const { results: users } = await db.prepare(
+    `SELECT u.email,
+            COALESCE((SELECT value FROM settings WHERE key = 'notify_tz:' || u.email),
+                     (SELECT tz FROM push_subs s WHERE s.email = u.email ORDER BY s.created_at DESC LIMIT 1)) AS tz,
+            (SELECT MAX(o.created_at) FROM notify_outbox o WHERE o.email = u.email AND o.kind = 'digest') AS last
+     FROM users u ORDER BY u.email`,
+  ).all<{ email: string; tz: string | null; last: number | null }>();
+  for (const u of users) {
+    const tz = pickTz(u.tz, env), here = localTime(now, tz);
+    if (here.hour < DIGEST_FROM || here.hour >= DIGEST_UNTIL) continue;
+    if (u.last !== null && localTime(u.last, tz).day === here.day) continue;
+    const d = await buildDigest(db, u.email, Math.max(u.last ?? 0, now - WEEK), now, here.offset);
+    if (d) await db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(u.email, d.subject, d.text, d.items, now).run();
+  }
+}
+
+const clip = (s: unknown, n = 120) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const JOIN_MARK = "notify_join_at";
+
+/**
+ * One email to each admin who wants them (email_join_request) about requests to join that came in since the last run.
+ * join_requests comes from the join lane (0038); until that table exists this does nothing.
+ */
+export async function queueJoinRequests(db: D1Database, now: number) {
+  if (!(await db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'join_requests'").first())) return;
+  const mark = Number((await db.prepare("SELECT value FROM settings WHERE key = ?").bind(JOIN_MARK).first<{ value: string }>())?.value ?? now - DAY);
+  const { results: reqs } = await db.prepare(
+    `SELECT name, relation, relation_detail, created_at FROM join_requests
+     WHERE status = 'pending' AND created_at > ? AND email NOT IN (SELECT email FROM users) ORDER BY created_at LIMIT 50`,
+  ).bind(mark).all<{ name: string; relation: string; relation_detail: string | null; created_at: number }>();
+  if (!reqs.length) return;
+  const { results: admins } = await db.prepare("SELECT email FROM users WHERE role = 'admin' ORDER BY email").all<{ email: string }>();
+  const to: string[] = [];
+  for (const a of admins) if ((await prefsOf(db, a.email)).email_join_request) to.push(a.email);
+  const subject = reqs.length === 1 ? `Recollect: ${clip(reqs[0].name, 60)} asked to join` : `Recollect: ${reqs.length} people asked to join`;
+  const text = `${reqs.length === 1 ? "Someone asked" : `${reqs.length} people asked`} to join Recollect:\n` +
+    reqs.map((r) => `- ${clip(r.name, 80)} (${clip(r.relation, 60)}${r.relation_detail ? `: ${clip(r.relation_detail)}` : ""})`).join("\n") +
+    `\n\nSay yes or no on the admin page: ${APP_URL}/#/admin\n\nChange what you get: ${APP_URL}/#/settings\n`;
+  const at = String(Math.max(...reqs.map((r) => r.created_at)));
+  await db.batch([
+    ...to.map((e) => db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at, kind) VALUES (?, ?, ?, ?, ?, 'join')").bind(e, subject, text, reqs.length, now)),
+    db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .bind(JOIN_MARK, at, now),
+  ]);
+}
+
+/** The scheduled run: queue digests and join-request emails, then send what waits in the outbox (for up to two days). */
 export async function runNotifications(env: Env, now: number, sender: Sender = senderFor(env)) {
   const db = env.DB;
-  const { results: users } = await db.prepare("SELECT email FROM users ORDER BY email").all<{ email: string }>();
-  for (const { email } of users) {
-    const d = await buildDigest(db, email, await sinceFor(db, email, now), now);
-    if (d) await db.prepare("INSERT INTO notify_outbox (email, subject, body, items, created_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(email, d.subject, d.text, d.items, now).run();
-  }
-  const { results: waiting } = await db.prepare("SELECT id, email, subject, body FROM notify_outbox WHERE sent_at IS NULL ORDER BY id LIMIT 200")
-    .all<{ id: number; email: string; subject: string; body: string }>();
+  await queueDigests(env, now);
+  await queueJoinRequests(db, now).catch((e) => console.log(`[notify] join requests: ${e}`));
+  const { results: waiting } = await db.prepare("SELECT id, email, subject, body FROM notify_outbox WHERE sent_at IS NULL AND created_at > ? ORDER BY id LIMIT 200")
+    .bind(now - 2 * DAY).all<{ id: number; email: string; subject: string; body: string }>();
   for (const m of waiting) {
     try {
-      await sender.send({ to: m.email, subject: m.subject, text: m.body });
+      await sender.send({ to: m.email, subject: m.subject, text: m.body, key: `recollect-outbox-${m.id}` });
       await db.prepare("UPDATE notify_outbox SET sent_at = ?, sent_via = ?, error = NULL WHERE id = ?").bind(Date.now(), sender.name, m.id).run();
     } catch (e) {
       await db.prepare("UPDATE notify_outbox SET error = ? WHERE id = ?").bind(String(e).slice(0, 500), m.id).run();
@@ -115,19 +228,29 @@ const prefsOut = async (c: any) => c.json({ sending: senderFor(c.env).name !== "
 
 notifyApi.get("/", prefsOut);
 
+/** {kind: boolean, ...} and optionally tz: the browser's IANA time zone, for when the daily digest goes out. */
 notifyApi.put("/", async (c) => {
   const b: any = await c.req.json().catch(() => null);
-  if (!b || typeof b !== "object" || !Object.keys(b).length || !Object.entries(b).every(([k, v]) => (KINDS as readonly string[]).includes(k) && typeof v === "boolean"))
+  if (!b || typeof b !== "object" || Array.isArray(b)) return c.json({ error: "invalid body" }, 400);
+  const { tz, ...rest } = b;
+  const prefs = Object.entries(rest).map(([k, v]) => [LEGACY[k] ?? k, v] as const);
+  if ((!prefs.length && tz === undefined) || (tz !== undefined && !(typeof tz === "string" && zoneOk(tz))) ||
+      !prefs.every(([k, v]) => (KINDS as readonly string[]).includes(k) && typeof v === "boolean"))
     return c.json({ error: "invalid body" }, 400);
-  const db = c.env.DB;
-  await db.batch(Object.entries(b).map(([k, v]) => db.prepare(
-    "INSERT INTO notify_prefs (email, kind, enabled) VALUES (?, ?, ?) ON CONFLICT (email, kind) DO UPDATE SET enabled = excluded.enabled",
-  ).bind(c.get("email"), k, v ? 1 : 0)));
+  const db = c.env.DB, email = c.get("email");
+  await db.batch([
+    ...prefs.map(([k, v]) => db.prepare(
+      "INSERT INTO notify_prefs (email, kind, enabled) VALUES (?, ?, ?) ON CONFLICT (email, kind) DO UPDATE SET enabled = excluded.enabled",
+    ).bind(email, k, v ? 1 : 0)),
+    ...(tz === undefined ? [] : [db.prepare(
+      "INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    ).bind(`notify_tz:${email}`, tz, email, Date.now())]),
+  ]);
   return prefsOut(c);
 });
 
 notifyApi.get("/preview", async (c) => {
-  const email = c.get("email");
-  const d = await buildDigest(c.env.DB, email, await sinceFor(c.env.DB, email, Date.now()));
+  const email = c.get("email"), now = Date.now();
+  const d = await buildDigest(c.env.DB, email, await sinceFor(c.env.DB, email, now), now, localTime(now, await userTz(c.env.DB, email, c.env)).offset);
   return c.json(d ? { subject: d.subject, text: d.text } : { subject: null });
 });

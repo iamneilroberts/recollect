@@ -22,6 +22,7 @@ import { jobs } from "./jobs";
 import { memoriesAgent, memoriesApi } from "./memories";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { notifyApi, runNotifications } from "./notify";
+import { pushApi, runPush } from "./push";
 import { activityApi, logEdits } from "./activity";
 import { canSee, frontFlags, photoGuard, privacyApi, privacyOf } from "./privacy";
 import { shareCommentsApi } from "./sharecomments";
@@ -140,6 +141,7 @@ app.route("/api/admin", adminApi);
 app.route("/api/admin", feedbackAdmin);
 app.route("/api", feedbackApi);
 app.route("/api/notify", notifyApi);
+app.route("/api/push", pushApi);
 app.route("/api/activity", activityApi);
 app.route("/agent", backupAgent);
 app.route("/api", familyApi);
@@ -496,8 +498,12 @@ app.patch("/api/photos/:id", async (c) => {
   return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());
 });
 
-// the scheduled run builds and sends email digests (#18); it needs a cron trigger in wrangler.jsonc to run
+// the scheduled run (wrangler.jsonc triggers, every 10 minutes) sends email (#18) and phone pushes; one failing
+// doesn't stop the other
 export default {
   fetch: app.fetch,
-  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(runNotifications(env, Date.now())),
+  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) =>
+    ctx.waitUntil(Promise.allSettled([runNotifications(env, Date.now()), runPush(env, Date.now())]).then((r) => {
+      for (const x of r) if (x.status === "rejected") console.log(`[scheduled] ${x.reason}`);
+    })),
 };

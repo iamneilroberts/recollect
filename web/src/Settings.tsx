@@ -5,14 +5,23 @@ import { StationKeys } from "./Station";
 import { FeedbackAdmin, FeedbackLink } from "./Feedback";
 import { ThemeSetting } from "./Theme";
 import { refreshUnread } from "./Activity";
+import { PhoneNotifications, zone } from "./Notifications";
 
-type Prefs = { share_request: boolean; question: boolean; new_photo_of_me: boolean; family_week: boolean;
-  activity_reaction: boolean; activity_comment: boolean; activity_edit: boolean; activity_face_confirmed: boolean };
+type Prefs = { share_request: boolean; question: boolean; family_week: boolean;
+  activity_reaction: boolean; activity_comment: boolean; activity_edit: boolean; activity_face_confirmed: boolean;
+  email_reaction: boolean; email_comment: boolean; email_edit: boolean; email_new_photo_of_me: boolean; email_join_request: boolean;
+  push_reaction: boolean; push_comment: boolean; push_edit: boolean; push_new_photo_of_me: boolean };
 const NOTIFY: [keyof Prefs, string][] = [
   ["share_request", "Someone wants to share a photo of you"],
   ["question", "The family has a question for you"],
-  ["new_photo_of_me", "New photos of you"],
   ["family_week", "Each Monday, what the family added last week"],
+];
+/** Activity by email, in one email a day at most (notify.ts); off until turned on. */
+const EMAIL_ABOUT: [keyof Prefs, string][] = [
+  ["email_comment", "Comments and answers on photos of you"],
+  ["email_reaction", "Reactions to photos of you"],
+  ["email_new_photo_of_me", "New photos of you (someone tags you)"],
+  ["email_edit", "Captions, dates and places added to photos of you"],
 ];
 /** What the Activity page and its bell show (activity.ts). */
 const ACTIVITY: [keyof Prefs, string][] = [
@@ -40,7 +49,7 @@ export function Settings() {
   async function toggle(k: keyof Prefs, v: boolean) {
     setError("");
     try {
-      setN(await api("PUT", "/api/notify", { [k]: v }));
+      setN(await api("PUT", "/api/notify", { [k]: v, tz: zone() }));
     } catch (e) {
       setError(`Could not save that (${(e as Error).message})`);
     }
@@ -68,6 +77,15 @@ export function Settings() {
         {preview !== null && <pre className="notify-preview">{preview}</pre>}
         {error && <p className="error">{error}</p>}
       </section>
+      {n && <section className="card notify-list">
+        <h3>Email me about…</h3>
+        <p className="sub">One email a day at most, only when there's something new.</p>
+        {EMAIL_ABOUT.map(([k, label]) => (
+          <label key={k}><input type="checkbox" checked={n.prefs[k]} onChange={(e) => toggle(k, e.target.checked)} /> {label}</label>
+        ))}
+        {admin && <label><input type="checkbox" checked={n.prefs.email_join_request} onChange={(e) => toggle("email_join_request", e.target.checked)} /> Someone asks to join (admins)</label>}
+      </section>}
+      <PhoneNotifications prefs={n?.prefs ?? null} toggle={(k, v) => toggle(k as keyof Prefs, v)} />
       {n && <section className="card notify-list">
         <h3>Show in Activity</h3>
         {ACTIVITY.map(([k, label]) => (
