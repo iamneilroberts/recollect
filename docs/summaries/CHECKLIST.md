@@ -83,6 +83,6 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] notify: email (opt-in, weekly recap first) + phone push (0039 applied after backup pre-0039-2026-12-26.sql) — security-reviewed, fixed, merged. Neil: run bash scripts/vapid-keys.sh
 - [x] join: request access + admin approve/decline + invite links (0038 applied after backup pre-0038-2026-12-26.sql) — security-reviewed, fixed, merged
 - [x] home-feed: members Home = scroll feed, compact people line, to-dos in Review, goals/news/year feed cards — reviewed, fixed, merged
-- [ ] photo-tags lane: caption edit + admin revert; @mentions with autocomplete; compact people chips on photo view; face boxes on for who-is-this + face-box icon
+- [x] photo-tags: caption edit + admin restore, @mentions (0040 applied after backup pre-0040-2026-12-26.sql), compact chips, face boxes — reviewed, fixed, merged
 - [ ] photo-adjust lane: auto-adjust + detailed adjustments + crop, by tagged people/admins, original kept, revert
 - [ ] feed-games lane: score strip + leaderboard cards in the feed; full leaderboard page by category with explanations and links to raise your score
