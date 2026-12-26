@@ -354,8 +354,10 @@ export function mockApi(): Plugin {
     { email: "nell.b@example.com", name: "Nell", relation: "Friend", detail: null, message: null, invited_by: null, status: "pending", created_at: Date.now() - 3600e3 },
   ];
   let myJoin: Omit<Jr, "email" | "invited_by"> | null = null;
-  const notify = { share_request: true, question: true, new_photo_of_me: false, family_week: false,
-    activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true };
+  const notify = { share_request: false, question: false, family_week: false,
+    activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true,
+    email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: true,
+    push_reaction: true, push_comment: true, push_edit: false, push_new_photo_of_me: true };
   const privacyOf = (id: string) => {
     const h = hid.get(id), s = sens.get(id);
     return { hidden: !!h, hidden_by: h?.by ?? null, hidden_at: h?.at ?? null, can_hide: !h, can_unhide: !!h, sensitive: !!s, sensitive_by: s?.by ?? null, sensitive_at: s?.at ?? null, can_clear_sensitive: !!s };
@@ -1579,6 +1581,8 @@ export function mockApi(): Plugin {
           if (m === "PUT") for (const k of Object.keys(notify)) if (typeof body[k] === "boolean") (notify as any)[k] = body[k];
           return send({ sending: false, prefs: notify });
         }
+        if (path === "/api/push/key") return send({ key: null }); // phone notifications not set up in the mock
+        if ((path === "/api/push/subscribe" || path === "/api/push/unsubscribe") && m === "POST") return send({ ok: true });
         if (path === "/api/notify/preview") return send({ subject: "Someone wants to share a photo of you", text: "Hi,\n\nSal would like to share a photo you are in.\nOpen Recollect to say yes or no:\nhttps://recollect.example/#/review/requests\n" });
         if (path === "/api/feedback" && m === "POST") {
           const text = typeof body.body === "string" ? body.body.trim() : "";

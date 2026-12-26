@@ -1101,3 +1101,10 @@ header .bellhead { align-self:center; }
 .acttext q { font-weight:400; color:var(--muted); font-style:italic; }
 .acttext .sub { font-weight:400; font-size:.8rem; margin:0; }
 .actdot { flex:none; width:.6rem; height:.6rem; border-radius:999px; background:var(--primary); }
+
+/* notifications: phone push in Settings, the one-time email question on Activity */
+.push-hint { margin:.25rem 0; }
+.emailprompt { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem 1rem; margin:0 0 1rem; }
+.emailprompt p { margin:0; flex:1 1 14rem; }
+.emailprompt-acts { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
+.emailprompt-msg { margin:0 0 1rem; }
