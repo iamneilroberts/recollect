@@ -77,54 +77,62 @@ export function Home() {
       {sub && <p className="sub">{sub}</p>}
       {error && <p className="error">{error}</p>}
 
-      {scans(me) && <section className="card addcard" aria-label="Add photos">
-        <p className="sub">
-          {active ? <><span className="dot" /> Scanning now: “{active.title}”</>
-            : last ? <>Last scanned: “{last.title}” · {plural(last.photo_count, "photo")}</>
-            : "Scan a pile of prints, or upload scans you already have."}
-        </p>
-        <div className="row">
-          <a className="big btnlink primary" href={active ? `#/batches/${active.id}` : "#/batches?new=1"}>{active ? "See scans" : "Start scanning"}</a>
-          <a className="big btnlink" href={last ? `#/batches/${last.id}?tab=scan` : "#/batches?new=1"}>Upload scans</a>
+      {/* #24: two columns at desktop width (style.css); on a phone these wrappers are display:contents */}
+      <div className="homecols">
+        <div className="homecol homemain">
+          {scans(me) && <section className="card addcard" aria-label="Add photos">
+            <p className="sub">
+              {active ? <><span className="dot" /> Scanning now: “{active.title}”</>
+                : last ? <>Last scanned: “{last.title}” · {plural(last.photo_count, "photo")}</>
+                : "Scan a pile of prints, or upload scans you already have."}
+            </p>
+            <div className="row">
+              <a className="big btnlink primary" href={active ? `#/batches/${active.id}` : "#/batches?new=1"}>{active ? "See scans" : "Start scanning"}</a>
+              <a className="big btnlink" href={last ? `#/batches/${last.id}?tab=scan` : "#/batches?new=1"}>Upload scans</a>
+            </div>
+            {up && (reading > 0 || up.failed > 0) && (
+              <p className="sub">
+                {reading > 0 && `${plural(reading, "photo")} still being read…`}
+                {reading > 0 && up.failed > 0 && " · "}
+                {up.failed > 0 && <span className="uperr">{plural(up.failed, "upload")} didn't go through. Open the batch to try again.</span>}
+              </p>
+            )}
+          </section>}
+
+          <HomeNotices />
+
+          <h3>Waiting for you</h3>
+          {cards && mine.length === 0 && <p className="sub">All done. Thank you!</p>}
+          {cards && <TodoList cards={cards} admin={me?.role === "admin"} />}
         </div>
-        {up && (reading > 0 || up.failed > 0) && (
-          <p className="sub">
-            {reading > 0 && `${plural(reading, "photo")} still being read…`}
-            {reading > 0 && up.failed > 0 && " · "}
-            {up.failed > 0 && <span className="uperr">{plural(up.failed, "upload")} didn't go through. Open the batch to try again.</span>}
-          </p>
-        )}
-      </section>}
+        <div className="homecol homeside">
+          <HomeGoals />
 
-      <HomeNotices />
+          <YearCard />
 
-      <h3>Waiting for you</h3>
-      {cards && mine.length === 0 && <p className="sub">All done. Thank you!</p>}
-      {cards && <TodoList cards={cards} admin={me?.role === "admin"} />}
+          {kudos && <><h3>The family's week</h3><FamilyWeek w={kudos.week} /></>}
 
-      <HomeGoals />
-
-      <YearCard />
-
-      {kudos && <><h3>The family's week</h3><FamilyWeek w={kudos.week} /></>}
-
-      <h3>New this week</h3>
-      {d && d.recent.length > 0 && (
-        <div className="hstrip">
-          {d.recent.map((p) => (
-            <a key={p.id} className="cell" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(d.recent.map((x) => x.id))}>
-              <Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" /></Blur>
-            </a>
-          ))}
-          {d.added > d.recent.length && <a className="cell more" href="#/photos">+{d.added - d.recent.length}</a>}
+          <div className="homenew">
+            <h3>New this week</h3>
+            {d && d.recent.length > 0 && (
+              <div className="hstrip">
+                {d.recent.map((p) => (
+                  <a key={p.id} className="cell" href={`#/photo/${p.id}`} aria-label="Open photo" onClick={() => setPhotoList(d.recent.map((x) => x.id))}>
+                    <Blur on={p.sensitive}><img src={imgUrl("thumb", p)} style={{ transform: `rotate(${p.rotation}deg)` }} alt="" loading="lazy" /></Blur>
+                  </a>
+                ))}
+                {d.added > d.recent.length && <a className="cell more" href="#/photos">+{d.added - d.recent.length}</a>}
+              </div>
+            )}
+            {lines.length > 0 && (
+              <ul className="news">
+                {lines.map((l) => <li key={l.key}>{l.href ? <a href={l.href}>{l.text}</a> : l.text}</li>)}
+              </ul>
+            )}
+            {d && !d.recent.length && !lines.length && <p className="sub">Nothing new this week. Scan a few prints and they'll show up here.</p>}
+          </div>
         </div>
-      )}
-      {lines.length > 0 && (
-        <ul className="news">
-          {lines.map((l) => <li key={l.key}>{l.href ? <a href={l.href}>{l.text}</a> : l.text}</li>)}
-        </ul>
-      )}
-      {d && !d.recent.length && !lines.length && <p className="sub">Nothing new this week. Scan a few prints and they'll show up here.</p>}
+      </div>
       <p className="who">{me && !scans(me) && <><a href="#/batches?new=1">Add photos</a> · </>}<FeedbackLink /> · <a href="#/settings">Settings</a></p>
     </main>
   );
