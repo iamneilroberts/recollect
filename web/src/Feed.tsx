@@ -42,7 +42,7 @@ function useDraft<T>(key: string, init: T): [T, (v: T) => void] {
   const [v, setV] = useState<T>(() => (drafts.has(key) ? (drafts.get(key) as T) : init));
   return [v, (x: T) => { drafts.set(key, x); setV(x); }];
 }
-const forget = (cardKey: string) => { for (const k of [...drafts.keys()]) if (k.startsWith(cardKey + "|")) drafts.delete(k); };
+export const forget = (cardKey: string) => { for (const k of [...drafts.keys()]) if (k.startsWith(cardKey + "|")) drafts.delete(k); };
 
 export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
   const [cards, setCards] = useState<Card[] | null>(null);

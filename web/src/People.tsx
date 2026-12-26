@@ -7,6 +7,7 @@ import { PersonSharing } from "./Sharing";
 import { SlideshowButton } from "./Slideshow";
 import { Family, type FamilyData } from "./Family";
 import { Badges, tz, type Badge } from "./Kudos";
+import { PeopleViews } from "./PeopleViews";
 
 export function People() {
   const [rows, setRows] = useState<PersonRow[] | null>(null);
@@ -18,6 +19,7 @@ export function People() {
     <main className="page">
       <RecordTabs cur="people" />
       <h2>People</h2>
+      <PeopleViews cur="list" />
       <p className="hint">People appear here once you name a face in a photo.</p>
       <a className="card autolink" href="#/review/unknown">Name unknown faces in groups →</a>
       <a className="card autolink" href="#/pets">Pets →</a>

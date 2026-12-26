@@ -79,6 +79,16 @@ export function mockApi(): Plugin {
   addFace("p2", 0.5, 0.18, 0.14); // f14
   addFace("p5", 0.2, 0.55, 0.15); // f15
   addFace("p6", 0.5, 0.85, 0.12); // f16
+  // wall of faces (#/wall): more named people, in 1 to 6 photos each, and a third unknown group
+  const fronts0 = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p9", "p11"];
+  ([["ella", "Ella", 6], ["rollins", "Rollins", 5], ["june", "June", 4], ["otto", "Otto", 3], ["bea", "Bea", 2], ["max", "Maximilian-Alexander", 2], ["ivy", "Ivy", 1], ["cal", "Cal", 1]] as const)
+    .forEach(([id, name, k], i) => {
+      people.push({ id, display_name: name, full_name: null, nicknames: [], relation_to_me: null, birth_year: null, death_year: null, notes: null });
+      for (let j = 0; j < k; j++) addFace(fronts0[(i * 2 + j) % fronts0.length], 0.15 + 0.08 * (i % 6), 0.12 + 0.12 * j, 0.1, "confirmed", id);
+    });
+  addFace("p7", 0.8, 0.2, 0.12);
+  addFace("p9", 0.8, 0.8, 0.12);
+  const wallGroup = faces.slice(-2).map((f) => f.id);
   // ---- family extras state ----
   type Pt = { id: string; name: string; species: string | null; birth_year: number | null; death_year: number | null; notes: string | null };
   const pets: Pt[] = [{ id: "pt1", name: "Rex", species: "dog", birth_year: 2004, death_year: 2016, notes: "Chased every car." }];
@@ -119,7 +129,7 @@ export function mockApi(): Plugin {
   const reactions: { photo: string; emoji: string; who: string; name: string }[] = [
     { photo: "p1", emoji: "❤️", who: "milo@example.com", name: "Milo" }, { photo: "p1", emoji: "❤️", who: "neil@example.com", name: "Neil" }, { photo: "p1", emoji: "😂", who: "milo@example.com", name: "Milo" },
   ];
-  const faceGroup = new Map<string, string>([["f2", "ga"], ["f8", "ga"], ["f14", "ga"], ["f16", "ga"], ["f7", "gb"], ["f15", "gb"]]);
+  const faceGroup = new Map<string, string>([["f2", "ga"], ["f8", "ga"], ["f14", "ga"], ["f16", "ga"], ["f7", "gb"], ["f15", "gb"], ...wallGroup.map((f) => [f, "gc"] as [string, string])]);
   // ---- M5 records (declared early: shown values read through them) ----
   type Rec = { id: string; name: string | null; aliases: string[]; notes: string | null; status: string; created_by: string; created_at: number; updated_at: number };
   type Pl = Rec & { address: string | null; city: string | null; state: string | null; country: string | null; lat?: number | null; lon?: number | null };

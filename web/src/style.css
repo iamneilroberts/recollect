@@ -894,3 +894,25 @@ header .sethead.cur { color:var(--primary); }
 .gacts { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1rem; }
 .gacts .linkish { min-height:2.75rem; }
 .credits { font-size:.9rem; }
+
+/* wall of faces (#/wall): faces sized by photo count in three tiers, packed densely; unnamed look-alike groups faded with a "?" */
+.walltools { justify-content:space-between; align-items:center; margin:.25rem 0 .5rem; }
+.walltools .sub { margin:0; }
+.wall { display:grid; grid-template-columns:repeat(auto-fill, minmax(4.5rem, 1fr)); grid-auto-flow:dense; gap:.3rem; }
+.wt { position:relative; display:block; padding:0; border:0; background:var(--card); border-radius:8px; overflow:hidden; cursor:pointer; color:#fff; text-decoration:none; font:inherit; min-width:44px; min-height:44px; }
+.wt .facecrop.fill { border-radius:0; }
+.wt.l { grid-column:span 2; grid-row:span 2; }
+.wt.m::after { content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 2px var(--primary); z-index:1; pointer-events:none; }
+.wt.unk .facecrop { filter:grayscale(1); opacity:.6; }
+.wn { position:absolute; left:0; right:0; bottom:0; padding:.6rem .3rem .15rem; font-size:.72rem; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:linear-gradient(transparent, rgba(0,0,0,.65)); text-align:left; }
+.wt.l .wn { font-size:.9rem; padding:.9rem .45rem .3rem; }
+.wn .wc { display:none; }
+.wq { position:absolute; top:.25rem; right:.25rem; width:1.4rem; height:1.4rem; border-radius:50%; background:var(--warn); color:var(--on-warn); font-weight:700; font-size:.85rem; line-height:1.4rem; text-align:center; }
+.wt:focus-visible { outline:3px solid var(--primary); outline-offset:2px; }
+@media (hover:hover) and (pointer:fine) { .wt:hover { outline:3px solid var(--primary); outline-offset:1px; } .wt:hover .wn { white-space:normal; } .wt:hover .wc { display:inline; } }
+.wallgroup { display:flex; flex-wrap:wrap; gap:.3rem; margin:0 0 .75rem; }
+@media (max-width:699px) {
+  .wall { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:3px; }
+  .wt { border-radius:4px; }
+  .wt:not(.l) .wn { display:none; }
+}
