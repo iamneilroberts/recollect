@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, placeName, placeWhere, plural, type Event, type EventDetail, type Place, type PlaceDetail } from "./api";
+import { api, placeName, placeWhere, plural, useMe, type Event, type EventDetail, type Place, type PlaceDetail } from "./api";
 import { dateText, isoDay, PhotoGrid, typed } from "./Details";
 import { RememberBox } from "./Remember";
 import { TidyLink } from "./Tidy";
@@ -27,8 +27,24 @@ const list = (s: string) => s.split(",").map((x) => x.trim().slice(0, 200)).filt
 
 // ---- lists ----
 
+const PlaceList = ({ rows }: { rows: Place[] }) => (
+  <ul className="list recs">
+    {rows.map((p) => (
+      <li key={p.id}>
+        <a href={`#/places/${p.id}`}>
+          <strong>{placeName(p)}</strong> {p.status === "proposed" && <Proposed />}
+          <span className="sub">{[placeWhere(p), plural(p.photo_count, "photo")].filter(Boolean).join(" · ")}</span>
+        </a>
+      </li>
+    ))}
+  </ul>
+);
+
+/** #20: places with no photos are folded under "Unused places" for admins (to merge or remove) and hidden from members. */
 export function Places() {
   const [rows, setRows] = useState<Place[] | null>(null);
+  const admin = useMe()?.role === "admin";
+  const used = rows?.filter((p) => p.photo_count > 0) ?? [], unused = rows?.filter((p) => !p.photo_count) ?? [];
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
   const [f, setF] = useState({ name: "", city: "", state: "" });
@@ -65,17 +81,14 @@ export function Places() {
         </form>
       )}
       {error && <p className="error">{error}</p>}
-      {rows && rows.length === 0 && <p className="empty">No places yet. They appear as photos get a place.</p>}
-      <ul className="list recs">
-        {rows?.map((p) => (
-          <li key={p.id}>
-            <a href={`#/places/${p.id}`}>
-              <strong>{placeName(p)}</strong> {p.status === "proposed" && <Proposed />}
-              <span className="sub">{[placeWhere(p), plural(p.photo_count, "photo")].filter(Boolean).join(" · ")}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
+      {rows && used.length === 0 && <p className="empty">No places yet. They appear as photos get a place.</p>}
+      <PlaceList rows={used} />
+      {admin && unused.length > 0 && (
+        <details className="tidy">
+          <summary>Unused places ({unused.length})</summary>
+          <PlaceList rows={unused} />
+        </details>
+      )}
     </main>
   );
 }

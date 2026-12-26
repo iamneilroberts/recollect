@@ -1,6 +1,6 @@
 // Lane P: the Windows scan station app. Its keys live in Settings; the batch it sends into is chosen on a batch page.
 import { useEffect, useState } from "react";
-import { api, day } from "./api";
+import { api, day, refreshMe } from "./api";
 import { SyncedFolderGuide } from "./SyncedFolderGuide";
 
 const SETUP_URL = "https://github.com/iamneilroberts/recollect/releases";
@@ -26,6 +26,7 @@ export function StationKeys() {
     setError("");
     try {
       const r = await api<{ key: string }>("POST", "/api/station-keys", { label: label.trim() });
+      refreshMe();
       setMade(r.key);
       setLabel("");
       load();

@@ -149,3 +149,25 @@ describe("scan station keys", () => {
     expect((await send(k.key, "fake.png", HEIC)).status).toBe(415);
   });
 });
+
+describe("GET /api/me has_scanned", () => {
+  const scanned = async (email = "kat@example.com") => ((await (await call("/api/me", { headers: await asUser(email) })).json()) as any).has_scanned;
+  it("is true for admins, and for a member once they make a batch, a station key or an upload key, or upload a scan", async () => {
+    expect(await scanned("neil@example.com")).toBe(true);
+    expect(await scanned()).toBe(false);
+    const a = await newBatch("Box A", await asUser("neil@example.com")); // someone else's batch does not count
+    expect(await scanned()).toBe(false);
+    await makeKey();
+    expect(await scanned()).toBe(true);
+    await E.DB.exec("DELETE FROM station_keys");
+    await E.DB.prepare("INSERT INTO upload_keys (id, token_hash, email, batch_id, label, created_at) VALUES ('k', 'h', 'kat@example.com', ?, 'x', 0)").bind(a).run();
+    expect(await scanned()).toBe(true);
+    await E.DB.exec("DELETE FROM upload_keys");
+    await E.DB.prepare("INSERT INTO uploads (id, batch_id, name, ext, bytes, status, created_by, via, created_at, updated_at) VALUES ('u', ?, 'a.jpg', 'jpg', 1, 'received', 'kat@example.com', 'browser', 0, 0)").bind(a).run();
+    expect(await scanned()).toBe(true);
+    await E.DB.exec("DELETE FROM uploads");
+    expect(await scanned()).toBe(false);
+    await newBatch("Box B");
+    expect(await scanned()).toBe(true);
+  });
+});

@@ -12,7 +12,7 @@ const and = (names: string[]) => (names.length < 2 ? names.join("") : `${names.s
 /** Someone who wants to be asked and has no yes or no for this photo yet. */
 const waiting = (p: EgressPerson) => !p.override && p.decision === "ask";
 
-/** Who is in this photo and whether each lets it leave the vault. Allow / Deny show where your OK is needed;
+/** Who is in this photo and whether each lets it leave the vault. Allow / Decline show where your OK is needed;
  * anywhere else you may decide, behind a small "Change". */
 export function PhotoSharing({ id }: { id: string }) {
   const [e, setE] = useState<PhotoEgress | null>(null);
@@ -58,7 +58,7 @@ export function PhotoSharing({ id }: { id: string }) {
             {p.can_edit && (waiting(p) || open.has(p.person_id)) && (
               <span className="row">
                 <button className={"big" + (p.override === "allow" ? " primary" : "")} disabled={busy} aria-pressed={p.override === "allow"} onClick={() => decide(p.person_id, "allow")}>Allow</button>
-                <button className={"big" + (p.override === "deny" ? " primary" : "")} disabled={busy} aria-pressed={p.override === "deny"} onClick={() => decide(p.person_id, "deny")}>Deny</button>
+                <button className={"big" + (p.override === "deny" ? " primary" : "")} disabled={busy} aria-pressed={p.override === "deny"} onClick={() => decide(p.person_id, "deny")}>Decline</button>
                 {p.override && <button className="linkish" disabled={busy} onClick={() => decide(p.person_id, null)}>Use their usual setting ({PREF[p.pref]})</button>}
               </span>
             )}
@@ -103,7 +103,7 @@ export function PersonSharing({ id, name, p, admin, onSaved }: { id: string; nam
       {!isDefault && <button className="linkish" onClick={() => save({ egress_pref: null }, "Back to the default.")}>Use the default</button>}
       {admin && (
         <form onSubmit={(e) => { e.preventDefault(); save({ steward_email: steward.trim() || null }, "Saved."); }}>
-          <label>Who approves {name}'s photos? Leave blank for an admin.<input type="email" value={steward} onChange={(e) => { setSteward(e.target.value); setMsg(""); }} placeholder="name@example.com" /></label>
+          <label>Who allows {name}'s photos to be shared? Leave blank for an admin.<input type="email" value={steward} onChange={(e) => { setSteward(e.target.value); setMsg(""); }} placeholder="name@example.com" /></label>
           <button className="big">Save</button>
         </form>
       )}
@@ -161,7 +161,7 @@ export function Requests() {
   return (
     <main className="page">
       <p><a href="#/review">← Review</a></p>
-      <h2>Sharing requests</h2>
+      <h2>Allow sharing</h2>
       <p className="hint">Someone tried to share or download these. Each waits for an OK for the person named.</p>
       {error && <p className="error">{error}</p>}
       {list && list.length === 0 && <p className="empty">Nothing waiting for you.</p>}
@@ -169,7 +169,7 @@ export function Requests() {
         <div className="row">
           <label className="check"><input type="checkbox" checked={all} onChange={() => setPicked(all ? new Set() : new Set(list.map((r) => r.id)))} /> Select all</label>
           <button className="big primary" disabled={!picked.size || busy !== null} onClick={() => decideSelected("approve")}>Allow selected{picked.size ? ` (${picked.size})` : ""}</button>
-          <button className="big" disabled={!picked.size || busy !== null} onClick={() => decideSelected("deny")}>Dismiss selected{picked.size ? ` (${picked.size})` : ""}</button>
+          <button className="big" disabled={!picked.size || busy !== null} onClick={() => decideSelected("deny")}>Decline selected{picked.size ? ` (${picked.size})` : ""}</button>
         </div>
       )}
       <div className="changes" onClickCapture={() => list && setPhotoList(list.map((r) => r.photo.id))}>
@@ -182,12 +182,12 @@ export function Requests() {
             <div className="cbody">
               <strong>{r.person.name}</strong>
               <p className="cdiff">
-                {r.requested_by} {r.purpose === "download" ? "wants to download the original" : `shared ${r.share_title ? `"${r.share_title}"` : "a link"}`}
+                {r.from} {r.purpose === "download" ? "wants to download the original" : `shared ${r.share_title ? `"${r.share_title}"` : "a link"}`}
               </p>
               <p className="sub">{day(r.created_at)}</p>
               <div className="row">
-                <button className="big primary" disabled={busy === r.id || busy === "bulk"} onClick={() => decide(r, "approve")}>Approve</button>
-                <button className="big" disabled={busy === r.id || busy === "bulk"} onClick={() => decide(r, "deny")}>Deny</button>
+                <button className="big primary" disabled={busy === r.id || busy === "bulk"} onClick={() => decide(r, "approve")}>Allow</button>
+                <button className="big" disabled={busy === r.id || busy === "bulk"} onClick={() => decide(r, "deny")}>Decline</button>
               </div>
             </div>
           </div>

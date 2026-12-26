@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, day, plural, usePoll } from "./api";
+import { api, day, plural, refreshMe, usePoll } from "./api";
 import { SyncedFolderGuide } from "./SyncedFolderGuide";
 
 /** Must match MAX_UPLOAD in worker/src/uploads.ts. */
@@ -37,7 +37,7 @@ function send(batchId: string, file: File, progress: (n: number) => void, extra 
     x.open("PUT", `/api/batches/${batchId}/uploads?name=${encodeURIComponent(file.name)}&modified=${file.lastModified}${extra}`);
     x.upload.onprogress = (e) => progress(e.loaded);
     x.onload = () => {
-      if (x.status === 200) return resolve();
+      if (x.status === 200) { refreshMe(); return resolve(); }
       let msg = `HTTP ${x.status}`;
       try { msg = JSON.parse(x.responseText).error ?? msg; } catch { /* not JSON */ }
       reject(new Error(msg));

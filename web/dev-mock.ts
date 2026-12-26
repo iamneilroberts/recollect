@@ -1368,7 +1368,7 @@ export function mockApi(): Plugin {
           return send(egressView(r[1]));
         }
         if (path === "/api/requests" && m === "GET")
-          return send({ requests: openRequests().map((q) => ({ id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), person: { id: q.person_id, name: pname(q.person_id) }, purpose: q.purpose, share_title: q.share_id ? shareTitle(shares.find((s) => s.id === q.share_id)!) : null, requested_by: q.requested_by, created_at: q.created_at })) });
+          return send({ requests: openRequests().map((q) => ({ id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), person: { id: q.person_id, name: pname(q.person_id) }, purpose: q.purpose, share_title: q.share_id ? shareTitle(shares.find((s) => s.id === q.share_id)!) : null, requested_by: q.requested_by, from: pname(logins.find((a) => a.email === q.requested_by)?.person ?? null) ?? q.requested_by, created_at: q.created_at })) });
         if (path === "/api/requests/bulk" && m === "POST") {
           const done: string[] = [], skipped: { id: string; error: string }[] = [];
           for (const id of body.ids) {
@@ -1400,7 +1400,10 @@ export function mockApi(): Plugin {
             notes: notes.filter((x) => x.status === "applied").slice(-2).map((x) => ({ id: x.id, text: x.text, target_type: x.target_type, target_id: x.target_id, photos: x.photos.size })),
           });
         }
-        if (path === "/api/me") return send({ email: ME, role: "admin" });
+        // who the mock signs you in as: open the app at /?as=member (a member who never scanned), /?as=scanner (a member who
+        // has scanned) or plain / (the admin). Read from the page's address, which the browser sends as the Referer.
+        const as = new URL(String(req.headers.referer ?? "http://x/"), "http://x").searchParams.get("as");
+        if (path === "/api/me") return send({ email: ME, role: as === "member" || as === "scanner" ? "member" : "admin", has_scanned: as !== "member" });
         if (path === "/api/hidden") return send({ photos: photos.filter((p) => hid.has(p.id) && !p.discarded).map((p) => ({ ...pub(p), hidden_by: hid.get(p.id)!.by, hidden_at: hid.get(p.id)!.at })) });
         if ((r = path.match(/^\/api\/photos\/(\w+)\/(hide|unhide|sensitive)$/)) && (m === "POST" || m === "DELETE")) {
           const id = r[1], act = r[2];
@@ -1464,7 +1467,7 @@ export function mockApi(): Plugin {
             }
           }
         }
-        if (path === "/api/users/me" && m === "GET") return send({ email: "neil@example.com", role: "admin", person_id: myPerson });
+        if (path === "/api/users/me" && m === "GET") return send({ email: "neil@example.com", role: as === "member" || as === "scanner" ? "member" : "admin", person_id: myPerson });
         if (path === "/api/users/me" && m === "PATCH") { myPerson = body.person_id ?? null; return send({ person_id: myPerson }); }
         if (path === "/api/people" && m === "GET") return send([...people].sort((a, b) => a.display_name.localeCompare(b.display_name)).map(prow));
         if (path === "/api/people" && m === "POST") { const x: Pe = { id: `pe${people.length + 1}`, display_name: body.display_name, full_name: null, nicknames: [], relation_to_me: body.relation_to_me ?? null, birth_year: body.birth_year ?? null, death_year: null, notes: null }; people.push(x); return send(x); }
@@ -1599,7 +1602,7 @@ export function mockApi(): Plugin {
             };
             const cards = [
               { kind: "asked", title: "Answer family questions", count: n.asked, href: "#/feed/questions", sub: "Someone asked you about a photo" },
-              { kind: "requests", title: "Approve sharing", count: n.requests, href: "#/review/requests", sub: "Someone asked to share a photo" },
+              { kind: "requests", title: "Allow sharing", count: n.requests, href: "#/review/requests", sub: "Someone asked to share a photo" },
               { kind: "faces", title: "Name faces", count: n.faces, href: "#/feed/faces", sub: "Who is in these photos?" },
               { kind: "changes", title: "Check AI guesses", count: n.changes, href: "#/feed/changes", sub: "Recollect thinks it found a better answer" },
               { kind: "basics", title: "Add dates and places", count: n.basics, href: "#/feed/basics", sub: "Photos with no date or place yet" },

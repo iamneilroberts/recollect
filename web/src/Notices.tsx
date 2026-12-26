@@ -56,7 +56,7 @@ export function HomeNotices() {
       const r = reqs.length ? await decideMany(reqs, decision) : { done: [], skipped: [] };
       drop([...r.done, ...r.skipped.map((s) => s.id)]); // skipped ones can't be decided here any more
       setError(skippedNote(r));
-      // a question has no "no": Dismiss skips it, as the help feed's Skip does
+      // a question has no "no": Dismiss (not Decline) skips it, as the help feed's Skip does
       await Promise.all(qs.map((id) => api("POST", "/api/feed/skip", { key: `q:${id}` })));
       drop(qs);
     } catch (e) {
@@ -77,7 +77,7 @@ export function HomeNotices() {
         </button>
       </p>
     );
-  const reqs = shown.filter((x) => x.kind === "request");
+  const reqs = shown.filter((x) => x.kind === "request"), qs = shown.filter((x) => x.kind === "question");
   return (
     <section className="card notices" aria-label="Waiting on you">
       <h3>{show === "new" ? "New since you last looked" : "Waiting on you"}</h3>
@@ -95,7 +95,7 @@ export function HomeNotices() {
                 {n.kind === "request"
                   ? <button className="big primary" disabled={busy} onClick={() => act([n], "approve")}>Allow</button>
                   : <a className="big btnlink primary" href={`#/photo/${n.photo.id}`}>Answer</a>}
-                <button className="big" disabled={busy} onClick={() => act([n], "deny")}>Dismiss</button>
+                <button className="big" disabled={busy} onClick={() => act([n], "deny")}>{n.kind === "request" ? "Decline" : "Dismiss"}</button>
               </div>
             </div>
           </div>
@@ -103,7 +103,8 @@ export function HomeNotices() {
       </div>
       <div className="row">
         {reqs.length > 1 && <button className="big" disabled={busy} onClick={() => act(reqs, "approve")}>Allow all ({reqs.length})</button>}
-        {shown.length > 1 && <button className="big" disabled={busy} onClick={() => act(shown, "deny")}>Dismiss all ({shown.length})</button>}
+        {reqs.length > 1 && <button className="big" disabled={busy} onClick={() => act(reqs, "deny")}>Decline all ({reqs.length})</button>}
+        {qs.length > 1 && <button className="big" disabled={busy} onClick={() => act(qs, "deny")}>Dismiss all questions ({qs.length})</button>}
         <button className="linkish" onClick={() => setShow(null)}>Hide</button>
       </div>
     </section>

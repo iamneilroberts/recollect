@@ -98,7 +98,7 @@ describe("user auth", () => {
   it("allow-listed email (case-insensitive) -> 200 and /api/me", async () => {
     expect((await call("/api/photos", { headers: await asUser() })).status).toBe(200);
     const me = await (await call("/api/me", { headers: await asUser("Neil@Example.com") })).json();
-    expect(me).toEqual({ email: "neil@example.com", role: "admin" });
+    expect(me).toEqual({ email: "neil@example.com", role: "admin", has_scanned: true });
   });
 });
 
