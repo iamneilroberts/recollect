@@ -199,7 +199,6 @@ export function Admin() {
     <main className="page">
       <p><a href="#/settings">← Settings</a></p>
       <h2>Admin</h2>
-      <p className="admin-note">A new person also needs to be added to the Cloudflare Access allow list (Cloudflare dashboard → Zero Trust → Access → Applications → Recollect → policy). Adding them here alone won't let them sign in.</p>
       {error && <p className="error">{error}</p>}
       {ready && (
         <>
