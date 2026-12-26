@@ -28,7 +28,7 @@ export function TodoList({ cards, admin, extra }: { cards: Card[]; admin: boolea
     <>
       {mine.length > 0 && <ul className="todos">{mine.map(row)}</ul>}
       {admin && tidy.length > 0 && (
-        <details className="more">
+        <details className="tidy">
           <summary>Admin tidying ({tidy.reduce((n, c) => n + c.count, 0)})</summary>
           <ul className="todos">{tidy.map(row)}</ul>
         </details>

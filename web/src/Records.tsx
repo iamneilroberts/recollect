@@ -84,7 +84,7 @@ export function Places() {
       {rows && used.length === 0 && <p className="empty">No places yet. They appear as photos get a place.</p>}
       <PlaceList rows={used} />
       {admin && unused.length > 0 && (
-        <details className="more">
+        <details className="tidy">
           <summary>Unused places ({unused.length})</summary>
           <PlaceList rows={unused} />
         </details>

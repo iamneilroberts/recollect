@@ -986,3 +986,8 @@ button.chip.ec:hover { background:var(--card); }
 
 /* #21: tap targets at least 44px tall on the photo sheet */
 .caption .linkish, .addrow .linkbtn, .slider .slabel button.chip { min-height:2.75rem; }
+/* #9: tiles without a date or caption are shorter; keep each at the top of its row (a button centers its content) */
+.cell.cap { align-self:start; }
+/* folded groups: Admin tidying (#4) and Unused places (#20) */
+details.tidy { margin:.75rem 0; }
+details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
