@@ -8,13 +8,16 @@ import { SlideshowButton } from "./Slideshow";
 import { Family, type FamilyData } from "./Family";
 import { Badges, tz, type Badge } from "./Kudos";
 import { Capped } from "./Capped";
-import { PeopleViews } from "./PeopleViews";
+import { NameFacesLink, PeopleViews } from "./PeopleViews";
 
 export function People() {
   const [rows, setRows] = useState<PersonRow[] | null>(null);
   const [error, setError] = useState("");
+  const [toName, setToName] = useState(0);
+  const admin = useMe()?.role === "admin";
   useEffect(() => {
     api<PersonRow[]>("GET", "/api/people").then(setRows).catch((e) => setError(`Could not load people (${e.message})`));
+    api<{ to_name: number }>("GET", "/api/face-groups/count").then((r) => setToName(r.to_name)).catch(() => {});
   }, []);
   const label = displayNames(rows ?? []);
   return (
@@ -23,9 +26,8 @@ export function People() {
       <h2>People</h2>
       <PeopleViews cur="list" />
       <p className="hint">People appear here once you name a face in a photo.</p>
-      <a className="card autolink" href="#/review/unknown">Name unknown faces in groups →</a>
-      <a className="card autolink" href="#/pets">Pets →</a>
-      <a className="card autolink" href="#/family-tree/import">Import a family tree →</a>
+      {toName > 0 && <p><NameFacesLink n={toName} /></p>}
+      {admin && <a className="card autolink" href="#/family-tree/import">Import a family tree →</a>}
       {error && <p className="error">{error}</p>}
       {rows && rows.length === 0 && <p className="empty">No one yet. Open a photo and tap a face to add someone.</p>}
       <ul className="list people">

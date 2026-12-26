@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, plural, type Crop, type PersonRow } from "./api";
 import { FaceCrop } from "./Faces";
 import { forget, NamePicker } from "./Feed";
-import { PeopleViews } from "./PeopleViews";
+import { NameFacesLink, PeopleViews } from "./PeopleViews";
 import { RecordTabs } from "./Records";
 import type { GroupTotals } from "./Unknown";
 
@@ -67,7 +67,7 @@ export function Wall() {
       {error && <p className="error">{error}</p>}
       {note && <p className="note">{note}</p>}
       <div className="row walltools">
-        <span className="sub">{plural(named.length, "person", "people")} · {plural(toName, "face")} to name</span>
+        <span className="sub">{plural(named.length, "person", "people")}{toName > 0 && <> · <NameFacesLink n={toName} /></>}</span>
         <label className="check"><input type="checkbox" checked={unnamed} onChange={(e) => setUnnamed(e.target.checked)} /> Show unnamed faces</label>
       </div>
       {people && tiles.length === 0 && <p className="empty">No faces yet. Open a photo and tap a face to name someone.</p>}

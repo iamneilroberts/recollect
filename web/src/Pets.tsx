@@ -34,8 +34,7 @@ export function PetsList() {
   }
   return (
     <main className="page">
-      <RecordTabs cur="people" />
-      <p><a href="#/people">← People</a></p>
+      <RecordTabs cur="pets" />
       <h2>Pets</h2>
       {error && <p className="error">{error}</p>}
       {pets && pets.length === 0 && <p className="empty">No pets yet.</p>}

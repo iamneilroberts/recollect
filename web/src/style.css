@@ -1009,3 +1009,7 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
 .composer textarea { box-sizing:border-box; margin-top:.5rem; }
 .pmore { display:block; width:100%; margin:.75rem 0; }
 @media (max-width:699px) { .stagetools .tool.dl { display:none; } }
+/* #25: the feed's toast and badge sit at the bottom, off the face; the toast lets taps through to Skip under it */
+.ftoast, .fbadge { top:auto; bottom:calc(.75rem + env(safe-area-inset-bottom)); }
+.ftoast { pointer-events:none; }
+@media (min-width:700px) and (pointer:fine) { .ftoast, .fbadge { bottom:4.5rem; } }
