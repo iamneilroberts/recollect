@@ -1006,6 +1006,10 @@ details.tidy > summary { cursor:pointer; font-weight:600; padding:.7rem 0; }
 .composer textarea { box-sizing:border-box; margin-top:.5rem; }
 .pmore { display:block; width:100%; margin:.75rem 0; }
 @media (max-width:699px) { .stagetools .tool.dl { display:none; } }
+/* #15: a photo's suggestions as one card; #23: the batch page's tabs */
+.change blockquote.ntext { margin:.3rem 0 .4rem; }
+.change .cfield + .cfield { margin-top:.4rem; padding-top:.4rem; border-top:1px solid var(--line); }
+.changes + .big { width:100%; margin-top:.5rem; }
 /* #25: the feed's toast sits at the bottom, off the face, and lets taps through; a saved answer pulses the "N today" pill
    (badges earned in a round show on the end card) */
 .ftoast { top:auto; bottom:calc(.75rem + env(safe-area-inset-bottom)); pointer-events:none; }

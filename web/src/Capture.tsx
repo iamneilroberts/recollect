@@ -205,7 +205,7 @@ export function Capture({ id }: { id: string }) {
   const g = GUIDE;
   return (
     <main className="page capture">
-      <p><a href={`#/batches/${id}`}>← {batch?.title ?? "Back to the batch"}</a></p>
+      <p><a href={`#/batches/${id}?tab=scan`}>← {batch?.title ?? "Back to the batch"}</a></p>
       {error && <p className="error">{error}</p>}
       {!shot && <MediaSelect value={media} onChange={changeMedia} note="Applies to photos added from now on." />}
       {film && !shot && <p className="hint">Lay the negative or slide on a bright, even light (a tablet or laptop showing a blank white page works) and turn the room light off.</p>}

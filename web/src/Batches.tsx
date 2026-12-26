@@ -27,7 +27,7 @@ export function Batches() {
     try {
       const b = await api<{ id: string }>("POST", "/api/batches", { title: title.trim(), context, physical_source: source.trim() || null, media });
       refreshMe();
-      location.hash = `#/batches/${b.id}`;
+      location.hash = `#/batches/${b.id}?tab=scan`;
     } catch (err) {
       setError(`Could not create the batch (${(err as Error).message})`);
       setBusy(false);

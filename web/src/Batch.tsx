@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, imgUrl, recheck, setPhotoList, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
+import { api, imgUrl, recheck, setPhotoList, useHash, usePoll, type Batch as B, type BatchPhoto, type Priors } from "./api";
 import { RedoCopies } from "./RedoCopies";
 import { dateText, TileBody } from "./Details";
 import { NoteLine, SelectTools, useSelection, type Note } from "./Move";
@@ -15,6 +15,8 @@ import { BatchGoals } from "./Goals";
 
 const emptyPriors: Priors = { people: [], place: null, date_earliest: null, date_latest: null, event: null };
 const nn = (s: string) => (s.trim() === "" ? null : s.trim());
+type Tab = "photos" | "scan" | "about";
+const TABS: [Tab, string][] = [["photos", "Photos"], ["scan", "Scan"], ["about", "About"]];
 
 export function Batch({ id }: { id: string }) {
   const [batch, setBatch] = useState<B | null>(null);
@@ -31,8 +33,16 @@ export function Batch({ id }: { id: string }) {
   const [msg, setMsg] = useState("");
   const sel = useSelection();
   const [note, setNote] = useState<Note>("");
-  const [editAbout, setEditAbout] = useState(false);
   const scanner = useScanner();
+  // #23: the tab is in the URL (?tab=scan); without one, the page opens on Scan while scanning is on, else on Photos
+  const asked = new URLSearchParams(useHash().split("?")[1] ?? "").get("tab") as Tab | null;
+  const [first, setFirst] = useState<Tab | null>(null);
+
+  // write the opening tab into the URL once, so a reload keeps it (Unsorted has no tabs)
+  useEffect(() => {
+    if (first && !asked && id !== "unsorted") history.replaceState(null, "", `#/batches/${id}?tab=${first}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [first]);
 
   const fail = (what: string) => (e: Error) => setError(`${what} (${e.message})`);
 
@@ -42,6 +52,7 @@ export function Batch({ id }: { id: string }) {
         const b = await api<B>("GET", `/api/batches/${id}`);
         setBatch(b);
         setError("");
+        setFirst((t) => t ?? (b.active ? "scan" : "photos"));
         if (force) {
           setTitle(b.title);
           setContext(b.context);
@@ -155,8 +166,9 @@ export function Batch({ id }: { id: string }) {
 
   if (!batch) return <main className="page">{error ? <p className="error">{error}</p> : <p className="empty">Loading…</p>}</main>;
   const isUnsorted = batch.id === "unsorted";
-  // while scanning, the About and "What we know" forms fold into one line
-  const folded = batch.active && !editAbout;
+  // Unsorted has no scanning and no About, so it shows its photos without tabs
+  const tab: Tab = isUnsorted ? "photos" : asked && TABS.some(([k]) => k === asked) ? asked : first ?? "photos";
+  const tabHref = (t: Tab) => `#/batches/${batch.id}?tab=${t}`;
   const pl = batch.priors?.place;
   const known = [
     [pl?.city || pl?.name, pl?.state].filter(Boolean).join(", "),
@@ -175,39 +187,36 @@ export function Batch({ id }: { id: string }) {
       <p><a href={`#/voice?batch=${batch.id}`}>Review by voice →</a></p>
 
       {!isUnsorted && (
-        <section className={"card scanbar" + (batch.active ? " on" : "")}>
-          {batch.active ? (
-            <>
-              <p>
-                <span className="dot" /> <strong>Scanning is on.</strong> New scans go into this batch.
-              </p>
-              <button className="big" onClick={() => toggle(false)}>
-                Stop scanning
-              </button>
-            </>
-          ) : (
-            <>
-              <p>Scanning is off for this batch. Press the button, then scan your prints.</p>
-              <button className="big primary" onClick={() => toggle(true)}>
-                Start scanning
-              </button>
-            </>
-          )}
-          <ScannerPanel view={scanner.view} reload={scanner.reload} />
-        </section>
+        <nav className="seg" aria-label="Batch">
+          {TABS.map(([k, label]) => (
+            <a key={k} href={tabHref(k)} className={k === tab ? "on" : ""} aria-current={k === tab ? "page" : undefined}>{label}</a>
+          ))}
+        </nav>
       )}
+      {isUnsorted && <BatchGoals batchId={batch.id} />}
 
-      {!isUnsorted && <ScanIntoToggle batchId={batch.id} />}
-      {!isUnsorted && <UploadBox batchId={batch.id} onAdded={loadPhotos} />}
-      {!isUnsorted && (
-        <p><a className="big btnlink" href={`#/batches/${batch.id}/capture`}>Take photos of prints with this phone's camera</a></p>
-      )}
-
-      <BatchGoals batchId={batch.id} />
-
-      {(batch.active || photos.length > 0) && (
-        <section>
-          <h3>Photos in this batch</h3>
+      {tab === "scan" && (
+        <>
+          <section className={"card scanbar" + (batch.active ? " on" : "")}>
+            {batch.active ? (
+              <>
+                <p>
+                  <span className="dot" /> <strong>Scanning is on.</strong> New scans go into this batch.
+                </p>
+                <button className="big" onClick={() => toggle(false)}>
+                  Stop scanning
+                </button>
+              </>
+            ) : (
+              <>
+                <p>Scanning is off for this batch. Press the button, then scan your prints.</p>
+                <button className="big primary" onClick={() => toggle(true)}>
+                  Start scanning
+                </button>
+              </>
+            )}
+            <ScannerPanel view={scanner.view} reload={scanner.reload} />
+          </section>
           {newest && batch.active && (
             <div className="card actions">
               <p className="sub">Latest scan</p>
@@ -260,6 +269,22 @@ export function Batch({ id }: { id: string }) {
               </button>
             </p>
           )}
+          {batch.active && (
+            <section className="card">
+              <p className="topline">
+                {parsing ? "Reading your description…" : known || "Nothing about this batch yet."}{" "}
+                <a href={tabHref("about")}>Edit</a>
+              </p>
+            </section>
+          )}
+          <ScanIntoToggle batchId={batch.id} />
+          <UploadBox batchId={batch.id} onAdded={loadPhotos} />
+          <p><a className="big btnlink" href={`#/batches/${batch.id}/capture`}>Take photos of prints with this phone's camera</a></p>
+        </>
+      )}
+
+      {tab === "photos" && (
+        <section>
           <SelectTools
             sel={sel}
             photos={shown}
@@ -303,22 +328,14 @@ export function Batch({ id }: { id: string }) {
               ),
             )}
           </div>
-          {shown.length === 0 && <p className="empty">No scans yet.</p>}
+          {shown.length === 0 && <p className="empty">No scans yet.{!isUnsorted && <> <a href={tabHref("scan")}>Scan or upload some</a></>}</p>}
         </section>
       )}
 
-      {!isUnsorted && <RememberBox target_type="batch" target_id={batch.id} name="these photos" onApplied={() => { load(true); loadPhotos(); }} />}
-
-      {!isUnsorted && folded && (
-        <section className="card">
-          <p className="topline">
-            {parsing ? "Reading your description…" : known || "Nothing about this batch yet."}{" "}
-            <button className="linkish" onClick={() => setEditAbout(true)}>Edit</button>
-          </p>
-        </section>
-      )}
-      {!isUnsorted && !folded && (
-        <>
+      {!isUnsorted && (
+        <div hidden={tab !== "about"}>
+          <BatchGoals batchId={batch.id} />
+          <RememberBox target_type="batch" target_id={batch.id} name="these photos" onApplied={() => { load(true); loadPhotos(); }} />
           <section className="card">
             <h3>About this batch</h3>
             <label>
@@ -424,7 +441,7 @@ export function Batch({ id }: { id: string }) {
               </>
             )}
           </section>
-        </>
+        </div>
       )}
     </main>
   );
