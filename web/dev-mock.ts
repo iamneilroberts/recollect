@@ -43,7 +43,7 @@ export function mockApi(): Plugin {
   };
   const basis = (year: number, age: number | null) => ({ sample_face_id: "f1", sample_year: year, age_then: age, similarity: 0.6 });
   people.push({ id: "kat", display_name: "Kat", full_name: "Kat Rollins", nicknames: ["Katty"], relation_to_me: "wife", birth_year: 1968, death_year: null, notes: "She grew up on Lake Morton" });
-  people.push({ id: "sal", display_name: "Sal", full_name: null, nicknames: [], relation_to_me: "son", birth_year: 1992, death_year: null, notes: null });
+  people.push({ id: "sal", display_name: "Sal", full_name: null, nicknames: [], relation_to_me: "son", birth_year: 1992, death_year: null, notes: null, steward_email: "neil@example.com" });
   people.push({ id: "ruby", display_name: "Ruby", full_name: null, nicknames: [], relation_to_me: "grandmother", birth_year: 1931, death_year: null, notes: null, egress_pref: "never" });
   people.push({ id: "otto", display_name: "Otto", full_name: null, nicknames: [], relation_to_me: "self", birth_year: 1966, death_year: null, notes: null });
   people.push({ id: "nell", display_name: "Nell", full_name: null, nicknames: [], relation_to_me: "Daughter", birth_year: 1995, death_year: null, notes: null });
@@ -431,6 +431,7 @@ export function mockApi(): Plugin {
   };
   // a request waiting since earlier (Milo shared a link with his photo in it)
   egress("p6", { share_id: null, purpose: "share", by: "milo@example.com" });
+  egress("p3", { share_id: null, purpose: "download", by: "kat@example.com" });
 
   // ---- lane Q: visitors' comments on a shared link, and the facts read from them ----
   type Vc = { id: string; share_id: string; photo_id: string | null; name: string; text: string; status: string; created_at: number; removed: string | null; removed_by?: string; people: { name: string; relation: string | null; person_id: string | null; person_name: string | null }[] };
@@ -865,6 +866,7 @@ export function mockApi(): Plugin {
     { id: "q2", photo_id: "p4", text: "Was this the year we went to the lake?", asked_by: "milo@example.com", ask_to: null, status: "open", answer: null, answered_by: null, created_at: Date.now() - 7200_000, answered_at: null },
   ];
   const skips = new Map<string, number>();
+  let homeSeen = 0; // Home's notices: the newest one shown (settings 'home_seen:<email>' on the server)
   let badgeSeen = false; // kudos: my "first face" badge is new until the feed shows it
   const helpLog: { email: string; kind: string; n: number; at: number }[] = [
     { email: ME, kind: "face", n: 3, at: Date.now() - 86_400_000 }, { email: "kat@example.com", kind: "date", n: 9, at: Date.now() - 2 * 3600_000 },
@@ -1367,6 +1369,19 @@ export function mockApi(): Plugin {
         }
         if (path === "/api/requests" && m === "GET")
           return send({ requests: openRequests().map((q) => ({ id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), person: { id: q.person_id, name: pname(q.person_id) }, purpose: q.purpose, share_title: q.share_id ? shareTitle(shares.find((s) => s.id === q.share_id)!) : null, requested_by: q.requested_by, created_at: q.created_at })) });
+        if (path === "/api/requests/bulk" && m === "POST") {
+          const done: string[] = [], skipped: { id: string; error: string }[] = [];
+          for (const id of body.ids) {
+            const q = requests.find((x) => x.id === id);
+            if (!q) { skipped.push({ id, error: "not found" }); continue; }
+            if (q.status !== "pending") { skipped.push({ id, error: "already decided" }); continue; }
+            if (body.decision === "approve" && !openRequests().includes(q)) { skipped.push({ id, error: "no longer waiting" }); continue; }
+            q.status = body.decision === "approve" ? "approved" : "denied";
+            overrides.set(`${q.photo_id}|${q.person_id}`, body.decision === "approve" ? "allow" : "deny");
+            done.push(id);
+          }
+          return send({ done, skipped });
+        }
         if ((r = path.match(/^\/api\/requests\/(\w+)$/)) && m === "POST") {
           const q = requests.find((x) => x.id === r![1] && x.status === "pending");
           if (!q) return send({ error: "not found" }, 404);
@@ -1565,6 +1580,15 @@ export function mockApi(): Plugin {
             }
             return [...out.values()];
           };
+          if (path === "/api/home/notices" && m === "GET") {
+            const items = [
+              // an admin's own and stewarded requests only, as on the server
+              ...openRequests().filter((q) => q.person_id === myPerson || people.find((x) => x.id === q.person_id)?.steward_email === ME).map((q) => ({ kind: "request", id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), person: { id: q.person_id, name: pname(q.person_id) }, purpose: q.purpose, share_title: q.share_id ? shareTitle(shares.find((s) => s.id === q.share_id)!) : null, requested_by: q.requested_by, from: accName(q.requested_by), created_at: q.created_at })),
+              ...questions.filter((q) => forMe(q) && !((skips.get(`q:${q.id}`) ?? 0) > Date.now())).map((q) => ({ kind: "question", id: q.id, photo: img(photos.find((p) => p.id === q.photo_id)!), text: q.text, from: accName(q.asked_by), created_at: q.created_at })),
+            ].sort((a, b) => b.created_at - a.created_at).map((x) => ({ ...x, new: x.created_at > homeSeen }));
+            return send({ seen: homeSeen, items });
+          }
+          if (path === "/api/home/notices/seen" && m === "POST") { homeSeen = Math.max(homeSeen, Math.min(body.at, Date.now())); return send({ ok: true }); }
           if (path === "/api/attention") {
             const dup = hygiene();
             const n = {

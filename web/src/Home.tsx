@@ -7,6 +7,7 @@ import { FeedbackLink } from "./Feedback";
 import { FamilyWeek, tz, type Kudos } from "./Kudos";
 import { HomeGoals } from "./Goals";
 import { YearCard } from "./Year";
+import { HomeNotices } from "./Notices";
 
 type Named = { id: string; name: string; photos: number };
 type HomeData = {
@@ -88,6 +89,8 @@ export function Home() {
           </p>
         )}
       </section>
+
+      <HomeNotices />
 
       <h3>Waiting for you</h3>
       {cards && cards.length === 0 && <p className="sub">All done. Thank you!</p>}

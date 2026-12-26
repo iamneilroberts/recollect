@@ -46,6 +46,15 @@ export const questionsFor = async (db: D1Database, email: string, since = 0) =>
   (await db.prepare(`SELECT COUNT(*) AS n FROM questions q JOIN photos p ON p.id = q.photo_id WHERE ${FOR_ME} AND q.created_at > ?2 AND ${VISIBLE}`)
     .bind(email, since).first<{ n: number }>())?.n ?? 0;
 
+/** The family questions waiting on this person, minus the ones they skipped lately ("q:<id>"): Home's notices. */
+export const questionList = async (db: D1Database, email: string) =>
+  (await db.prepare(
+    `SELECT q.id, q.photo_id, q.text, q.created_at, p.copies_v, p.rotation, COALESCE(pe.display_name, q.asked_by) AS asker
+     FROM questions q JOIN photos p ON p.id = q.photo_id LEFT JOIN users u ON u.email = q.asked_by LEFT JOIN people pe ON pe.id = u.person_id
+     WHERE ${FOR_ME} AND ${VISIBLE} AND NOT EXISTS (SELECT 1 FROM feed_skips s WHERE s.email = ?1 AND s.key = 'q:' || q.id AND s.until > ?2)
+     ORDER BY q.created_at DESC, q.id LIMIT 200`,
+  ).bind(email, Date.now()).all<any>()).results;
+
 export const helpApi = new Hono<HEnv>();
 
 // ---- Home: what needs attention ----

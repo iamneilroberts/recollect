@@ -971,3 +971,10 @@ button.chip.ec:hover { background:var(--card); }
 .yearpage section { margin-top:1rem; }
 .yearpage a.chip { gap:.35rem; }
 .yearpage a.chip .n { color:var(--muted); font-size:.8rem; }
+
+/* Home's notices (Notices.tsx) and picking requests in bulk (Sharing.tsx) */
+.notices h3 { margin-top:0; }
+.notices > .row { flex-wrap:wrap; align-items:center; }
+.notices-line { margin:.75rem 0 0; }
+.change > input[type="checkbox"] { flex:none; width:1.4rem; height:1.4rem; margin:0; align-self:center; }
+.notices a.btnlink { display:inline-flex; align-items:center; justify-content:center; text-align:center; }
