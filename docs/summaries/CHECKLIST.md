@@ -44,3 +44,10 @@ _Updated: 2026-12-23 — waves 1–3 mostly live; 2026-12-23 00:00 — main; wav
 - [x] Review each lane (opus), merge --no-ff, D1 backup + dry-run + apply, deploy, push
 - [x] History rewrite (Neil: yes): 3 terms replaced in 67 commits, tree unchanged, force-pushed main dfe206f; backup bundle /media/storage/recollect/recollect-pre-rewrite-2026-12-25.bundle
 - [x] Lane accept-credit (migration 0033): reviewed, fixed (accept-all = 1 item, no double count, PATCH hardened), merged 4c00e67, Worker 3bf46fee
+
+## Photo interfaces (2026-12-25)
+- [x] Explore facet cloud (#/explore): reviewed, fixed (FLIP after scroll, stale results), merged 728e21e
+- [x] Wall of faces (#/wall): reviewed, fixed (stale draft, skipped/409, Escape), merged f3c672b
+- [x] Connections (#/connections): reviewed, fixed (default centre, keyboard, zoom, Back, CSS leak), merged 9487c53
+- [x] Deployed Worker c586f006 (no migrations); filed #38–#42 for Lifelines, Similarity map, Map slider, This year, Then-and-now
+- [ ] Neil: try all three on a phone
