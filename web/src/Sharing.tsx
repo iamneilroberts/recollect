@@ -3,6 +3,8 @@ import { api, day, imgUrl, setPhotoList, type EgressPerson, type EgressRequest, 
 import { decideMany, okToAllow, skippedNote } from "./Notices";
 
 const PREF: Record<Pref, string> = { allow: "Allow", ask: "Ask me", never: "Never" };
+/** #14: the current choice in plain words, for the one-line summary on a person's page. */
+const SAID: Record<Pref, string> = { allow: "Can be shared", ask: "Ask me first", never: "Never shared" };
 const STATE = { allowed: "Can be shared", pending: "Waiting for an OK", blocked: "Won't be shared" } as const;
 const said = (p: EgressPerson) =>
   p.override === "allow" ? "said yes for this photo" : p.override === "deny" ? "said no for this photo"
@@ -76,6 +78,7 @@ export function PersonSharing({ id, name, p, admin, onSaved }: { id: string; nam
   const [steward, setSteward] = useState(p.steward_email ?? "");
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
+  const [open, setOpen] = useState(false); // #14: one line until "Change"
   if (!p.can_edit_egress) return null;
 
   const save = async (body: object, done: string) => {
@@ -89,6 +92,11 @@ export function PersonSharing({ id, name, p, admin, onSaved }: { id: string; nam
     }
   };
   const isDefault = p.egress_pref == null;
+  if (!open) return (
+    <p>
+      <strong>Sharing:</strong> {p.effective_pref ? SAID[p.effective_pref] : "Not set"}{isDefault ? " (default)" : ""} · <button className="linkish" onClick={() => setOpen(true)} aria-label={`Change sharing for ${name}`}>Change</button>
+    </p>
+  );
   return (
     <section className="card">
       <h3>Sharing</h3>
@@ -109,6 +117,7 @@ export function PersonSharing({ id, name, p, admin, onSaved }: { id: string; nam
       )}
       {msg && <p className="hint">{msg}</p>}
       {error && <p className="error">{error}</p>}
+      <p><button className="big" onClick={() => { setOpen(false); setMsg(""); }}>Done</button></p>
     </section>
   );
 }

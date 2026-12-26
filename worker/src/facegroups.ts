@@ -6,7 +6,7 @@ import type { HEnv } from "./batches";
 import { insertPerson, queueMatchFocus, recountOfFaces, validatePerson } from "./faces";
 import { markStale } from "./shown";
 import { newId } from "./ulid";
-import { isSensitive, notHidden } from "./visibility";
+import { FACES_TO_NAME, isSensitive, notHidden } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const MAX_GROUPED = 50000;
@@ -84,11 +84,11 @@ const LIVE = `SELECT g.group_id, f.id AS face_id, f.photo_id, p.copies_v, p.rota
   FROM face_groups g JOIN faces f ON f.id = g.face_id JOIN photos p ON p.id = f.photo_id
   WHERE f.status = 'unknown' AND ${SHOWN}`;
 
-/** Groups with 2 or more faces still unknown, how many faces they hold, and how many faces are left to name in all (as Review counts them). */
+/** Groups with 2 or more faces still unknown, how many faces they hold, and how many faces are left to name in all (FACES_TO_NAME, the count every page shows). */
 const totals = (db: D1Database) => db.prepare(
   `WITH sized AS (SELECT group_id, COUNT(*) AS n FROM (${LIVE}) GROUP BY group_id HAVING n >= 2)
    SELECT COUNT(*) AS groups, COALESCE(SUM(n), 0) AS grouped_faces,
-          (SELECT COALESCE(SUM(unidentified_count), 0) FROM photos p WHERE ${SHOWN}) AS to_name
+          ${FACES_TO_NAME} AS to_name
    FROM sized`,
 ).first<{ groups: number; grouped_faces: number; to_name: number }>();
 

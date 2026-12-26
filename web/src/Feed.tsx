@@ -126,13 +126,13 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
         <div className="ftitle">
           <strong>{TITLE[kind] ?? "Help out"}</strong>
           <span className="sub">
-            {pos > 0 && <span className="fpos">{pos} / {cards!.length} · </span>}
+            {pos > 0 && <span className="fpos">{pos} of {cards!.length} in this round · </span>}
             {session ? `${plural(session, "answer")} this visit` : NEXT}
             {stats && stats.streak > 1 ? ` · ${stats.streak} days in a row` : ""}
           </span>
           <span className="sub keyhint">Keys: Y yes · N no · S skip · J/K next/back · / type a name, Enter saves it · Esc close</span>
         </div>
-        {pos > 0 && <span className="fprog"><b>{pos} / {cards!.length}</b><span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span></span>}
+        {pos > 0 && <span className="fprog"><b>{pos} of {cards!.length} in this round</b><span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span></span>}
         {stats && stats.today.total > 0 && <span className="ftoday"><b>{stats.today.total}</b> today</span>}
       </div>
       {pos > 0 && <span className="ftrack" aria-hidden="true"><span style={{ width: `${(pos / cards!.length) * 100}%` }} /></span>}
