@@ -1,6 +1,6 @@
 // #14 timeline and map. The map draws only the family's own places as dots (SVG, no map tiles), so no map
 // company learns which places the family has; positions are typed in by a person, never looked up.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, imgUrl, placeName, plural, setPhotoList, type ImgInfo, type ListMeta } from "./api";
 import { TileBody } from "./Details";
 import { Blur } from "./Sensitive";
@@ -82,24 +82,29 @@ export function PlaceMap() {
   const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const num = (k: string) => (/^\d{4}$/.test(q.get(k) ?? "") ? Number(q.get(k)) : null);
   const [span, setSpan] = useState<{ min: number; max: number } | null>(null);
-  const [from, setFrom] = useState<number | null>(num("from"));
-  const [to, setTo] = useState<number | null>(num("to"));
+  const [a0, b0] = [num("from"), num("to")];
+  const swap = a0 !== null && b0 !== null && a0 > b0;
+  const [from, setFrom] = useState<number | null>(swap ? b0 : a0);
+  const [to, setTo] = useState<number | null>(swap ? a0 : b0);
   const [who, setWho] = useState(q.get("person") ?? "");
-  const [people, setPeople] = useState<{ id: string; display_name: string }[]>([]);
+  const [people, setPeople] = useState<{ id: string; display_name: string; confirmed_count?: number }[]>([]);
   const lo = Math.max(span?.min ?? 0, from ?? 0), hi = Math.min(span?.max ?? 9999, to ?? 9999);
-  const filtered = !!who || (!!span && (lo > span.min || hi < span.max));
+  const yearsOn = !!span && (lo > span.min || hi < span.max);
+  const filtered = !!who || yearsOn;
+  const latest = useRef(0);
   const load = () => {
     const p = new URLSearchParams();
-    if (from !== null && (!span || lo > span.min)) p.set("from", String(lo));
-    if (to !== null && (!span || hi < span.max)) p.set("to", String(hi));
+    if (from !== null && (!span || from > span.min)) p.set("from", String(from));
+    if (to !== null && (!span || to < span.max)) p.set("to", String(to));
     if (who) p.set("person", who);
     const s = p.toString();
     history.replaceState(null, "", `#/map${s ? `?${s}` : ""}`);
+    const mine = ++latest.current; // a slower, older response must not overwrite a newer one
     return api<{ places: MapPlace[]; years: { min: number; max: number } | null }>("GET", `/api/map${s ? `?${s}` : ""}`)
-      .then((r) => { setPlaces(r.places); setSpan(r.years); }).catch((e) => setError(`Could not load the map (${e.message})`));
+      .then((r) => { if (mine === latest.current) { setPlaces(r.places); setSpan(r.years); } }).catch((e) => { if (mine === latest.current) setError(`Could not load the map (${e.message})`); });
   };
-  useEffect(() => { api<{ id: string; display_name: string }[]>("GET", "/api/people").then(setPeople).catch(() => {}); }, []);
-  useEffect(() => { load(); }, [lo, hi, who]);
+  useEffect(() => { api<{ id: string; display_name: string; confirmed_count?: number }[]>("GET", "/api/people").then(setPeople).catch(() => {}); }, []);
+  useEffect(() => { const t = setTimeout(load, 150); return () => clearTimeout(t); }, [from, to, who]);
 
   async function save(id: string, clear = false) {
     const p = clear ? { lat: null, lon: null } : parsePos(pos);
@@ -155,22 +160,22 @@ export function PlaceMap() {
               })}
             </svg>
           ) : <p className="empty">No places on the map yet. Give a place a position below.</p>}
-          {span && (
-            <div className="mapfilter">
+          <div className="mapfilter">
+            {span && <>
               <label>From {lo}<input type="range" min={span.min} max={span.max} value={lo} onChange={(e) => { const v = Number(e.target.value); setFrom(v); if (v > hi) setTo(v); }} /></label>
               <label>To {hi}<input type="range" min={span.min} max={span.max} value={hi} onChange={(e) => { const v = Number(e.target.value); setTo(v); if (v < lo) setFrom(v); }} /></label>
+            </>}
               <select aria-label="Person" value={who} onChange={(e) => setWho(e.target.value)}>
                 <option value="">Everyone</option>
-                {people.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
-              </select>
-            </div>
-          )}
+                {people.filter((p) => (p.confirmed_count ?? 1) > 0 || p.id === who).map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+            </select>
+          </div>
           <p className="hint">Positions are typed in here, never looked up, so family addresses don't go to a map company. In a maps app, press and hold the spot and copy its two numbers.</p>
           {picked && (
             <div className="card">
               <strong><a href={`#/places/${picked.id}`}>{placeName(picked)}</a></strong>
               <p className="sub">{plural(picked.photo_count, "photo")}</p>
-              {filtered && picked.photo_count > 0 && <p className="sub"><a href={`#/explore?place=${picked.id}${who ? `&person=${who}` : ""}`}>See them in Explore</a></p>}
+              {filtered && picked.photo_count > 0 && (!yearsOn || Math.floor(lo / 10) === Math.floor(hi / 10)) && <p className="sub"><a href={`#/explore?place=${picked.id}${who ? `&person=${who}` : ""}${yearsOn ? `&decade=${Math.floor(lo / 10) * 10}` : ""}`}>See them in Explore</a></p>}
               {picked.cover && <a href={`#/places/${picked.id}`}><Blur on={!!picked.cover.sensitive} box><img className="mapcover" src={imgUrl("thumb", picked.cover)} alt="" style={{ transform: `rotate(${picked.cover.rotation}deg)` }} /></Blur></a>}
               {editor(picked)}
             </div>

@@ -252,10 +252,10 @@ describe("#40 map slider and person filter", () => {
     const counts = (r: any) => Object.fromEntries(r.places.map((p: any) => [p.name, p.photo_count]));
     const all = await getJ("/api/map");
     expect(counts(all)).toEqual({ Home: 3, Lake: 1 });
-    expect(all.years).toEqual({ min: 1972, max: 1995 });
+    expect(all.years).toEqual({ min: 1972, max: 1995 }); // only photos linked to a place
     expect(counts(await getJ("/api/map?from=1990&to=1999"))).toEqual({ Home: 1 }); // b's range overlaps; undated left out
     expect(counts(await getJ(`/api/map?person=${ella}&from=1970&to=1979`))).toEqual({ Home: 1 }); // c is only suggested
-    expect((await get("/api/map?person=nope")).status).toBe(400);
+    expect(counts(await getJ("/api/map?person=nope"))).toEqual({ Home: 3, Lake: 1 }); // a malformed id is ignored
   });
 });
 

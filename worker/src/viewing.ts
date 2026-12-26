@@ -113,18 +113,25 @@ viewingApi.get("/map", async (c) => {
   const yr = (v: string | undefined) => (v && /^\d{4}$/.test(v) ? Number(v) : null);
   const from = yr(c.req.query("from")), to = yr(c.req.query("to"));
   const person = c.req.query("person") ?? null;
-  if (person && !ID_RE.test(person)) return c.json({ error: "bad filter" }, 400);
+  const who = person && ID_RE.test(person) ? person : null; // a malformed id is ignored
   const [{ results }, links, listed] = await Promise.all([
     db.prepare("SELECT id, name, city, state, country, lat, lon FROM places ORDER BY name IS NULL, name COLLATE NOCASE, city COLLATE NOCASE, id").all<any>(),
     shownLinks(db, "place"),
     db.prepare(`SELECT p.id FROM photos p WHERE ${FRONT}`).all<{ id: string }>(),
   ]);
   const yrs = await photoYears(db, listed.results.map((r) => r.id));
-  const span = [...yrs.values()].filter((y) => y.year_lo !== null && y.year_hi !== null) as { year_lo: number; year_hi: number }[];
-  const years = span.length ? { min: Math.min(...span.map((y) => y.year_lo)), max: Math.max(...span.map((y) => y.year_hi)) } : null;
+  // the slider spans only photos linked to a place, so it never reaches years the map can't show
+  let min = Infinity, max = -Infinity;
+  for (const ids of links.values()) for (const id of ids) {
+    const y = yrs.get(id);
+    if (y?.year_lo == null || y.year_hi == null) continue;
+    if (y.year_lo < min) min = y.year_lo;
+    if (y.year_hi > max) max = y.year_hi;
+  }
+  const years = min <= max ? { min, max } : null;
   let keep: Set<string> | null = null;
-  if (from !== null || to !== null || person) {
-    const seen = person ? new Set((await db.prepare(`SELECT DISTINCT f.photo_id FROM faces f JOIN photos p ON p.id = f.photo_id WHERE f.person_id = ? AND f.status = 'confirmed' AND ${FRONT}`).bind(person).all<{ photo_id: string }>()).results.map((r) => r.photo_id)) : null;
+  if (from !== null || to !== null || who) {
+    const seen = who ? new Set((await db.prepare(`SELECT DISTINCT f.photo_id FROM faces f JOIN photos p ON p.id = f.photo_id WHERE f.person_id = ? AND f.status = 'confirmed' AND ${FRONT}`).bind(who).all<{ photo_id: string }>()).results.map((r) => r.photo_id)) : null;
     keep = new Set(listed.results.map((r) => r.id).filter((id) => {
       if (seen && !seen.has(id)) return false;
       if (from === null && to === null) return true;
