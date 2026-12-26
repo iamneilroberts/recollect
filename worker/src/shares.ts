@@ -145,45 +145,65 @@ egressApi.put("/photos/:id/egress", async (c) => {
   return c.json(await photoEgress(db, id, email, c.get("role")));
 });
 
-egressApi.get("/requests", async (c) => {
-  const db = c.env.DB;
-  const rows = await myRequests(db, c.get("email"), c.get("role"));
+/** The requests this user can decide, as GET /api/requests lists them (Home's notices reuse it). */
+export async function requestList(db: D1Database, email: string, role: string) {
+  const rows = await myRequests(db, email, role);
   const titles = new Map<string, string | null>();
   for (const sid of new Set(rows.map((r) => r.share_id).filter(Boolean))) {
     const s = await db.prepare("SELECT target_type, target_id FROM shares WHERE id = ?").bind(sid).first<any>();
     titles.set(sid, s ? await targetTitle(db, s.target_type, s.target_id) : null);
   }
-  return c.json({
-    requests: rows.map((r) => ({
-      id: r.id, photo: { id: r.photo_id, copies_v: r.copies_v, rotation: r.rotation }, person: { id: r.person_id, name: r.name },
-      purpose: r.purpose, share_title: r.share_id ? titles.get(r.share_id) ?? null : null, requested_by: r.requested_by, created_at: r.created_at,
-    })),
-  });
-});
+  return rows.map((r) => ({
+    id: r.id as string, photo: { id: r.photo_id as string, copies_v: r.copies_v, rotation: r.rotation }, person: { id: r.person_id as string, name: r.name as string },
+    purpose: r.purpose as string, share_title: r.share_id ? titles.get(r.share_id) ?? null : null, requested_by: r.requested_by as string, created_at: r.created_at as number,
+  }));
+}
 
-egressApi.post("/requests/:id", async (c) => {
-  const id = c.req.param("id");
-  const db = c.env.DB;
-  const b: any = await c.req.json().catch(() => null);
-  if (!b || !["approve", "deny"].includes(b.decision)) return c.json({ error: "invalid body" }, 400);
+egressApi.get("/requests", async (c) => c.json({ requests: await requestList(c.env.DB, c.get("email"), c.get("role")) }));
+
+type Verdict = { ok: true } | { error: string; status: 403 | 404 | 409 };
+
+/** One decision on one request, with the checks POST /api/requests/:id makes. The bulk route loops over this. */
+async function decideRequest(db: D1Database, id: string, decision: "approve" | "deny", email: string, role: string): Promise<Verdict> {
   const r = ID_RE.test(id) ? await db.prepare("SELECT id, photo_id, person_id, status FROM egress_requests WHERE id = ?").bind(id).first<any>() : null;
-  if (!r) return c.json({ error: "not found" }, 404);
-  const email = c.get("email");
-  if (!(await canDecide(db, r.person_id, email, c.get("role")))) return c.json({ error: "forbidden" }, 403);
-  if (r.status !== "pending") return c.json({ error: "already decided" }, 409);
+  if (!r) return { error: "not found", status: 404 };
+  if (!(await canDecide(db, r.person_id, email, role))) return { error: "forbidden", status: 403 };
+  if (r.status !== "pending") return { error: "already decided", status: 409 };
   const now = Date.now();
-  const decision = b.decision === "approve" ? "allow" : "deny";
+  const override = decision === "approve" ? "allow" : "deny";
   // one transaction, both writes guarded on the request still pending, so of two racing deciders only one wins
   const [, upd] = await db.batch([
     db.prepare(
       `INSERT INTO egress_overrides (photo_id, person_id, decision, decided_by, decided_at)
        SELECT photo_id, person_id, ?, ?, ? FROM egress_requests WHERE id = ? AND status = 'pending'
        ON CONFLICT (photo_id, person_id) DO UPDATE SET decision = excluded.decision, decided_by = excluded.decided_by, decided_at = excluded.decided_at`,
-    ).bind(decision, email, now, id),
+    ).bind(override, email, now, id),
     db.prepare("UPDATE egress_requests SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'")
-      .bind(b.decision === "approve" ? "approved" : "denied", email, now, id),
+      .bind(decision === "approve" ? "approved" : "denied", email, now, id),
   ]);
-  if (upd.meta.changes !== 1) return c.json({ error: "already decided" }, 409);
-  await audit(db, email, "request_decision", "egress_request", id, { decision: b.decision, photo_id: r.photo_id, person_id: r.person_id }).run();
-  return c.json({ ok: true });
+  if (upd.meta.changes !== 1) return { error: "already decided", status: 409 };
+  await audit(db, email, "request_decision", "egress_request", id, { decision, photo_id: r.photo_id, person_id: r.person_id }).run();
+  return { ok: true };
+}
+
+const MAX_BULK = 200;
+
+/** {ids, decision}: each id goes through the single decision above; ids this user can't decide are skipped, not applied. */
+egressApi.post("/requests/bulk", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || !["approve", "deny"].includes(b.decision) || !Array.isArray(b.ids) || !b.ids.length || b.ids.length > MAX_BULK || !b.ids.every((x: unknown) => typeof x === "string"))
+    return c.json({ error: "invalid body" }, 400);
+  const done: string[] = [], skipped: { id: string; error: string }[] = [];
+  for (const id of new Set<string>(b.ids)) {
+    const v = await decideRequest(c.env.DB, id, b.decision, c.get("email"), c.get("role"));
+    if ("ok" in v) done.push(id); else skipped.push({ id, error: v.error });
+  }
+  return c.json({ done, skipped });
+});
+
+egressApi.post("/requests/:id", async (c) => {
+  const b: any = await c.req.json().catch(() => null);
+  if (!b || !["approve", "deny"].includes(b.decision)) return c.json({ error: "invalid body" }, 400);
+  const v = await decideRequest(c.env.DB, c.req.param("id"), b.decision, c.get("email"), c.get("role"));
+  return "ok" in v ? c.json({ ok: true }) : c.json({ error: v.error }, v.status);
 });

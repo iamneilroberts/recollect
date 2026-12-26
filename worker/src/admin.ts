@@ -95,6 +95,7 @@ adminApi.delete("/users/:email", async (c) => {
   if (!r.meta.changes) return c.json(LAST_ADMIN, 409);
   await db.batch([
     db.prepare("DELETE FROM notify_prefs WHERE email = ?").bind(email),
+    db.prepare("DELETE FROM settings WHERE key = ?").bind(`home_seen:${email}`), // Home's notices (home.ts)
     audit(db, c.get("email"), "user_remove", "user", email, { role: cur.role }),
   ]);
   return c.json({ ok: true });
