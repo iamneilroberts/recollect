@@ -137,6 +137,7 @@ export function Person({ id }: { id: string }) {
       <p><a href="#/people">← All people</a></p>
       <h2>{d.person?.display_name ?? d.display_name}</h2>
       {badges.length > 0 && <Badges list={badges} />}
+      <FaceShot id={id} faces={d.confirmed} chosen={d.person?.cover_face_id ?? d.cover_face_id ?? null} onSaved={() => load(false)} />
       {error && <p className="error">{error}</p>}
 
       <section>
@@ -215,5 +216,51 @@ export function Person({ id }: { id: string }) {
         {msg && <p className="hint">{msg}</p>}
       </form>
     </main>
+  );
+}
+
+/** The face shown for this person on People, the Faces wall and Connections: chosen here, or picked automatically (the largest face). */
+function FaceShot({ id, faces, chosen, onSaved }: { id: string; faces: FaceTile[]; chosen: string | null; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [open]);
+  if (!faces.length) return null;
+  const size = (t: FaceTile) => (t.w * t.h >= 1 ? -1 : t.w * t.h);
+  const cur = faces.find((t) => t.face_id === chosen) ?? faces.reduce((a, b) => (size(b) > size(a) ? b : a));
+  const byHand = cur.face_id === chosen;
+  const pick = async (face_id: string | null) => {
+    try { await api("PUT", `/api/people/${id}/cover`, { face_id }); setErr(""); setOpen(false); onSaved(); }
+    catch (e) { setErr(`Could not save the face shot (${(e as Error).message})`); }
+  };
+  return (
+    <div className="faceshot">
+      <FaceCrop crop={cur} className="med" />
+      <span className="sub">{byHand ? "Face shot (you chose it)" : "Face shot (picked automatically)"}</span>
+      <button className="big" onClick={() => setOpen(true)}>Change</button>
+      {open && (
+        <div className="backdrop" onClick={() => setOpen(false)}>
+          <div className="sheet" role="dialog" aria-label="Choose the face shot" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <div><strong>Choose the face shot</strong><p className="sub">Shown on People, the Faces wall and Connections.</p></div>
+              <button className="close-x" onClick={() => setOpen(false)} aria-label="Close">×</button>
+            </div>
+            {err && <p className="error">{err}</p>}
+            <div className="faceshots">
+              {faces.map((t, i) => (
+                <button key={t.face_id} aria-pressed={t.face_id === cur.face_id} aria-label={`Face ${i + 1} of ${faces.length}`} onClick={() => pick(t.face_id)}>
+                  <FaceCrop crop={t} className="fill" />
+                </button>
+              ))}
+            </div>
+            {byHand && <button className="linkish" onClick={() => pick(null)}>Let the app choose again</button>}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

@@ -23,7 +23,7 @@ connectionsApi.get("/connections", async (c) => {
               cv.photo_id AS c_photo, cp.copies_v AS c_v, cp.rotation AS c_rot, cv.x AS c_x, cv.y AS c_y, cv.w AS c_w, cv.h AS c_h, ${isSensitive("cp")} AS c_sens
        FROM people pe JOIN (SELECT person_id, COUNT(*) AS n FROM cf GROUP BY person_id) k ON k.person_id = pe.id
        LEFT JOIN faces cv ON cv.id = (SELECT f.id FROM faces f JOIN photos p ON p.id = f.photo_id WHERE f.person_id = pe.id AND f.status = 'confirmed' AND ${FRONT}
-                                      ORDER BY f.w * f.h >= 1, f.w * f.h DESC, f.id LIMIT 1)
+                                      ORDER BY f.id IS pe.cover_face_id DESC, f.w * f.h >= 1, f.w * f.h DESC, f.id LIMIT 1)
        LEFT JOIN photos cp ON cp.id = cv.photo_id
        ORDER BY k.n DESC, pe.display_name COLLATE NOCASE, pe.id`,
     ).all<any>(),

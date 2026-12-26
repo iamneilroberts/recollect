@@ -191,7 +191,7 @@ async function personPairs(db: D1Database) {
               cf.photo_id AS c_photo, cp.copies_v AS c_v, cp.rotation AS c_rot, cf.x AS c_x, cf.y AS c_y, cf.w AS c_w, cf.h AS c_h, ${isSensitive("cp")} AS c_sens
        FROM people pe
        LEFT JOIN faces cf ON cf.id = (SELECT f.id FROM faces f WHERE f.person_id = pe.id AND f.status = 'confirmed' AND f.${VISIBLE}
-                                      ORDER BY f.w * f.h >= 1, f.w * f.h DESC, f.id LIMIT 1)
+                                      ORDER BY f.id IS pe.cover_face_id DESC, f.w * f.h >= 1, f.w * f.h DESC, f.id LIMIT 1)
        LEFT JOIN photos cp ON cp.id = cf.photo_id
        ORDER BY pe.id`,
     ).all<any>(),

@@ -98,7 +98,7 @@ export type PersonRow = {
 export type FaceTile = Crop & { face_id: string; year_lo: number | null; year_hi: number | null; match_score?: number; match_basis?: Basis | string | null };
 export type PersonRecord = {
   id: string; display_name: string; full_name: string | null; nicknames: string[] | string | null; relation_to_me: string | null;
-  birth_year: number | null; death_year: number | null; notes: string | null;
+  birth_year: number | null; death_year: number | null; notes: string | null; cover_face_id?: string | null;
 };
 export type ReviewPhoto = ImgInfo & Counts & { sensitive?: boolean };
 
