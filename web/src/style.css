@@ -1128,3 +1128,25 @@ a.chip.sc-qlink, .invite.compact .invitebtn, .sc-who a.chip { font-size:.85rem; 
 .emailprompt p { margin:0; flex:1 1 14rem; }
 .emailprompt-acts { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
 .emailprompt-msg { margin:0 0 1rem; }
+/* photo-tags lane: compact people line and naming (photo view), face-box toggle, @mentions, caption history */
+.ppeople { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .7rem; }
+.ppeople .pnames .sub { font-size:.9rem; margin:0; }
+.ppeople .pnames a { display:inline-block; padding:.35rem 0; color:var(--fg); font-weight:600; text-decoration:underline; text-decoration-color:var(--line); text-underline-offset:3px; }
+.ppeople button.chip { min-height:2.25rem; padding:.25rem .75rem; }
+.ppeople .plinks { display:inline-flex; flex-wrap:wrap; gap:0 1rem; }
+.ppeople .plinks .linkish { font-size:.9rem; padding:.4rem 0; }
+.fbox.asked { z-index:1; border-color:#fff; box-shadow:0 0 0 3px var(--primary), 0 0 0 100vmax rgba(0,0,0,.45); } /* the face being asked about; the rest of the photo dims */
+.backdrop.light { background:rgba(0,0,0,.2); }
+.mention-box { position:relative; }
+.mlist { position:absolute; left:0; right:0; bottom:100%; z-index:30; margin:0 0 .25rem; padding:.25rem; list-style:none; max-height:14rem; overflow:auto; background:var(--bg); border:1px solid var(--muted); border-radius:10px; box-shadow:0 -4px 16px rgba(0,0,0,.2); }
+.mlist li { display:flex; align-items:center; min-height:2.75rem; padding:0 .75rem; border-radius:8px; cursor:pointer; }
+.mlist li.on { background:var(--card); }
+.mention { font-weight:700; color:inherit; }
+a.mention { text-decoration:underline; text-decoration-color:var(--line); text-underline-offset:3px; }
+.caphist ul { list-style:none; margin:.25rem 0 .75rem; padding:0; }
+.caphist li { display:flex; flex-wrap:wrap; align-items:baseline; gap:.2rem .75rem; padding:.5rem 0; border-top:1px solid var(--line); }
+.caphist .capv { flex-basis:100%; }
+.caphist .sub { margin:0; font-size:.85rem; }
+.sc-add .mention-box { flex:1; min-width:0; }
+.sc-add .mention-box textarea { margin:0; resize:none; }
+.sc-capedit { font-size:.85rem; padding:.2rem 0; }

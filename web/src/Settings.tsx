@@ -9,9 +9,9 @@ import { refreshUnread } from "./Activity";
 import { PhoneNotifications, zone } from "./Notifications";
 
 type Prefs = { share_request: boolean; question: boolean; family_week: boolean;
-  activity_reaction: boolean; activity_comment: boolean; activity_edit: boolean; activity_face_confirmed: boolean;
-  email_reaction: boolean; email_comment: boolean; email_edit: boolean; email_new_photo_of_me: boolean; email_join_request: boolean;
-  push_reaction: boolean; push_comment: boolean; push_edit: boolean; push_new_photo_of_me: boolean };
+  activity_reaction: boolean; activity_comment: boolean; activity_edit: boolean; activity_face_confirmed: boolean; activity_mention: boolean;
+  email_reaction: boolean; email_comment: boolean; email_edit: boolean; email_new_photo_of_me: boolean; email_join_request: boolean; email_mention: boolean;
+  push_reaction: boolean; push_comment: boolean; push_edit: boolean; push_new_photo_of_me: boolean; push_mention: boolean };
 const NOTIFY: [keyof Prefs, string][] = [
   ["share_request", "Someone wants to share a photo of you"],
   ["question", "The family has a question for you"],
@@ -20,6 +20,7 @@ const NOTIFY: [keyof Prefs, string][] = [
 const EMAIL_ABOUT: [keyof Prefs, string][] = [
   ["family_week", "A weekly family recap, Sunday mornings: new photos, photos of you, comments and reactions"],
   ["email_comment", "Comments and answers on photos of you"],
+  ["email_mention", "Someone mentions you"],
   ["email_reaction", "Reactions to photos of you"],
   ["email_new_photo_of_me", "New photos of you (someone tags you)"],
   ["email_edit", "Captions, dates and places added to photos of you"],
@@ -30,6 +31,7 @@ const ACTIVITY: [keyof Prefs, string][] = [
   ["activity_comment", "Comments and answers on photos of you"],
   ["activity_edit", "Captions, dates and places added to photos of you"],
   ["activity_face_confirmed", "Someone tags you in a photo"],
+  ["activity_mention", "Someone mentions you"],
 ];
 
 /** The home-screen app, where the sign-out page would be a dead end with no address bar to leave it. */

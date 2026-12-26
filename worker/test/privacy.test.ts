@@ -319,8 +319,9 @@ describe("email notifications (#18)", () => {
     expect(await get(KID, "/api/notify")).toEqual({ sending: false, prefs: {
       share_request: false, question: false, family_week: false, // every email is opt-in
       activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true, // Activity page and bell (0036)
-      email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false, // opt-in (0039)
-      push_reaction: true, push_comment: true, push_edit: false, push_new_photo_of_me: true, // on once a device subscribes (edits off)
+      email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false, email_mention: false, // opt-in (0039)
+      activity_mention: true,
+      push_reaction: true, push_comment: true, push_edit: false, push_new_photo_of_me: true, push_mention: true, // on once a device subscribes (edits off)
     } });
     expect((await req(KID, "/api/notify", { bogus: true }, "PUT")).status).toBe(400);
     expect((await (await req(KID, "/api/notify", { share_request: true }, "PUT")).json() as any).prefs.share_request).toBe(true);

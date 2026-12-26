@@ -5,7 +5,7 @@ import { EmailPrompt } from "./Notifications";
 
 /** One line of GET /api/activity: what others did to photos of you (or photos you commented on), grouped by the server. */
 type Item = {
-  key: string; kind: "reaction" | "comment" | "edit" | "face_confirmed" | "answer"; at: number; unread: boolean; text: string;
+  key: string; kind: "reaction" | "comment" | "edit" | "face_confirmed" | "answer" | "mention"; at: number; unread: boolean; text: string;
   quote: string | null; emojis: string[]; actors: string[]; person_id: string | null;
   photos: { id: string; copies_v: number; rotation: number }[]; photo_count: number;
 };

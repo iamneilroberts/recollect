@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Assertion, type NoteInfo } from "./api";
 import { appendText, MicButton } from "./Dictation";
 import { factsText } from "./Note";
+import { encodeMentions, MentionInput, useMembers } from "./Mention";
 
 type Mode = "note" | "chat" | "ask";
 type Recipient = { email: string; name: string | null };
@@ -25,6 +26,7 @@ export function Composer({ photoId, note, status, facts, onDirty, onSaved, onPos
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
+  const members = useMembers();
   const text = drafts[mode];
   const set = (m: Mode, f: (t: string) => string) => setDrafts((d) => ({ ...d, [m]: f(d[m]) }));
   const dirty = drafts.note.trim() !== (note ?? "");
@@ -45,7 +47,7 @@ export function Composer({ photoId, note, status, facts, onDirty, onSaved, onPos
         onSaved();
         return;
       }
-      if (mode === "chat") await api("POST", `/api/photos/${photoId}/comments`, { text: text.trim() });
+      if (mode === "chat") await api("POST", `/api/photos/${photoId}/comments`, { text: encodeMentions(text.trim(), members) });
       else {
         await api("POST", "/api/questions", { photo_id: photoId, text, to: to || null });
         const r = who.find((x) => x.email === to);
@@ -69,7 +71,8 @@ export function Composer({ photoId, note, status, facts, onDirty, onSaved, onPos
           <button key={m} className={mode === m ? "on" : ""} aria-pressed={mode === m} onClick={() => { setMode(m); setErr(""); setMsg(""); }}>{MODES[m][0]}</button>
         ))}
       </div>
-      <textarea rows={2} maxLength={MODES[mode][2]} value={text} onChange={(e) => set(mode, () => e.target.value)} placeholder={MODES[mode][1]} aria-label={MODES[mode][0]} />
+      {/* @name suggestions in a comment only: a note and a question are read as plain text */}
+      <MentionInput mentions={mode === "chat"} rows={2} maxLength={MODES[mode][2]} value={text} onChange={(v) => set(mode, () => v)} placeholder={MODES[mode][1]} aria-label={MODES[mode][0]} />
       {mode === "ask" && (
         <label>
           Ask

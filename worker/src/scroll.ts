@@ -12,6 +12,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { EMOJIS } from "./comments";
+import { plainMentions } from "./mentions";
 import { NO_DATE } from "./help";
 import { withListFields } from "./shown";
 import { isSensitive, notHidden } from "./visibility";
@@ -163,7 +164,7 @@ async function cards(db: D1Database, email: string, rows: any[]) {
       caption: listed[i].caption, date_label: listed[i].date_label, sensitive: listed[i].sensitive,
       people: (ppl.get(r.id) ?? []).map((p) => ({ id: p.id, name: p.name })),
       reactions: EMOJIS.flatMap((emoji) => { const x = rx.get(r.id)?.find((y) => y.emoji === emoji); return x ? [{ emoji, count: x.n, mine: !!x.mine }] : []; }),
-      comments: { count: c?.n ?? 0, newest: c ? { author_name: c.name ?? c.author.split("@")[0], text: c.text, created_at: c.created_at, mine: c.author === email } : null },
+      comments: { count: c?.n ?? 0, newest: c ? { author_name: c.name ?? c.author.split("@")[0], text: plainMentions(c.text), created_at: c.created_at, mine: c.author === email } : null },
       question,
     };
   });
