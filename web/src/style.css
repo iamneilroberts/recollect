@@ -865,6 +865,8 @@ header .sethead.cur { color:var(--primary); }
 header .themehead { align-self:center; display:flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:0; border:0; border-radius:999px; background:none; color:var(--muted); cursor:pointer; }
 header .themehead:hover { color:var(--fg); }
 @media (max-width:699px) { header .fbhead, header .sethead, header .themehead { display:none; } }
+/* mid widths: keep the header on one line (tabs, feedback, theme and Settings) */
+@media (min-width:700px) and (max-width:1199px) { header { column-gap:.5rem; justify-content:flex-start; } header .fbhead { margin-left:auto; } header .tabbar a { padding:.4rem .55rem; } header .sethead span { display:none; } }
 .fbrow { border-top:1px solid var(--line); padding:.75rem 0; }
 .fbrow .sub { margin:0; }
 .fbtext { white-space:pre-wrap; margin:.4rem 0; }
