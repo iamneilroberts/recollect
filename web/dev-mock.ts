@@ -1823,6 +1823,21 @@ export function mockApi(): Plugin {
             pairs: [...pairs].map(([k, c]) => ({ a: k.split("|")[0], b: k.split("|")[1], n: c })).sort((a, b) => b.n - a.n),
           });
         }
+        if (path === "/api/year" || /^\/api\/year\/\d{4}$/.test(path)) { // like the Worker: photos in or overlapping the year, certain ones first
+          const dated = fronts().map((p) => ({ p, y: years(p) })).filter((h) => h.y && h.y.year_hi - h.y.year_lo <= 10) as { p: P; y: { year_lo: number; year_hi: number } }[];
+          const ys = [...new Set(dated.flatMap((h) => Array.from({ length: h.y.year_hi - h.y.year_lo + 1 }, (_, i) => h.y.year_lo + i)))].sort((a, b) => a - b);
+          const yr = path === "/api/year" ? (url.searchParams.get("pick") === "random" ? ys[Math.floor(Math.random() * ys.length)] : ys[0]) : Number(path.slice(10));
+          const hits = dated.filter((h) => h.y.year_lo <= yr && yr <= h.y.year_hi).map((h) => ({ ...h, maybe: h.y.year_lo !== h.y.year_hi })).sort((a, b) => Number(a.maybe) - Number(b.maybe));
+          const ids = new Set(hits.map((h) => h.p.id));
+          const tally = (xs: (string | undefined)[]) => { const m = new Map<string, number>(); for (const x of xs) if (x) m.set(x, (m.get(x) ?? 0) + 1); return [...m]; };
+          const pp = tally(faces.filter((f) => f.status === "confirmed" && f.person_id && ids.has(f.photo_id)).map((f) => f.person_id!)).map(([id, n]) => { const pr = people.find((x) => x.id === id) as { birth_year?: number | null; death_year?: number | null } | undefined; const by = pr?.birth_year ?? null, dy = pr?.death_year ?? null; return { id, name: pname(id)!, n, age: by !== null && yr >= by && (dy === null || yr <= dy) ? yr - by : null }; });
+          const pl = tally(hits.map((h) => shownOf(h.p).place?.ref_id)).map(([id, n]) => ({ id, name: places.find((x) => x.id === id)?.name ?? places.find((x) => x.id === id)?.city ?? id, n }));
+          const ev = tally(hits.map((h) => shownOf(h.p).event?.ref_id)).map(([id, n]) => ({ id, name: events.find((x) => x.id === id)?.name ?? id, n }));
+          return send({
+            year: yr, prev: [...ys].reverse().find((y) => y < yr) ?? null, next: ys.find((y) => y > yr) ?? null, years: ys.map((year) => ({ year, n: dated.filter((h) => h.y.year_lo <= year && year <= h.y.year_hi).length })),
+            total: hits.length, photos: hits.slice(0, Number(url.searchParams.get("limit")) || 600).map((h) => ({ ...pub(h.p), maybe: h.maybe })), people: pp, places: pl, events: ev,
+          });
+        }
         if (path === "/api/timeline") {
           const all = fronts();
           return send({ photos: byDate(all.filter((p) => years(p))), undated: all.filter((p) => !years(p)).length });
