@@ -386,7 +386,12 @@ helpApi.post("/photos/:id/answer", async (c) => {
   for (let attempt = 0; attempt < 5; attempt++) {
     const note = join(prev);
     if (note.length > MAX_NOTE) break;
-    const [w] = await db.batch(await noteStatements(db, photo.id, note, email, prev));
+    const [w] = await db.batch([
+      ...(await noteStatements(db, photo.id, note, email, prev)),
+      // the answer's activity row, only if this note write landed (same batch, so never one without the other)
+      db.prepare("INSERT INTO activity (at, actor_email, kind, photo_id) SELECT ?1, ?2, 'answer', ?3 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?3 AND note = ?4)")
+        .bind(Date.now(), email, photo.id, note),
+    ]);
     if (w.meta.changes === 1) {
       // an answer to the AI's question has no row in `questions`: kept here for the family's week and badges (kudos)
       // only for a question the AI really asked, and only the first answer, as for a family question

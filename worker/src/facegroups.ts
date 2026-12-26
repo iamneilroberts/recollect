@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
 import { insertPerson, queueMatchFocus, recountOfFaces, validatePerson } from "./faces";
+import { logFaces } from "./activity";
 import { markStale } from "./shown";
 import { newId } from "./ulid";
 import { FACES_TO_NAME, isSensitive, toNameFront } from "./visibility";
@@ -186,6 +187,7 @@ groupApi.post("/face-groups/name", async (c) => {
     recountOfFaces(db, [...named.map((f) => f.id), ...no]),
     ...queueMatchFocus(db, photos.slice(0, 100)), // a newly named face starts matching from its own batch, place and period
     markStale(db, "id IN (SELECT value FROM json_each(?))", JSON.stringify(photos)),
+    logFaces(db, email, named.map((f) => f.id), now),
   );
   await db.batch(stmts);
   return c.json({ person_id: personId, named: named.length, skipped: yes.length - named.length });

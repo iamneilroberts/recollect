@@ -19,9 +19,11 @@ import { hygieneApi } from "./hygiene";
 import { badHash, duplicatesAgent, duplicatesApi } from "./duplicates";
 import { badColours, colourStatements, coloursAgent } from "./colours";
 import { jobs } from "./jobs";
+import { inviteApi, joinAdmin, joinRoute } from "./join";
 import { memoriesAgent, memoriesApi } from "./memories";
 import { MAX_NOTE, noteStatements } from "./notes";
 import { notifyApi, runNotifications } from "./notify";
+import { activityApi, logEdits } from "./activity";
 import { canSee, frontFlags, photoGuard, privacyApi, privacyOf } from "./privacy";
 import { shareCommentsApi } from "./sharecomments";
 import { notHidden, unseenIds } from "./visibility";
@@ -76,6 +78,10 @@ async function userAuth(c: any, next: () => Promise<void>) {
   const payload = await verifyAccessJwt(c.req.header("Cf-Access-Jwt-Assertion"), c.env);
   const email = typeof payload?.email === "string" ? payload.email.toLowerCase() : null;
   if (!email) return c.json({ error: "unauthorized" }, 401);
+  // The only routes open to someone signed in but not on the family list: asking to join (join.ts). Matched on the exact
+  // method and path before the members check, answered there, and never passed on to any other route.
+  const join = joinRoute(c.req.method, c.req.path);
+  if (join) return join(c, email);
   const user = await c.env.DB.prepare("SELECT role FROM users WHERE email = ?").bind(email).first();
   // signed in through Access but not on the family list: the app shows who they are signed in as (issue: add users in one place)
   if (!user) return c.json({ error: "not_a_member", email }, 403);
@@ -138,8 +144,11 @@ app.route("/api", homeApi);
 app.route("/api", privacyApi);
 app.route("/api/admin", adminApi);
 app.route("/api/admin", feedbackAdmin);
+app.route("/api/admin", joinAdmin);
+app.route("/api", inviteApi);
 app.route("/api", feedbackApi);
 app.route("/api/notify", notifyApi);
+app.route("/api/activity", activityApi);
 app.route("/agent", backupAgent);
 app.route("/api", familyApi);
 app.route("/api", petsApi);
@@ -490,7 +499,7 @@ app.patch("/api/photos/:id", async (c) => {
     if (caption) stmts.push(c.env.DB.prepare(
       `INSERT INTO assertions (subject_type, subject_id, field, value, source, confidence, evidence, status, locked, created_by, created_at)
        VALUES ('photo', ?, 'caption', ?, 'user', NULL, '[]', 'accepted', 1, ?, ?)`,
-    ).bind(id, JSON.stringify(caption), c.get("email"), Date.now()));
+    ).bind(id, JSON.stringify(caption), c.get("email"), Date.now()), ...logEdits(c.env.DB, c.get("email"), "caption", [id]));
   }
   if (stmts.length) await c.env.DB.batch(stmts);
   return c.json(await c.env.DB.prepare(`SELECT ${PHOTO_COLS} FROM photos WHERE id = ?`).bind(id).first());

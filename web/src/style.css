@@ -1067,3 +1067,37 @@ a.sccard { display:flex; align-items:center; gap:.5rem; min-height:3rem; margin:
 .sc-end { text-align:center; }
 .sc-end .row { justify-content:center; }
 @media (min-width:700px) { .sc-card { margin-left:0; margin-right:0; } .sc-photo { border-radius:8px; } }
+/* Request to join (the not-a-member page) and "Invite family & friends" */
+.joinform { display:flex; flex-direction:column; gap:.8rem; margin:1rem 0; }
+.joinform label { display:flex; flex-direction:column; gap:.3rem; font-weight:600; }
+.joinform input, .joinform select, .joinform textarea { font:inherit; font-weight:normal; padding:.6rem; border:1px solid var(--line); border-radius:8px; background:var(--card, transparent); color:inherit; }
+.joinform input[readonly] { opacity:.7; }
+.joininvited { font-weight:600; }
+.invitebtn { display:inline-flex; align-items:center; gap:.4rem; font:inherit; padding:.45rem .9rem; border:1px solid var(--line); border-radius:999px; background:transparent; color:inherit; cursor:pointer; }
+.homeinvite { margin:.25rem 0 1rem; }
+.joinreq { padding:.6rem 0; border-top:1px solid var(--line); }
+.joinreq:first-of-type { border-top:0; }
+.joinreq p { margin:.2rem 0; overflow-wrap:anywhere; }
+.joinmsg { font-style:italic; }
+/* Activity (0036): the bell (header on wider screens, Home's title row on phones) and the #/activity page */
+.bellhead, .homebell { position:relative; display:flex; align-items:center; justify-content:center; min-width:2.75rem; min-height:2.75rem; color:var(--muted); }
+.bellhead.cur { color:var(--primary); }
+header .bellhead { align-self:center; }
+.homebell { display:none; margin-left:auto; }
+.homebell + .homegear { margin-left:0; }
+@media (max-width:699px) { header .bellhead { display:none; } .homebell { display:flex; } }
+.bellbadge { position:absolute; top:4px; left:calc(50% + 2px); min-width:1.05rem; height:1.05rem; padding:0 .25rem; border-radius:999px; background:var(--primary); color:var(--on-primary); font-size:.65rem; font-weight:700; line-height:1.05rem; text-align:center; box-sizing:border-box; }
+.acttop { display:flex; align-items:baseline; justify-content:space-between; gap:1rem; }
+.actlist { list-style:none; margin:.5rem 0 1rem; padding:0; }
+.actlist li { border-top:1px solid var(--line); }
+.actlist li:first-child { border-top:0; }
+.actlist a { display:flex; align-items:center; gap:.75rem; min-height:3.5rem; padding:.6rem .25rem; color:inherit; text-decoration:none; }
+.actlist li.unread a { font-weight:600; }
+.actthumbs { display:flex; flex:none; width:4rem; height:4rem; position:relative; }
+.actthumbs img { width:3.25rem; height:3.25rem; object-fit:cover; border-radius:6px; background:var(--line); }
+.actthumbs img + img { position:absolute; left:.35rem; top:.35rem; box-shadow:0 0 0 2px var(--bg); }
+.actthumbs img + img + img { left:.7rem; top:.7rem; }
+.acttext { display:flex; flex-direction:column; gap:.15rem; min-width:0; flex:1; overflow-wrap:anywhere; }
+.acttext q { font-weight:400; color:var(--muted); font-style:italic; }
+.acttext .sub { font-weight:400; font-size:.8rem; margin:0; }
+.actdot { flex:none; width:.6rem; height:.6rem; border-radius:999px; background:var(--primary); }

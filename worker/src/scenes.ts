@@ -3,6 +3,7 @@
 // place or event from one photo to the other; a person confirms each one. Nothing is applied on its own.
 import { Hono } from "hono";
 import type { HEnv } from "./batches";
+import { logEdits } from "./activity";
 import { dropPending } from "./enrich";
 import { getEvent, getPlace, Linker, whereOf } from "./records";
 import { type Shown, shownValues } from "./shown";
@@ -158,6 +159,7 @@ sceneApi.post("/scenes/accept", async (c) => {
        VALUES ('photo', ?1, ?2, ?3, 'user', NULL, ?4, 'accepted', 1, ?5, ?6, ?7, ?5, ?6)`,
     ).bind(b.photo_id, field, JSON.stringify(value), JSON.stringify(["looks like the same spot as another photo"]), email, Date.now(), ref),
     ...link.stmts,
+    ...logEdits(db, email, field, [b.photo_id]),
   ]);
   return c.json({ ok: true });
 });

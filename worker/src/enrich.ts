@@ -10,6 +10,7 @@ import { liveAssertions, resolve, type Shown, shownValues, SOURCE_RANK } from ".
 import { isSensitive, notFlagged, notHidden } from "./visibility";
 import { AUTO_T, openRuns, photoFixes } from "./backfill";
 import { MEMBER, NAME } from "./goals";
+import { logEdits } from "./activity";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 export const CHUNK = 10;
@@ -493,6 +494,7 @@ enrichApi.patch("/photos/:id/fields", async (c) => {
          VALUES ('photo', ?, ?, ?, 'user', NULL, '[]', 'accepted', 1, ?, ?, ?)`,
       ).bind(id, field, JSON.stringify(value), c.get("email"), Date.now(), ref),
       ...link.stmts,
+      ...logEdits(db, c.get("email"), field, [id]),
     ]);
   }
   return c.json({ shown: (await shownValues(db, [id])).get(id) ?? {} });
