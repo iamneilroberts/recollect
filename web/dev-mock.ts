@@ -275,6 +275,7 @@ export function mockApi(): Plugin {
     // issue #1 step 4: a place, an event and tags for the search suggestions to find ("lak")
     for (const id of ["p7", "p9", "p11"]) put(id, "place", { name: "Lake Morton", city: "Thornton", state: "Arizona", country: "US" }, "user", { locked: true });
     for (const id of ["p7", "p9"]) put(id, "event", "Lake Morton picnic", "user", { locked: true });
+    for (const [id, from] of [["p2", 1], ["p3", 16]] as const) put(id, "tags", Array.from({ length: 15 }, (_, i) => `tag${from + i}`), "user"); // 30 tags across two photos (a photo keeps at most 20), so the "+ N more" cap shows
     for (const id of ["p1", "p6", "p7", "p9", "p11"]) put(id, "tags", id === "p1" ? ["Lakeside"] : ["lake", "dock"], "user"); // p6 is hidden: never counted
     for (const a of asr) {
       const status = a.source === "claude" ? "proposed" : "confirmed";
@@ -982,7 +983,11 @@ export function mockApi(): Plugin {
         if ((r = path.match(/^\/img\/(thumb|web|original)\/(\w+)$/))) { // the original is drawn faded, like an untouched scan
           const p = photos.find((x) => x.id === r![2]);
           if (!p) return send({ error: "not found" }, 404);
-          res.setHeader("content-type", "image/svg+xml");
+          if (r[1] === "original" && url.searchParams.get("view") !== "1") {
+            const st = egress(p.id, { share_id: null, purpose: "download", by: ME });
+            if (st !== "allowed") return send({ error: st === "blocked" ? "someone in this photo does not allow it to leave" : "waiting for someone in this photo to allow it", state: st }, 403);
+          }
+          res.setHeader("content-type", r[1] === "original" && url.searchParams.get("view") !== "1" ? "image/jpeg" : "image/svg+xml");
           return res.end(keptOf.has(p.id) && r[1] !== "original" ? restoredSvg(p, r[1]) : svg(p, r[1]));
         }
         // ---- #7 restoration ----
