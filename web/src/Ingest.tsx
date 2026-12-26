@@ -6,7 +6,7 @@ import { Blur } from "./Sensitive";
 export const MEDIA: [string, string][] = [
   ["print", "Prints"],
   ["digital", "Photos that are already digital (camera or phone)"],
-  ["negative", "Colour negatives"],
+  ["negative", "Color negatives"],
   ["negative_bw", "Black-and-white negatives"],
   ["slide", "Slides"],
   ["document", "Letters, certificates and other papers"],

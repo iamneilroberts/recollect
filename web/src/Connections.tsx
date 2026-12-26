@@ -166,7 +166,7 @@ function PairSheet({ a, b, n, centreOn, onClose }: { a: Node; b: Node; n: number
           ))}
         </div>
         <div className="row">
-          {centreOn.map((x) => <button key={x.id} className="big" onClick={() => go({ p: x.id }, true)}>Centre on {x.name}</button>)}
+          {centreOn.map((x) => <button key={x.id} className="big" onClick={() => go({ p: x.id }, true)}>Center on {x.name}</button>)}
         </div>
       </div>
     </div>

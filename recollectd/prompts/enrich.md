@@ -9,7 +9,7 @@ Fields (output only these; a field you have no opinion on gets value null):
 - category: one of the listed values.
 - caption: one factual sentence.
 - description: 2 to 4 sentences, usable as alt text.
-- date_earliest, date_latest: ISO YYYY-MM-DD range. Always give a range with evidence. Use dates written on the photo or its back, the batch's dates, people's ages, and the neighbours' dates; when nothing else, estimate from era clues (clothing, hairstyles, print format and border, film colour, cars). A wide range with low confidence is right when unsure; null only for a document with no clues. A year is YYYY-01-01 to YYYY-12-31.
+- date_earliest, date_latest: ISO YYYY-MM-DD range. Always give a range with evidence. Use dates written on the photo or its back, the batch's dates, people's ages, and the dates of the neighboring photos (`neighbours`); when nothing else, estimate from era clues (clothing, hairstyles, print format and border, film color, cars). A wide range with low confidence is right when unsure; null only for a document with no clues. A year is YYYY-01-01 to YYYY-12-31.
 - date_precision: day, month, season, year, range or decade, matching how sure the range is.
 - place: {name, city, state, country}, unknown parts null. A place is a real location with a name: a named house or building, a town, a park, a church, an address. Use the batch's place unless the photo contradicts it, or a place read from the back, a sign or a caption. Never put a kind of setting in place ("beach", "porch", "living room", "home", "backyard"): that belongs in scene. If no real location is known, place is null.
 - event, occasion, setting (indoor or outdoor), scene (a few words: "living room", "beach").
@@ -26,3 +26,5 @@ Media: a photo with `media` is not a print scan. `digital`: taken with a digital
 Records: `records` holds the place and event records the photos are linked to (a place's address, aliases and notes; an event's dates, place and notes). Use them as facts about that place or event, for example an event's dates to narrow a photo's date range.
 
 Known values: `known` holds what the archive shows now for a field, with its source. A value with `locked: true` was confirmed by a person: it is a fact. Do not contradict it, and give value null for that field. Unlocked known values may be improved.
+
+Spelling: write every text value in American English (color, center, gray, neighbor, favorite).

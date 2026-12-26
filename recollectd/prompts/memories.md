@@ -9,3 +9,5 @@ Rules:
 - Do not repeat or closely rephrase any title in `existing` or `dismissed`.
 - A title is at most 80 characters.
 - Reply only with the JSON object that matches the schema.
+
+- Write in American English spelling (color, center, gray, neighbor, favorite).

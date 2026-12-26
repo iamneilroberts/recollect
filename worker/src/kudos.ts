@@ -153,7 +153,7 @@ export const BADGES = [
   { id: "faces_100", title: "100 faces", about: "Named or confirmed 100 faces" },
   { id: "streak_7", title: "Seven days", about: "Helped out 7 days in a row" },
   { id: "detective", title: "Detective", about: "Answered a question that had waited more than 30 days" },
-  { id: "time_traveller", title: "Time traveller", about: "Dated photos from 5 different decades" },
+  { id: "time_traveller", title: "Time traveler", about: "Dated photos from 5 different decades" },
 ] as const;
 
 /** Give this person any badge they have reached, then list theirs. A badge, once earned, stays. tz: for the streak. */
