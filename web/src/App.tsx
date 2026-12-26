@@ -72,7 +72,7 @@ export function App() {
   const gal = path.match(/^#\/galleries\/([^/]+)$/);
   const yr = path.match(/^#\/year(?:\/(\d{4}))?$/);
   const feed = path.match(/^#\/feed\/(\w+)$/);
-  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree|wall|connections|lifelines)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map|explore)/.test(path) ? "gallery" : "home";
+  const sec = path.startsWith("#/album") || path.startsWith("#/galleries") ? "albums" : path.startsWith("#/batches") ? "batches" : /^#\/(people|places|events|tidy|pets|family-tree|wall|connections|lifelines)/.test(path) ? "people" : path.startsWith("#/review") || path.startsWith("#/voice") ? "review" : /^#\/(photo|timeline|map|explore|year)/.test(path) ? "gallery" : "home";
   const cur = (s: string) => (sec === s ? "cur" : "");
 
   // faces still to name, for the badge on Review (refreshed when you change tabs)
