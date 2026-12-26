@@ -977,3 +977,4 @@ button.chip.ec:hover { background:var(--card); }
 .notices > .row { flex-wrap:wrap; align-items:center; }
 .notices-line { margin:.75rem 0 0; }
 .change > input[type="checkbox"] { flex:none; width:1.4rem; height:1.4rem; margin:0; align-self:center; }
+.notices a.btnlink { display:inline-flex; align-items:center; justify-content:center; text-align:center; }
