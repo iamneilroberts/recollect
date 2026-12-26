@@ -77,12 +77,6 @@ export function Home() {
       {sub && <p className="sub">{sub}</p>}
       {error && <p className="error">{error}</p>}
 
-      <a className="card sccard" href="#/feed">
-        <span className="sc-icon" aria-hidden="true">📖</span>
-        <span><strong>Scroll the family album</strong><span className="sub">Photos of you and your family. React, comment and help with a quick question.</span></span>
-        <span className="sc-go" aria-hidden="true">›</span>
-      </a>
-
       {/* #24: two columns at desktop width (style.css); on a phone these wrappers are display:contents */}
       <div className="homecols">
         <div className="homecol homemain">
@@ -106,6 +100,8 @@ export function Home() {
           </section>}
 
           <HomeNotices />
+
+          <a className="sccard" href="#/feed"><span aria-hidden="true">📖</span> <strong>Scroll the family album</strong><span className="sc-go" aria-hidden="true">›</span></a>
 
           <h3>Waiting for you</h3>
           {cards && mine.length === 0 && <p className="sub">All done. Thank you!</p>}

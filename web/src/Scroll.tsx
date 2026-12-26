@@ -29,13 +29,20 @@ type Kept = { posts: Post[]; next: string | null; emojis: string[]; answered: Re
 let kept: Kept | null = null;
 const KEEP_MS = 30 * 60_000;
 
-/** Cards that were on screen, sent in small batches so the feed leaves them out for a few days. */
+/** Cards that were on screen, sent in batches of up to 50 so the feed leaves them out for a few days. A batch that
+ *  fails on the way (offline, a server error) goes back in the queue. keepalive: the page is going away (pagehide). */
 const unsent = new Set<string>();
-async function sendSeen() {
-  const ids = [...unsent].slice(0, 50);
-  if (!ids.length) return;
-  ids.forEach((id) => unsent.delete(id));
-  await api("POST", "/api/scroll/seen", { photo_ids: ids }).catch(() => {});
+async function sendSeen(keepalive = false) {
+  const sends: Promise<void>[] = [];
+  while (unsent.size) {
+    const ids = [...unsent].slice(0, 50);
+    ids.forEach((id) => unsent.delete(id));
+    sends.push(fetch("/api/scroll/seen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ photo_ids: ids }), keepalive })
+      .then((r) => { if (r.status >= 500) throw new Error(); }) // a 4xx would fail again: drop it
+      .catch(() => ids.forEach((id) => unsent.add(id))));
+    if (!keepalive) break; // the regular flush sends one batch per call
+  }
+  await Promise.all(sends);
 }
 
 const DECADES = [1930, 1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010];
@@ -119,8 +126,14 @@ export function Scroll() {
     seenIo.current = new IntersectionObserver((es) => {
       for (const e of es) if (e.isIntersecting) { const id = (e.target as HTMLElement).dataset.id; if (id) unsent.add(id); seenIo.current?.unobserve(e.target); }
     }, { threshold: 0.5 });
-    const t = setInterval(sendSeen, 5000);
-    return () => { seenIo.current?.disconnect(); clearInterval(t); sendSeen(); };
+    const t = setInterval(() => sendSeen(), 5000);
+    const away = () => { if (document.visibilityState === "hidden") sendSeen(true); };
+    addEventListener("pagehide", away);
+    document.addEventListener("visibilitychange", away);
+    return () => {
+      seenIo.current?.disconnect(); clearInterval(t); sendSeen(true);
+      removeEventListener("pagehide", away); document.removeEventListener("visibilitychange", away);
+    };
   }, []);
   const watch = useCallback((el: HTMLElement | null) => { if (el) seenIo.current?.observe(el); }, []);
 
@@ -173,10 +186,19 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
   const [burst, setBurst] = useState(0);
   const tap = useRef<{ at: number; timer?: number }>({ at: 0 });
   useEffect(() => () => clearTimeout(tap.current.timer), []);
+  // images only within about three screens: a long scroll keeps its boxes but lets go of the pictures (iOS memory)
+  const box = useRef<HTMLElement | null>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { rootMargin: "300% 0px" });
+    if (box.current) io.observe(box.current);
+    return () => io.disconnect();
+  }, []);
   const side = p.rotation % 180 !== 0;
   const w = side ? p.height : p.width, h = side ? p.width : p.height; // as shown, upright
 
-  async function react(emoji: string) {
+  /** Toggle my reaction; returns the photo's reactions as the server has them (null on failure). */
+  async function react(emoji: string): Promise<Reaction[] | null> {
     const before = p.reactions;
     const cur = before.find((r) => r.emoji === emoji);
     const optimistic = cur
@@ -185,11 +207,21 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
     onChange({ reactions: optimistic });
     try {
       const r = await api<{ reactions: Reaction[] }>("POST", `/api/photos/${p.id}/reactions`, { emoji });
-      onChange({ reactions: r.reactions.map(({ emoji, count, mine }) => ({ emoji, count, mine })) });
+      const now = r.reactions.map(({ emoji, count, mine }) => ({ emoji, count, mine }));
+      onChange({ reactions: now });
+      return now;
     } catch (e) {
       onChange({ reactions: before });
       setErr(`That didn't save (${(e as Error).message})`);
+      return null;
     }
+  }
+  const loved = (rs: Reaction[]) => rs.some((r) => r.emoji === "❤️" && r.mine);
+  /** Double-tap only ever adds ❤️: the route toggles, so if this card was out of date and the tap took it away, add it back. */
+  async function love() {
+    if (loved(p.reactions)) return;
+    const rs = await react("❤️");
+    if (rs && !loved(rs)) await react("❤️");
   }
   // one tap opens the photo; two quick taps say ❤️ (and never take it back)
   function onTap() {
@@ -198,7 +230,7 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
       clearTimeout(tap.current.timer);
       tap.current.at = 0;
       setBurst((b) => b + 1);
-      if (!p.reactions.some((r) => r.emoji === "❤️" && r.mine)) react("❤️");
+      love();
       return;
     }
     tap.current.at = now;
@@ -206,7 +238,7 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
   }
 
   return (
-    <article className="sc-card" data-id={p.id} ref={watch} aria-label="Photo">
+    <article className="sc-card" data-id={p.id} ref={(el) => { box.current = el; watch(el); }} aria-label="Photo">
       {p.people.length > 0 && (
         <div className="chips sc-people">
           {p.people.map((x) => <a key={x.id} className="chip" href={`#/people/${x.id}`}>{labels.get(x.id) ?? x.name}</a>)}
@@ -214,10 +246,10 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
       )}
       <div className="sc-photo" style={{ width: `min(100%, calc(70vh * ${w / h}))`, aspectRatio: `${w} / ${h}` }}
         role="button" tabIndex={0} aria-label="Open photo. Double-tap to love it." onClick={onTap} onKeyDown={(e) => { if (e.key === "Enter") onOpen(); }}>
-        <Blur on={p.sensitive}>
+        {near && <Blur on={p.sensitive}>
           <img src={imgUrl("web", p)} alt="" loading="lazy" decoding="async"
             style={{ width: side ? `${(h / w) * 100}%` : "100%", height: side ? `${(w / h) * 100}%` : "100%", transform: `translate(-50%, -50%) rotate(${p.rotation}deg)` }} />
-        </Blur>
+        </Blur>}
         {burst > 0 && <span key={burst} className="sc-burst" aria-hidden="true">❤️</span>}
       </div>
       <div className="sc-emojis" aria-label="Reactions">
@@ -234,14 +266,14 @@ function Card({ p, emojis, labels, answered, watch, onChange, onDone, onOpen }: 
         <p className="sc-cap">{p.caption}{p.caption && p.date_label ? " · " : ""}{p.date_label && <span className="sub">{p.date_label}</span>}</p>
       )}
       {err && <p className="error">{err}</p>}
-      {answered ? <p className="sc-thanks">{answered}</p> : p.question && <Ask p={p} q={p.question} labels={labels} onChange={onChange} onDone={onDone} />}
+      {answered ? <p className="sc-thanks">{answered}</p> : p.question && <Ask p={p} q={p.question} near={near} labels={labels} onChange={onChange} onDone={onDone} />}
       <Talk p={p} onChange={onChange} onOpen={onOpen} />
     </article>
   );
 }
 
 /** The card's one question, answered here through the same routes as the help feed. */
-function Ask({ p, q, labels, onChange, onDone }: { p: Post; q: Question; labels: Map<string, string>; onChange: (patch: Partial<Post>) => void; onDone: (msg: string, kind?: "face" | "date") => void }) {
+function Ask({ p, q, near, labels, onChange, onDone }: { p: Post; q: Question; near: boolean; labels: Map<string, string>; onChange: (patch: Partial<Post>) => void; onDone: (msg: string, kind?: "face" | "date") => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   async function run(fn: () => Promise<void>) {
@@ -263,7 +295,7 @@ function Ask({ p, q, labels, onChange, onDone }: { p: Post; q: Question; labels:
     });
     return (
       <div className="sc-ask">
-        <div className="sc-q"><FaceCrop crop={q.face} className="med" /><div><p className="fq">Is this {who}?</p><p className="sub">The face looks like {who}'s other photos. Only you can say for sure.</p></div></div>
+        <div className="sc-q">{near ? <FaceCrop crop={q.face} className="med" /> : <span className="facecrop med" />}<div><p className="fq">Is this {who}?</p><p className="sub">The face looks like {who}'s other photos. Only you can say for sure.</p></div></div>
         <div className="row yn">
           <button className="big primary" disabled={busy} onClick={() => face({ action: "confirm", person_id: q.person.id }, `Thanks! ${who} is named in this photo.`, true)}>Yes</button>
           <button className="big" disabled={busy} onClick={() => face({ action: "reject" }, `Thanks. Not ${who}.`, false)}>No</button>
@@ -293,7 +325,7 @@ function Ask({ p, q, labels, onChange, onDone }: { p: Post; q: Question; labels:
   }
   return (
     <div className="sc-ask">
-      <div className="sc-q"><FaceCrop crop={q.face} className="med" /><div><p className="fq">Who is this?</p><p className="sub">Nobody has named this face yet.</p></div></div>
+      <div className="sc-q">{near ? <FaceCrop crop={q.face} className="med" /> : <span className="facecrop med" />}<div><p className="fq">Who is this?</p><p className="sub">Nobody has named this face yet.</p></div></div>
       <div className="row">
         <a className="btnlink primary" href={`#/photo/${p.id}`}>Name them</a>
         <button className="big" disabled={busy} onClick={() => notSure(`face:${q.face.face_id}`)}>Not sure</button>

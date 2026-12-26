@@ -7,3 +7,6 @@ CREATE TABLE feed_seen (
   PRIMARY KEY (email, photo_id)
 );
 CREATE INDEX feed_seen_at ON feed_seen (email, seen_at);
+-- the feed counts the last two weeks' comments and reactions as activity on every page: read them by time, not in full
+CREATE INDEX comments_at ON comments (created_at);
+CREATE INDEX reactions_at ON reactions (created_at);

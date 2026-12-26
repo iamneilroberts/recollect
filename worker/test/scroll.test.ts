@@ -150,7 +150,10 @@ describe("GET /api/scroll", () => {
   it("leaves a seen photo out for three days, then brings it back", async () => {
     await me(null);
     const a = await photo(), b = await photo();
-    expect((await post("/api/scroll/seen", { photo_ids: [a] })).status).toBe(200);
+    const hidden = await photo({ hidden: true });
+    expect((await post("/api/scroll/seen", { photo_ids: [a, hidden, newId()] })).status).toBe(200);
+    // only listed photos leave a row
+    expect((await E.DB.prepare("SELECT photo_id FROM feed_seen").all()).results.map((r: any) => r.photo_id)).toEqual([a]);
     expect(await all()).toEqual([b]);
     await E.DB.prepare("UPDATE feed_seen SET seen_at = ? WHERE photo_id = ?").bind(Date.now() - 3 * DAY - 60_000, a).run();
     expect(await all()).toEqual([b, a]); // back, but below a photo not seen lately

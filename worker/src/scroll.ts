@@ -64,29 +64,19 @@ function decode(v: string, now: number): Cursor | null {
   } catch { return null; }
 }
 
-/**
- * One page of the ranked feed, after `cur`. Score: circle × 100 (me 3, close family 2, their families 1), then up to
- * 30 for recent activity, 10 for each kind of help a photo needs (faces to name, no date; twice that outside the
- * family circles, so the fill leans to photos that need help; none for sensitive photos, which get no question),
- * and 10 when not seen in the last KEEP_MS. Ties go by the random part of the id, so equal photos come in no set order.
- */
-export async function rankedPage(db: D1Database, email: string, cur: Cursor | null, now = Date.now()) {
-  const t = cur?.t ?? now;
-  const c = await circles(db, email);
-  const { results } = await db.prepare(
-    `WITH cl AS (
+export const RANK_SQL = `WITH cl AS (
        SELECT f.photo_id, MAX(CASE WHEN f.person_id = ?2 THEN 3 WHEN f.person_id IN (SELECT value FROM json_each(?3)) THEN 2 ELSE 1 END) AS tier
        FROM faces f WHERE f.status = 'confirmed'
-         AND (f.person_id = ?2 OR f.person_id IN (SELECT value FROM json_each(?3)) OR f.person_id IN (SELECT value FROM json_each(?4)))
+         AND f.person_id IN (SELECT ?2 UNION ALL SELECT value FROM json_each(?3) UNION ALL SELECT value FROM json_each(?4))
        GROUP BY f.photo_id),
      act AS (
        SELECT photo_id, COUNT(*) AS n FROM (
          SELECT photo_id FROM comments WHERE created_at >= ?5 AND created_at < ?6
          UNION ALL SELECT photo_id FROM reactions WHERE created_at >= ?5 AND created_at < ?6
-         UNION ALL SELECT photo_id FROM faces WHERE status = 'confirmed' AND confirmed_at >= ?5 AND confirmed_at < ?6
-         UNION ALL SELECT subject_id FROM assertions WHERE source = 'user' AND locked = 1 AND subject_type = 'photo' AND created_at >= ?5 AND created_at < ?6)
+         UNION ALL SELECT photo_id FROM faces WHERE likely(status = 'confirmed') AND confirmed_at >= ?5 AND confirmed_at < ?6
+         UNION ALL SELECT subject_id FROM assertions WHERE source = 'user' AND locked = 1 AND +subject_type = 'photo' AND created_at >= ?5 AND created_at < ?6)
        GROUP BY photo_id),
-     base AS (
+     base AS MATERIALIZED (
        SELECT p.id, p.copies_v, p.rotation, p.width, p.height, COALESCE(cl.tier, 0) AS tier, ${isSensitive("p")} AS sens,
               ${NO_DATE} AS nodate, p.unidentified_count > 0 AS unnamed, MIN(COALESCE(act.n, 0), 10) * 3 AS busy, s.seen_at
        FROM photos p LEFT JOIN cl ON cl.photo_id = p.id LEFT JOIN act ON act.photo_id = p.id
@@ -98,8 +88,18 @@ export async function rankedPage(db: D1Database, email: string, cur: Cursor | nu
               substr(id, 11) || id AS k
        FROM base)
      SELECT * FROM ranked WHERE ?9 IS NULL OR score < ?9 OR (score = ?9 AND k > ?10)
-     ORDER BY score DESC, k LIMIT ?11`,
-  ).bind(email, c.me, JSON.stringify(c.close), JSON.stringify(c.wider), t - ACTIVE_MS, t, now - SEEN_MS, t - KEEP_MS,
+     ORDER BY score DESC, k LIMIT ?11`;
+
+/**
+ * One page of the ranked feed, after `cur`. Score: circle × 100 (me 3, close family 2, their families 1), then up to
+ * 30 for recent activity, 10 for each kind of help a photo needs (faces to name, no date; twice that outside the
+ * family circles, so the fill leans to photos that need help; none for sensitive photos, which get no question),
+ * and 10 when not seen in the last KEEP_MS. Ties go by the random part of the id, so equal photos come in no set order.
+ */
+export async function rankedPage(db: D1Database, email: string, cur: Cursor | null, now = Date.now()) {
+  const t = cur?.t ?? now;
+  const c = await circles(db, email);
+  const { results } = await db.prepare(RANK_SQL).bind(email, c.me, JSON.stringify(c.close), JSON.stringify(c.wider), t - ACTIVE_MS, t, now - SEEN_MS, t - KEEP_MS,
     cur?.s ?? null, cur?.k ?? "", PAGE + 1).all<any>();
   const page = results.slice(0, PAGE);
   const last = page[page.length - 1];
@@ -181,7 +181,7 @@ scrollApi.get("/scroll", async (c) => {
   return c.json({ photos: await cards(db, email, rows), next, emojis: EMOJIS });
 });
 
-/** {photo_ids}: these cards were on screen. They stay out of the feed for SEEN_MS. */
+/** {photo_ids}: these cards were on screen. They stay out of the feed for SEEN_MS. Unknown or hidden ids are ignored. */
 scrollApi.post("/scroll/seen", async (c) => {
   const b: any = await c.req.json().catch(() => null);
   const ids = b?.photo_ids;
@@ -190,7 +190,9 @@ scrollApi.post("/scroll/seen", async (c) => {
   const db = c.env.DB, email = c.get("email"), now = Date.now();
   await db.batch([
     db.prepare("DELETE FROM feed_seen WHERE email = ? AND seen_at < ?").bind(email, now - KEEP_MS),
-    db.prepare("INSERT OR REPLACE INTO feed_seen (email, photo_id, seen_at) SELECT ?1, value, ?2 FROM json_each(?3)").bind(email, now, JSON.stringify([...new Set(ids)])),
+    // only listed photos: an id that does not exist, or is hidden, leaves no row
+    db.prepare(`INSERT OR REPLACE INTO feed_seen (email, photo_id, seen_at) SELECT ?1, p.id, ?2 FROM photos p WHERE p.id IN (SELECT value FROM json_each(?3)) AND ${FRONT}`)
+      .bind(email, now, JSON.stringify([...new Set(ids)])),
   ]);
   return c.json({ ok: true });
 });
