@@ -69,3 +69,5 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] Light/dark toggle (light default, per device; header button + Settings switch) — reviewed, merged 13b8662, Worker a2a37a85
 - [ ] photo-download: Download button on the photo view (works from the iPhone home-screen app) — build, opus review, merge, deploy
 - [ ] list-caps: long chip/tag lists cap at ~20 with a More link, app-wide — build, opus review, merge, deploy
+- [x] person-viewall: See all photos link on person page + header fits at mid widths — 3bf1d15 (merge pending)
+- [ ] home-requests: pending requests/questions shown on Home on first visit, then a link + count; bulk allow / dismiss (dismiss = decline) — build, opus review, merge, deploy
