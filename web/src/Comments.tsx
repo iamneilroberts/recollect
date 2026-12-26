@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, day, useMe } from "./api";
-import { appendText, MicButton } from "./Dictation";
 import type { VisitorComment } from "./api";
 import { VisitorCommentList } from "./VisitorComments";
 
@@ -16,17 +15,17 @@ type Comment = { id: string; author: string; author_name: string | null; text: s
 type Reaction = { emoji: string; count: number; mine: boolean; names: string[] };
 type Data = { comments: Comment[]; reactions: Reaction[]; emojis: string[]; visitor_comments?: VisitorComment[] };
 
-/** Family comments and emoji reactions on one photo, then what visitors left on a shared link (in their own style). */
-export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () => void | Promise<void> }) {
+/** Family comments and emoji reactions on one photo, then what visitors left on a shared link (in their own style).
+ *  New comments come from the photo's composer (#11); `v` changes when it posts. */
+export function Comments({ photoId, v, onNoted }: { photoId: string; v?: number; onNoted: () => void | Promise<void> }) {
   const [d, setD] = useState<Data | null>(null);
   const admin = useMe()?.role === "admin";
-  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   const load = useCallback(async () => {
     try { setD(await api<Data>("GET", `/api/photos/${photoId}/comments`)); } catch (e) { setErr(`Could not load comments (${(e as Error).message})`); }
-  }, [photoId]);
+  }, [photoId, v]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
 
   async function run(fn: () => Promise<unknown>, fail: string) {
@@ -34,7 +33,6 @@ export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () =>
     try { await fn(); setErr(""); await load(); } catch (e) { setErr(`${fail} (${(e as Error).message})`); } finally { setBusy(false); }
   }
   const react = (emoji: string) => run(() => api("POST", `/api/photos/${photoId}/reactions`, { emoji }), "Could not react");
-  const post = () => run(async () => { await api("POST", `/api/photos/${photoId}/comments`, { text: text.trim() }); setText(""); }, "Could not post");
   const del = (c: Comment) => confirm("Delete this comment?") && run(() => api("DELETE", `/api/photos/${photoId}/comments/${c.id}`), "Could not delete");
   const toNote = (c: Comment) => run(async () => { await api("POST", `/api/photos/${photoId}/comments/${c.id}/note`); await onNoted(); }, "Could not add it to the note");
 
@@ -53,7 +51,6 @@ export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () =>
           );
         })}
       </div>
-      <p className="sub">For chatting about the photo. To get a fact answered, use Ask the family below.</p>
       {d.comments.length === 0 && !d.visitor_comments?.length && <p className="quiet">No comments yet.</p>}
       {d.comments.map((c) => (
         <div className="comment" key={c.id}>
@@ -66,14 +63,6 @@ export function Comments({ photoId, onNoted }: { photoId: string; onNoted: () =>
         </div>
       ))}
       {d.visitor_comments && <VisitorCommentList list={d.visitor_comments} onChanged={async () => { await load(); await onNoted(); }} />}
-      <label>
-        Add a comment
-        <textarea rows={2} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Say something about this photo" />
-      </label>
-      <div className="row">
-        <MicButton onText={(t) => setText((c) => appendText(c, t))} />
-        <button className="big primary" disabled={busy || !text.trim()} onClick={post}>Post</button>
-      </div>
       {err && <p className="error">{err}</p>}
     </section>
   );

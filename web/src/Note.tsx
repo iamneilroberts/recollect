@@ -3,7 +3,7 @@ import { api, type Assertion, type NoteInfo } from "./api";
 import { appendText, MicButton } from "./Dictation";
 
 /** One line from the facts read out of a note (source 'user', not locked). */
-function factsText(facts: Assertion[]) {
+export function factsText(facts: Assertion[]) {
   const get = (f: string) => facts.find((a) => a.field === f)?.value as any;
   const out: string[] = [];
   const people = get("people") as { name: string; relation: string | null }[] | undefined;
