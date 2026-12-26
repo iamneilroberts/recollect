@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AddPhotos } from "./AddPhotos";
-import { api, scans, useHash, useMe } from "./api";
+import { api, getMe, scans, useHash, useMe } from "./api";
 import { Gallery } from "./Gallery";
 import { Batches } from "./Batches";
 import { Batch } from "./Batch";
@@ -86,10 +86,7 @@ export function App() {
   // signed in through Access but not on the family list yet: say so, instead of an app that can't load anything
   const [outsider, setOutsider] = useState<string | null>(null);
   useEffect(() => {
-    fetch("/api/me").then(async (r) => {
-      const j = r.status === 403 ? await r.json().catch(() => null) : null;
-      if (j?.error === "not_a_member") setOutsider(typeof j.email === "string" ? j.email : "");
-    }).catch(() => {});
+    getMe().catch((e) => { if (e.message === "not_a_member") setOutsider(typeof e.email === "string" ? e.email : ""); });
   }, []);
   if (outsider !== null) return <NotMember email={outsider} />;
 

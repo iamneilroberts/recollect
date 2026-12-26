@@ -76,13 +76,28 @@ export function useHash() {
   return h;
 }
 
-/** GET /api/me, asked once per page load and shared: role and has_scanned only change between visits. */
+/** GET /api/me, asked once per page load and shared by every useMe(). A failure is not kept, so the next getMe() asks
+ * again. The error's message is the server's (e.g. "not_a_member", with `email` on the error). */
 export type Me = { email: string; role: string; has_scanned?: boolean };
-let meP: Promise<Me> | null = null;
-export const getMe = () => (meP ??= api<Me>("GET", "/api/me").catch((e) => { meP = null; throw e; }));
+let meP: Promise<Me> | null = null, last: Me | null = null;
+const subs = new Set<(m: Me) => void>();
+async function fetchMe(): Promise<Me> {
+  const r = await fetch("/api/me");
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error(typeof j?.error === "string" ? j.error : `HTTP ${r.status}`), { email: j?.email });
+  return j as Me;
+}
+export const getMe = () => (meP ??= fetchMe().then((m) => { last = m; subs.forEach((f) => f(m)); return m; }, (e) => { meP = null; throw e; }));
+/** After a new batch, key or upload: ask again if this person didn't count as scanning yet, so the Batches tab and
+ * Home's scan card appear without a reload. */
+export const refreshMe = () => { if (!scans(last)) { meP = null; getMe().catch(() => {}); } };
 export function useMe() {
-  const [m, setM] = useState<Me | null>(null);
-  useEffect(() => { getMe().then(setM).catch(() => {}); }, []);
+  const [m, setM] = useState<Me | null>(last);
+  useEffect(() => {
+    subs.add(setM);
+    getMe().then(setM).catch(() => {});
+    return () => { subs.delete(setM); };
+  }, []);
   return m;
 }
 /** Who sees the scanning tools (the Batches tab, Home's scan card, station keys): admins, and anyone who has scanned or

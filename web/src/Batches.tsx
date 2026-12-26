@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, refreshMe } from "./api";
 import { MediaSelect } from "./Ingest";
 
 type Row = { id: string; title: string; physical_source: string | null; priors_status: string; active: boolean; photo_count: number };
@@ -26,6 +26,7 @@ export function Batches() {
     setBusy(true);
     try {
       const b = await api<{ id: string }>("POST", "/api/batches", { title: title.trim(), context, physical_source: source.trim() || null, media });
+      refreshMe();
       location.hash = `#/batches/${b.id}`;
     } catch (err) {
       setError(`Could not create the batch (${(err as Error).message})`);

@@ -483,6 +483,7 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .viewtabs { margin:.25rem 0 .5rem; overflow-x:auto; scrollbar-width:none; }
 .viewtabs a { flex:1 0 auto; white-space:nowrap; }
 .gsearch .viewtabs { margin-top:0; }
+@media (max-width:400px) { .viewtabs a { padding:.55rem .3rem; font-size:.9rem; } } /* all five fit at 360px */
 .decades { position:sticky; top:0; z-index:4; background:var(--bg); padding:.4rem 0; flex-wrap:nowrap; overflow-x:auto; }
 .tline h3 { margin:1rem 0 .25rem; }
 .tline h4 { margin:.6rem 0 .3rem; }

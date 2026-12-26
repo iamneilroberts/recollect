@@ -103,7 +103,7 @@ export function PersonSharing({ id, name, p, admin, onSaved }: { id: string; nam
       {!isDefault && <button className="linkish" onClick={() => save({ egress_pref: null }, "Back to the default.")}>Use the default</button>}
       {admin && (
         <form onSubmit={(e) => { e.preventDefault(); save({ steward_email: steward.trim() || null }, "Saved."); }}>
-          <label>Who approves {name}'s photos? Leave blank for an admin.<input type="email" value={steward} onChange={(e) => { setSteward(e.target.value); setMsg(""); }} placeholder="name@example.com" /></label>
+          <label>Who allows {name}'s photos to be shared? Leave blank for an admin.<input type="email" value={steward} onChange={(e) => { setSteward(e.target.value); setMsg(""); }} placeholder="name@example.com" /></label>
           <button className="big">Save</button>
         </form>
       )}

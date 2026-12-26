@@ -13,6 +13,9 @@ const NOTIFY: [keyof Prefs, string][] = [
   ["family_week", "Each Monday, what the family added last week"],
 ];
 
+/** The home-screen app, where the sign-out page would be a dead end with no address bar to leave it. */
+const standalone = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
+
 /** My email choices, a way to my hidden photos, and (admins) the admin page. */
 export function Settings() {
   const me = useMe();
@@ -65,7 +68,7 @@ export function Settings() {
         <p><a href="#/hidden">Hidden photos</a></p>
         {admin && <p><a href="#/admin">Admin: people with access</a></p>}
         <p><FeedbackLink /></p>
-        {me && <p className="who">Signed in as {me.email} · <a href="/cdn-cgi/access/logout">Sign out</a></p>}
+        {me && <p className="who">Signed in as {me.email}{!standalone && <> · <a href="/cdn-cgi/access/logout">Sign out</a></>}</p>}
       </section>
     </main>
   );
