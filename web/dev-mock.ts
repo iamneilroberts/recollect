@@ -354,7 +354,7 @@ export function mockApi(): Plugin {
     { email: "nell.b@example.com", name: "Nell", relation: "Friend", detail: null, message: null, invited_by: null, status: "pending", created_at: Date.now() - 3600e3 },
   ];
   let myJoin: Omit<Jr, "email" | "invited_by"> | null = null;
-  const notify = { share_request: true, question: true, family_week: false,
+  const notify = { share_request: false, question: false, family_week: false,
     activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true,
     email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: true,
     push_reaction: true, push_comment: true, push_edit: true, push_new_photo_of_me: true };

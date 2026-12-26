@@ -13,7 +13,9 @@ import { familyWeek, recapLines, weekStart } from "./kudos";
 import { myRequests } from "./egress";
 
 // activity_*: which kinds of activity (activity.ts) show on the Activity page and the bell. In-app only.
-// email_*: activity in the daily digest; off until the user turns them on. email_join_request: admins only, on for them.
+// share_request, question, family_week and email_*: every email kind is off until the user turns it on (a saved
+// choice, made before these defaults changed, still stands).
+// email_*: activity in the daily digest. email_join_request: admins only, on for them.
 // push_*: phone notifications (push.ts); on, because subscribing a device is itself the opt-in.
 // The old new_photo_of_me switch (0016) became email_new_photo_of_me: a saved new_photo_of_me row still counts until
 // the new switch is saved, and PUT still takes the old name.
@@ -23,7 +25,7 @@ export const KINDS = ["share_request", "question", "family_week",
   "push_reaction", "push_comment", "push_edit", "push_new_photo_of_me"] as const;
 type Kind = (typeof KINDS)[number];
 const DEFAULTS: Record<Kind, boolean> = {
-  share_request: true, question: true, family_week: false,
+  share_request: false, question: false, family_week: false,
   activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true,
   email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false,
   push_reaction: true, push_comment: true, push_edit: true, push_new_photo_of_me: true,

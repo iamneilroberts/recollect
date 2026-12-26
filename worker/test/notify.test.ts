@@ -94,7 +94,7 @@ describe("email kinds", () => {
   it("activity email is opt-in; admins get join requests by default; the old new_photo_of_me switch carries over", async () => {
     const p = await prefs(SAL);
     expect(p).toMatchObject({ email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false,
-      share_request: true, question: true, family_week: false });
+      share_request: false, question: false, family_week: false });
     expect((await prefs(ELLA)).email_join_request).toBe(true);
     expect((await ok("PUT", "/api/notify", ELLA, { email_join_request: false })).prefs.email_join_request).toBe(false);
     // a saved 0016 row counts until the new switch is saved; PUT still takes the old name

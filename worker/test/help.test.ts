@@ -26,7 +26,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   forgetCounts();
   await E.DB.exec(
-    "DELETE FROM questions; DELETE FROM feed_skips; DELETE FROM help_log; DELETE FROM face_groups; DELETE FROM faces; DELETE FROM assertions; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM jobs; DELETE FROM batches WHERE id != 'unsorted';",
+    "DELETE FROM questions; DELETE FROM notify_prefs; DELETE FROM feed_skips; DELETE FROM help_log; DELETE FROM face_groups; DELETE FROM faces; DELETE FROM assertions; DELETE FROM photos; DELETE FROM users; DELETE FROM people; DELETE FROM jobs; DELETE FROM batches WHERE id != 'unsorted';",
   );
   for (const [email, role] of [[NEIL, "admin"], [KAT, "member"], [SAL, "member"]])
     await E.DB.prepare("INSERT INTO users (email, role, created_at) VALUES (?, ?, 0)").bind(email, role).run();
@@ -109,6 +109,8 @@ describe("attention", () => {
     expect(await cardsOf(KAT)).toEqual({ asked: 1 });
     expect(await cardsOf(SAL)).toEqual({ asked: 1 });
     expect(await cardsOf(NEIL)).toEqual({ asked: 1 });
+    expect(await buildDigest(E.DB, SAL, 0)).toBeNull(); // question emails are opt-in
+    await E.DB.prepare("INSERT INTO notify_prefs (email, kind, enabled) VALUES (?, 'question', 1)").bind(SAL).run();
     expect((await buildDigest(E.DB, SAL, 0))?.text).toContain("1 family question is waiting for you");
     expect(await buildDigest(E.DB, SAL, Date.now() + 1000)).toBeNull(); // nothing new since then
   });

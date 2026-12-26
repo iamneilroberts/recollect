@@ -317,14 +317,17 @@ describe("email notifications (#18)", () => {
 
   it("saves choices per user, with defaults", async () => {
     expect(await get(KID, "/api/notify")).toEqual({ sending: false, prefs: {
-      share_request: true, question: true, family_week: false,
+      share_request: false, question: false, family_week: false, // every email is opt-in
       activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true, // Activity page and bell (0036)
       email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: false, // opt-in (0039)
       push_reaction: true, push_comment: true, push_edit: true, push_new_photo_of_me: true, // on once a device subscribes
     } });
     expect((await req(KID, "/api/notify", { bogus: true }, "PUT")).status).toBe(400);
-    expect((await (await req(KID, "/api/notify", { share_request: false }, "PUT")).json() as any).prefs.share_request).toBe(false);
-    expect((await get(MOM, "/api/notify")).prefs.share_request).toBe(true);
+    expect((await (await req(KID, "/api/notify", { share_request: true }, "PUT")).json() as any).prefs.share_request).toBe(true);
+    expect((await get(MOM, "/api/notify")).prefs.share_request).toBe(false);
+    // a choice saved before the defaults changed still stands
+    await E.DB.prepare("INSERT INTO notify_prefs (email, kind, enabled) VALUES (?, 'question', 1)").bind(MOM).run();
+    expect((await get(MOM, "/api/notify")).prefs.question).toBe(true);
   });
 
   it("queues one digest per user with something new and sends it once", async () => {
@@ -333,6 +336,8 @@ describe("email notifications (#18)", () => {
     const mom = await mkPerson("Mom", MOM);
     await tag(p, mom);
     await req(KID, "/api/shares", { target_type: "photo", target_id: p }); // asks Mom
+    expect((await get(MOM, "/api/notify/preview")).subject).toBeNull(); // opt-in
+    await req(MOM, "/api/notify", { share_request: true }, "PUT");
     expect((await get(MOM, "/api/notify/preview")).subject).toBe("Recollect: 1 new thing for you");
     expect((await get(KID, "/api/notify/preview")).subject).toBeNull();
     await runNotifications(E, DAYTIME, fake);
@@ -345,6 +350,7 @@ describe("email notifications (#18)", () => {
   it("the default sender only logs", async () => {
     const p = await mkPhoto();
     await tag(p, await mkPerson("Mom", MOM));
+    await req(MOM, "/api/notify", { share_request: true }, "PUT");
     await req(KID, "/api/shares", { target_type: "photo", target_id: p });
     await runNotifications(E, DAYTIME);
     expect(await E.DB.prepare("SELECT email, sent_via FROM notify_outbox").all().then((r: any) => r.results)).toEqual([{ email: MOM, sent_via: "log" }]);
