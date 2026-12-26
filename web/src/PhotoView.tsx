@@ -76,6 +76,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const setShowFaces = (v: boolean) => { facesOn = v; setShowFacesState(v); };
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [ready, setReady] = useState<File | null>(null);
   const [noteDirty, setNoteDirty] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [full, setFull] = useState(false); // phones: the details sheet pulled up over the photo
@@ -268,7 +269,12 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
   const chipText = (f: Face) =>
     f.status === "confirmed" ? `${f.person_name} ✓` : f.status === "suggested" ? `${f.person_name ?? "Someone"}?` : f.status === "auto" ? `${f.person_name} · auto` : f.status === "ignored" ? "Ignored" : "Unknown";
 
-  // Save one photo with its caption and date embedded: share sheet where files can be shared (iPhone: Save Image), else a download
+  // Save one photo with its caption and date embedded. Phones and the home-screen app use the share sheet (iPhone: Save Image);
+  // iOS drops the tap's permission while a big original downloads, so then the file waits behind a second "Save photo" tap.
+  const sheetOk = matchMedia("(pointer: coarse), (display-mode: standalone)").matches;
+  const shareReady = async (f: File) => {
+    try { await navigator.share({ files: [f] }); setReady(null); } catch (e) { if ((e as Error).name !== "AbortError") throw e; }
+  };
   const download = async () => {
     setSaving(true);
     setError("");
@@ -276,14 +282,17 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       const r = await fetch(`/img/original/${photo.id}`);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
-        throw new Error(j.state === "pending" || /waiting/.test(j.error ?? "") ? "Asked the people in this photo; you can download it once they allow it." : j.error ?? `HTTP ${r.status}`);
+        throw new Error(r.status === 404 ? "This photo isn't available." : j.state === "pending" || /waiting/.test(j.error ?? "") ? "Asked the people in this photo; you can download it once they allow it." : j.error ?? `HTTP ${r.status}`);
       }
       const blob = await r.blob();
-      const ext = { "image/jpeg": "jpg", "image/png": "png", "image/tiff": "tif", "image/webp": "webp" }[blob.type] ?? "jpg";
+      const ext = { "image/jpeg": "jpg", "image/png": "png", "image/tiff": "tif", "image/webp": "webp", "image/heic": "heic" }[blob.type] ?? "jpg";
       const when = photo.taken_at?.slice(0, 10) ?? photo.year_lo ?? "undated";
       const file = new File([blob], `recollect-${when}-${photo.id}.${ext}`, { type: blob.type });
-      if (navigator.canShare?.({ files: [file] })) {
-        try { await navigator.share({ files: [file] }); } catch (e) { if ((e as Error).name !== "AbortError") throw e; }
+      if (sheetOk && navigator.canShare?.({ files: [file] })) {
+        try { await shareReady(file); } catch (e) {
+          if ((e as Error).name !== "NotAllowedError") throw e;
+          setReady(file);
+        }
       } else {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(file);
@@ -292,11 +301,13 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       }
     } catch (e) {
-      setError((e as Error).message);
+      setError(e instanceof TypeError ? "No connection; try again." : (e as Error).message);
     } finally {
       setSaving(false);
     }
   };
+  // the second tap: share() runs first thing, with no await before it
+  const dlTap = () => { if (ready) shareReady(ready).catch((e) => setError((e as Error).message)); else download(); };
 
   return (
     <main className={"page photo" + (fs ? " fs" : "")}>
@@ -316,7 +327,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         <button className="ptool" onClick={toggleStar} aria-pressed={!!photo.starred} aria-label={photo.starred ? "Remove star" : "Star this photo"}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill={photo.starred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z" /></svg>
         </button>
-        <button className="ptool" onClick={download} disabled={saving} aria-label={saving ? "Preparing download" : "Download this photo"}>
+        <button className="ptool" onClick={dlTap} disabled={saving} aria-label={saving ? "Preparing download" : ready ? "Save photo" : "Download this photo"}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
         </button>
         <button className="ptool" aria-label="More: rotate, adjust, restore, move, albums, sharing, hide"
@@ -490,7 +501,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         >
           ↻ Rotate
         </button>
-        <button className="big" onClick={download} disabled={saving}>{saving ? "Preparing…" : "⬇ Download"}</button>
+        <button className="big" onClick={dlTap} disabled={saving}>{saving ? "Preparing…" : ready ? "Save photo" : "⬇ Download"}</button>
+        {error && <p className="error">{error}</p>}
         {note && <p className="note">{note}</p>}
         <RestoreCard id={photo.id} rotation={rot} copiesV={photo.copies_v} sensitive={photo.privacy?.sensitive} onChanged={load} />
         <h4>Move this photo to another batch</h4>
