@@ -5,8 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Recollect · The family album that remembers</title>
     <meta name="description" content="Our family's old photos, kept safe and filled in together." />
-    <meta name="theme-color" content="#faf7f2" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1b1815" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#faf7f2" />
+    <script>
+      // light unless this browser chose dark with the header toggle; set before the first paint so there is no flash
+      try { if (localStorage.getItem("theme") === "dark") { document.documentElement.dataset.theme = "dark"; document.querySelector('meta[name="theme-color"]').content = "#1b1815"; } } catch (e) {}
+    </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- use-credentials: the app sits behind Cloudflare Access, which needs the cookie on the manifest fetch too -->
