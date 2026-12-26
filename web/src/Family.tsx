@@ -76,7 +76,7 @@ export function Family({ id, name, self, onLoaded }: { id: string; name: string;
           <p className="sub">Family you've described</p>
           {[...groups.values()].map((xs) => (
             <p key={xs[0].relation.toLowerCase()} className="said">
-              <strong>{xs[0].relation}</strong>: {xs.map((x, i) => <span key={x.id}>{i > 0 && ", "}{to(x)}</span>)}
+              <strong>{xs[0].relation[0].toUpperCase() + xs[0].relation.slice(1)}</strong>: {xs.map((x, i) => <span key={x.id}>{i > 0 && ", "}{to(x)}</span>)}
             </p>
           ))}
         </div>

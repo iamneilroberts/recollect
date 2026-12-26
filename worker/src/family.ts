@@ -123,8 +123,12 @@ async function described(db: D1Database, id: string, mine: { person_a: string; p
   const linked = (x: string) => mine.some((r) => (r.person_a === anchor.id && r.person_b === x) || (r.person_a === x && r.person_b === anchor.id));
   const todo = said.filter((p) => IMPLIED[bare(p.relation)] && !linked(p.id));
   const g = todo.length ? await parentGraph(db) : new Map<string, Set<string>>();
+  // a link the family removed on purpose is not suggested again
+  const removed = new Set(todo.length ? (await db.prepare("SELECT person_a, person_b, type FROM relationships_removed WHERE ?1 IN (person_a, person_b)")
+    .bind(anchor.id).all<{ person_a: string; person_b: string; type: string }>()).results.map((r) => `${r.person_a} ${r.person_b} ${r.type}`) : []);
   const suggest = todo.flatMap((p) => {
     const rel = IMPLIED[bare(p.relation)];
+    if (removed.has(rowOf(anchor.id, rel, p.id)!.join(" "))) return [];
     if (rel === "child" ? makesLoop(g, anchor.id, p.id) : rel === "parent" && makesLoop(g, p.id, anchor.id)) return [];
     const other = isAnchor ? { id: p.id, display_name: p.display_name } : anchor;
     return [{ relation: isAnchor ? rel : FLIP[rel], other, because: bare(p.relation) }];

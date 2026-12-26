@@ -223,6 +223,13 @@ describe("Who are they to you? in the Family section", () => {
     expect(ella.suggest).toEqual([]);
     expect(ella.siblings.map((x: any) => x.display_name)).toEqual(["Sal"]);
     expect((await fam(ids.Otto)).suggest.map((x: any) => x.other.display_name).sort()).toEqual(["Ivy", "Kat", "Ruby"]);
+    // a link removed on purpose is not suggested again, from either page
+    await req(MOM, `/api/people/${ids.Kat}/family`, { relation: "spouse", person_id: ids.Otto });
+    await req(MOM, `/api/people/${ids.Otto}/family/spouse/${ids.Kat}`, undefined, "DELETE");
+    await req(MOM, `/api/people/${ids.Otto}/family`, { relation: "child", person_id: ids.Ivy });
+    await req(MOM, `/api/people/${ids.Ivy}/family/parent/${ids.Otto}`, undefined, "DELETE");
+    expect((await fam(ids.Otto)).suggest.map((x: any) => x.other.display_name)).toEqual(["Ruby"]);
+    expect((await fam(ids.Kat)).suggest).toEqual([]);
   });
 });
 
