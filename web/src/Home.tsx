@@ -13,7 +13,7 @@ import { InviteButton } from "./Join";
 import { Bell } from "./Activity";
 
 type Named = { id: string; name: string; photos: number };
-type HomeData = {
+export type HomeData = {
   name: string | null; added: number; recent: ImgInfo[]; enriched: number; named: Named[];
   places: { id: string; name: string | null; city: string | null }[]; events: { id: string; name: string }[];
   notes: { id: string; text: string; target_type: string; target_id: string; photos: number }[];
@@ -25,6 +25,19 @@ type Night = { last: { started_at: number; checked: number; fixes: number; rever
 const greeting = () => { const h = new Date().getHours(); return h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 const short = (s: string, n = 48) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const targetHref = (t: string, id: string) => `#/${t === "batch" ? "batches" : t === "person" ? "people" : `${t}s`}/${id}`;
+
+export type NewsLine = { key: string; text: string; href?: string };
+/** "New this week": newly named people, new places, events and notes (Home, and an occasional card in the members' feed). */
+export const newsLines = (d: HomeData, nightFixes = 0): NewsLine[] => [
+  ...d.named.map((p) => ({ key: `n${p.id}`, text: `${p.name} is now named in ${plural(p.photos, "photo")}`, href: `#/people/${p.id}` })),
+  ...d.places.map((p) => ({ key: `p${p.id}`, text: `New place: ${[placeName(p), p.name ? p.city : null].filter(Boolean).join(", ")}`, href: `#/places/${p.id}` })),
+  ...d.events.map((e) => ({ key: `e${e.id}`, text: `New event: ${e.name}`, href: `#/events/${e.id}` })),
+  ...d.notes.map((n) => ({ key: `t${n.id}`, text: `Note “${short(n.text)}”${n.photos ? ` filled in ${plural(n.photos, "photo")}` : " was added"}`, href: targetHref(n.target_type, n.target_id) })),
+  ...(nightFixes > 0 ? [{ key: "night", text: `Overnight, Recollect fixed ${plural(nightFixes, "detail")} on its own` }] : []),
+];
+export function NewsList({ lines }: { lines: NewsLine[] }) {
+  return <ul className="news">{lines.map((l) => <li key={l.key}>{l.href ? <a href={l.href}>{l.text}</a> : l.text}</li>)}</ul>;
+}
 
 /** #40: the signed-in landing page. Add photos, what is waiting for you, what is new this week. */
 export function Home() {
@@ -56,13 +69,7 @@ export function Home() {
   const reading = up ? up.queued + up.processing : 0;
   const nightFixes = night && night.started_at > Date.now() - 7 * 864e5 ? night.fixes - night.reverted : 0;
 
-  const lines: { key: string; text: string; href?: string }[] = d ? [
-    ...d.named.map((p) => ({ key: `n${p.id}`, text: `${p.name} is now named in ${plural(p.photos, "photo")}`, href: `#/people/${p.id}` })),
-    ...d.places.map((p) => ({ key: `p${p.id}`, text: `New place: ${[placeName(p), p.name ? p.city : null].filter(Boolean).join(", ")}`, href: `#/places/${p.id}` })),
-    ...d.events.map((e) => ({ key: `e${e.id}`, text: `New event: ${e.name}`, href: `#/events/${e.id}` })),
-    ...d.notes.map((n) => ({ key: `t${n.id}`, text: `Note “${short(n.text)}”${n.photos ? ` filled in ${plural(n.photos, "photo")}` : " was added"}`, href: targetHref(n.target_type, n.target_id) })),
-    ...(nightFixes > 0 ? [{ key: "night", text: `Overnight, Recollect fixed ${plural(nightFixes, "detail")} on its own` }] : []),
-  ] : [];
+  const lines = d ? newsLines(d, nightFixes) : [];
 
   const sub = d && cards
     ? [d.enriched ? `${plural(d.enriched, "photo")} got new details this week.` : "",
@@ -130,11 +137,7 @@ export function Home() {
                 {d.added > d.recent.length && <a className="cell more" href="#/photos">+{d.added - d.recent.length}</a>}
               </div>
             )}
-            {lines.length > 0 && (
-              <ul className="news">
-                {lines.map((l) => <li key={l.key}>{l.href ? <a href={l.href}>{l.text}</a> : l.text}</li>)}
-              </ul>
-            )}
+            {lines.length > 0 && <NewsList lines={lines} />}
             {d && !d.recent.length && !lines.length && <p className="sub">Nothing new this week. Scan a few prints and they'll show up here.</p>}
           </div>
         </div>
