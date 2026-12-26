@@ -345,7 +345,8 @@ export function mockApi(): Plugin {
     { email: ME, role: "admin", person_id: null, created_at: Date.now() - 9e8 },
     { email: "milo@example.com", role: "member", person_id: "sal", created_at: Date.now() - 5e8 },
   ];
-  const notify = { share_request: true, question: true, new_photo_of_me: false, family_week: false };
+  const notify = { share_request: true, question: true, new_photo_of_me: false, family_week: false,
+    activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true };
   const privacyOf = (id: string) => {
     const h = hid.get(id), s = sens.get(id);
     return { hidden: !!h, hidden_by: h?.by ?? null, hidden_at: h?.at ?? null, can_hide: !h, can_unhide: !!h, sensitive: !!s, sensitive_by: s?.by ?? null, sensitive_at: s?.at ?? null, can_clear_sensitive: !!s };
@@ -870,6 +871,21 @@ export function mockApi(): Plugin {
   ];
   const skips = new Map<string, number>();
   let homeSeen = 0; // Home's notices: the newest one shown (settings 'home_seen:<email>' on the server)
+  let actSeen = 0; // the Activity bell: the newest event seen (settings 'activity_seen:<email>' on the server)
+  const actStart = Date.now();
+  /** Activity lines as GET /api/activity groups them (activity.ts), pinned to when the mock started. */
+  const activity = () => {
+    const min = 60_000, hr = 60 * min, ph = (...ids: string[]) => ids.map((id) => img(photos.find((p) => p.id === id)!));
+    const all = [
+      { key: "face_confirmed|0|", kind: "face_confirmed", at: actStart - 20 * min, text: "3 new photos of you, tagged by Kat", quote: null, emojis: [], actors: ["Kat"], person_id: "otto", photos: ph("p1", "p2", "p5"), photo_count: 3, pref: "activity_face_confirmed" },
+      { key: "reaction|0|pp2", kind: "reaction", at: actStart - 2 * hr, text: "Sal and 2 others reacted to a photo of you", quote: null, emojis: ["❤️", "😂"], actors: ["Sal", "Nell", "Bea"], person_id: null, photos: ph("p2"), photo_count: 1, pref: "activity_reaction" },
+      { key: "comment|0|pp5", kind: "comment", at: actStart - 5 * hr, text: "Nell commented on a photo of you", quote: "That's the old blue car! We drove it to the lake every summer.", emojis: [], actors: ["Nell"], person_id: null, photos: ph("p5"), photo_count: 1, pref: "activity_comment" },
+      { key: "edit|-1|aotto", kind: "edit", at: actStart - 26 * hr, text: "Otto updated the date and place of 2 photos of you", quote: null, emojis: [], actors: ["Otto"], person_id: null, photos: ph("p7", "p9"), photo_count: 2, pref: "activity_edit" },
+      { key: "comment|-3|abea", kind: "comment", at: actStart - 74 * hr, text: "Bea commented on 2 photos you commented on", quote: null, emojis: [], actors: ["Bea"], person_id: null, photos: ph("p3", "p4"), photo_count: 2, pref: "activity_comment" },
+      { key: "answer|-6|akat", kind: "answer", at: actStart - 146 * hr, text: "Kat answered a question about a photo of you", quote: null, emojis: [], actors: ["Kat"], person_id: null, photos: ph("p6"), photo_count: 1, pref: "activity_comment" },
+    ];
+    return all.filter((i) => (notify as any)[i.pref]).map(({ pref: _, ...i }) => ({ ...i, unread: i.at > actSeen }));
+  };
   let badgeSeen = false; // kudos: my "first face" badge is new until the feed shows it
   const helpLog: { email: string; kind: string; n: number; at: number }[] = [
     { email: ME, kind: "face", n: 3, at: Date.now() - 86_400_000 }, { email: "kat@example.com", kind: "date", n: 9, at: Date.now() - 2 * 3600_000 },
@@ -1599,6 +1615,9 @@ export function mockApi(): Plugin {
             return send({ seen: homeSeen, items });
           }
           if (path === "/api/home/notices/seen" && m === "POST") { homeSeen = Math.max(homeSeen, Math.min(body.at, Date.now())); return send({ ok: true }); }
+          if (path === "/api/activity" && m === "GET") return send({ seen: actSeen, items: activity(), next: null });
+          if (path === "/api/activity/count" && m === "GET") return send({ unread: activity().filter((i) => i.unread).length });
+          if (path === "/api/activity/seen" && m === "POST") { actSeen = Math.max(actSeen, Math.min(body.at, Date.now())); return send({ ok: true }); }
           if (path === "/api/attention") {
             const dup = hygiene();
             const n = {

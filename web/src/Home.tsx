@@ -9,6 +9,7 @@ import { HomeGoals } from "./Goals";
 import { YearCard } from "./Year";
 import { HomeNotices } from "./Notices";
 import { GearIcon } from "./Settings";
+import { Bell } from "./Activity";
 
 type Named = { id: string; name: string; photos: number };
 type HomeData = {
@@ -71,6 +72,7 @@ export function Home() {
     <main className="page home">
       <div className="hometop">
         <a className="wordmark homemark" href="#/">Recollect</a>
+        <Bell className="homebell" />
         <a className="homegear" href="#/settings" aria-label="Settings"><GearIcon /></a>
       </div>
       <h2>{d?.name ? `${greeting()}, ${d.name}` : "Welcome back"}</h2>
