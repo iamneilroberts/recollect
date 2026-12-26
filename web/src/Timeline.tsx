@@ -10,12 +10,13 @@ type TPhoto = ImgInfo & ListMeta & { year_lo: number; year_hi: number };
 const mid = (p: TPhoto) => (p.year_lo + p.year_hi) / 2;
 const decadeOf = (p: TPhoto) => Math.floor(mid(p) / 10) * 10;
 
-export function ViewTabs({ cur }: { cur: "timeline" | "map" }) {
+export function ViewTabs({ cur }: { cur: "timeline" | "map" | "explore" }) {
   return (
     <div className="chips viewtabs">
       <a className="chip" href="#/photos">Recent</a>
       <a className={"chip" + (cur === "timeline" ? " on" : "")} href="#/timeline" aria-current={cur === "timeline" ? "page" : undefined}>Timeline</a>
       <a className={"chip" + (cur === "map" ? " on" : "")} href="#/map" aria-current={cur === "map" ? "page" : undefined}>Map</a>
+      <a className={"chip" + (cur === "explore" ? " on" : "")} href="#/explore" aria-current={cur === "explore" ? "page" : undefined}>Explore</a>
     </div>
   );
 }

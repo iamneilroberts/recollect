@@ -191,6 +191,7 @@ export function useSearch({ browse = false } = {}) {
         <div className="chips fchips">
           {browse && <a className="chip" href="#/timeline">Timeline</a>}
           {browse && <a className="chip" href="#/map">Map</a>}
+          {browse && <a className="chip" href="#/explore">Explore</a>}
           <button className={"chip" + (starred ? " on" : "")} aria-pressed={starred} onClick={() => setStarred(!starred)}>★ Starred</button>
           <button className={"chip" + (unnamed ? " on" : "")} aria-pressed={unnamed} onClick={() => setUnnamed(!unnamed)}>Faces to name</button>
           {people.length > 0 && (
