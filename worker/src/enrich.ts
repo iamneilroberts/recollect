@@ -297,6 +297,19 @@ export const materializeStatements = (db: D1Database, now: number) => [
   ).bind(now),
 ];
 
+/** Out-of-date photos (a face named, family or a note changed what Claude would be told) that no one has touched for
+ *  RECHECK_QUIET_MS go back to the queue on their own, oldest first, while fewer than RECHECK_MAX photos are queued or
+ *  running, so a family tree import doesn't start hundreds of reads at once. */
+export const RECHECK_QUIET_MS = 10 * 60_000;
+export const RECHECK_MAX = 40;
+export const recheckStatement = (db: D1Database, now: number) => db.prepare(
+  `UPDATE photos SET enrich_status = 'queued'
+   WHERE id IN (SELECT id FROM photos WHERE enrich_stale = 1 AND enrich_status = 'done' AND enrich_stale_at < ?1
+                  AND status = 'ready' AND discarded = 0 AND back_of IS NULL AND ${notFlagged("photos")}
+                ORDER BY enrich_stale_at, id
+                LIMIT MAX(0, ${RECHECK_MAX} - (SELECT COUNT(*) FROM photos WHERE enrich_status IN ('queued','running'))))`,
+).bind(now - RECHECK_QUIET_MS);
+
 export const enrichAgent = new Hono<HEnv>();
 
 const NEIGHBOUR_FIELDS = ["caption", "date_earliest", "date_latest", "place", "event"];

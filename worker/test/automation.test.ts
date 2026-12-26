@@ -74,6 +74,34 @@ async function nightResult(ids: string[], fields: (id: string) => Record<string,
   return result(j, { model: "sonnet", photos: ids.map((id) => ({ id, fields: fields(id) })) });
 }
 
+describe("out-of-date photos are re-read after 10 quiet minutes", () => {
+  const staleAt = (id: string, at: number) => E.DB.prepare("UPDATE photos SET enrich_stale = 1, enrich_stale_at = ? WHERE id = ?").bind(at, id).run();
+  it("waits 10 minutes from the last change, then queues it; hidden photos are never read", async () => {
+    const a = await mkPhoto(), h = await mkPhoto();
+    await staleAt(a, Date.now() - 60_000);
+    expect(await claim(["enrich"])).toBeNull(); // changed a minute ago: still waiting
+    await staleAt(a, Date.now() - 11 * 60_000);
+    await staleAt(h, Date.now() - 11 * 60_000);
+    await E.DB.prepare("UPDATE photos SET hidden_at = 1, hidden_by = 'neil@example.com' WHERE id = ?").bind(h).run();
+    expect((await claim(["enrich"]))!.payload.photo_ids).toEqual([a]);
+    expect((await E.DB.prepare("SELECT enrich_status, enrich_stale FROM photos WHERE id = ?").bind(a).first())).toEqual({ enrich_status: "running", enrich_stale: 0 });
+  });
+  it("a new change restarts the wait", async () => {
+    const a = await mkPhoto();
+    await staleAt(a, Date.now() - 11 * 60_000);
+    const { markStale } = await import("../src/shown");
+    await markStale(E.DB, "id = ?", a).run();
+    expect(await claim(["enrich"])).toBeNull();
+  });
+  it("queues no more while 40 photos are already queued or running", async () => {
+    for (let i = 0; i < 40; i++) await mkPhoto("unsorted", { status: "running" });
+    const a = await mkPhoto();
+    await staleAt(a, 0);
+    await claim(["enrich"]);
+    expect((await E.DB.prepare("SELECT enrich_status FROM photos WHERE id = ?").bind(a).first()).enrich_status).toBe("done");
+  });
+});
+
 describe("overnight re-checks (#39)", () => {
   it("the window is in UTC hours and a night is named by the date it started", () => {
     const at = (iso: string) => Date.parse(iso);

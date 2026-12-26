@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { batchContextStatements, type HEnv } from "./batches";
-import { applyEnrichResult, checkEnrichResult, materializeStatements, validateEnrichResult } from "./enrich";
+import { applyEnrichResult, checkEnrichResult, materializeStatements, recheckStatement, validateEnrichResult } from "./enrich";
 import { applyFacesResult, applyMatchResult, checkFacesResult, checkMatchResult, validateFacesResult, validateMatchResult } from "./faceresults";
 import { queueMatch } from "./faces";
 import { applyGroupResult, GROUP_COOLDOWN_MS, validateGroupResult } from "./facegroups";
@@ -72,7 +72,7 @@ jobs.post("/next", async (c) => {
 
   if (kinds.includes("enrich")) {
     const night = nightOf(c.env.BACKFILL_HOURS_UTC, now); // overnight re-checks (#39), queued before the chunks are made
-    await db.batch([...(night ? backfillStatements(db, night, now) : []), ...materializeStatements(db, now)]);
+    await db.batch([...(night ? backfillStatements(db, night, now) : []), recheckStatement(db, now), ...materializeStatements(db, now)]);
   }
   const periodic = [...(kinds.includes("scenes") ? [queueScenes(db, now)] : []), ...(kinds.includes("memories") ? [queueMemories(db, now)] : [])];
   if (periodic.length) await db.batch(periodic);
