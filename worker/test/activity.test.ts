@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import app from "../src/index";
 import { newId } from "../src/ulid";
+import { visibleEvents, type Cursor } from "../src/activity";
 
 const TEAM = "https://test.cloudflareaccess.com";
 const E = env as any;
@@ -199,6 +200,50 @@ describe("grouping, unread and seen", () => {
     await comment(a.id, "Hi", KAT);
     await send("PUT", "/api/notify", { activity_reaction: false }, SAL);
     expect(await texts(SAL)).toEqual(["Kat commented on a photo of you"]);
+    expect(await count(SAL)).toBe(1);
+  });
+
+  it("pages through 250 events from one bulk action (one shared time) and an older one: each once, none lost", async () => {
+    const older = await photo([[SAL, "confirmed"]]);
+    await react(older.id, "❤️", KAT);
+    await new Promise((r) => setTimeout(r, 5));
+    const ids = Array.from({ length: 250 }, () => newId());
+    await E.DB.batch(ids.map((id) => E.DB.prepare("INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at) VALUES (?, ?, 'ready', 'png', 1, 1, 1, 0, 0)").bind(id, id)));
+    await send("POST", "/api/photos/bulk", { photo_ids: ids, person_id: pid[SAL] }, KAT); // 250 face_confirmed rows, one `at`
+    expect(new Set((await rows()).filter((r) => r.kind === "face_confirmed").map((r) => r.photo_id)).size).toBe(250);
+    // the route: two pages, the bulk group split across them, every photo counted once, the older reaction reached
+    const pages: any[] = [];
+    let before: string | null = null;
+    do {
+      const p: any = await get(`/api/activity${before ? `?before=${encodeURIComponent(before)}` : ""}`, SAL);
+      pages.push(p);
+      before = p.next;
+    } while (before && pages.length < 5);
+    expect(pages).toHaveLength(2);
+    const items = pages.flatMap((p) => p.items);
+    expect(new Set(items.map((i) => i.key)).size).toBe(items.length); // no repeated keys
+    expect(items.filter((i) => i.kind === "face_confirmed").reduce((n, i) => n + i.photo_count, 0)).toBe(250);
+    expect(items.map((i) => i.text).at(-1)).toBe("Kat reacted to a photo of you");
+    // the raw events behind them: all 251, each exactly once
+    const seen: number[] = [];
+    let cur: Cursor | undefined;
+    for (;;) {
+      const evs = await visibleEvents(E.DB, SAL, { before: cur, limit: 200 });
+      seen.push(...evs.map((e) => e.id));
+      if (evs.length < 200) break;
+      cur = { at: evs[evs.length - 1].at, id: evs[evs.length - 1].id };
+    }
+    expect(seen).toHaveLength(251);
+    expect(new Set(seen).size).toBe(251);
+    expect((await call("/api/activity?before=123", { headers: { "Cf-Access-Jwt-Assertion": await jwt({ email: SAL }) } })).status).toBe(400);
+  });
+
+  it("the unread count looks back 30 days at most; the page still lists older events", async () => {
+    const a = await photo([[SAL, "confirmed"]]);
+    await E.DB.prepare("INSERT INTO activity (at, actor_email, kind, photo_id, detail) VALUES (?, ?, 'reaction', ?, '❤️')").bind(Date.now() - 40 * 86_400_000, KAT, a.id).run();
+    expect(await count(SAL)).toBe(0);
+    expect(await texts(SAL)).toEqual(["Kat reacted to a photo of you"]);
+    await comment(a.id, "Hi", KAT);
     expect(await count(SAL)).toBe(1);
   });
 

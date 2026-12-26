@@ -120,11 +120,10 @@ commentsApi.post("/photos/:id/reactions", async (c) => {
   if (!photo) return c.json({ error: "not found" }, 404);
   const b: any = await c.req.json().catch(() => null);
   if (!EMOJIS.includes(b?.emoji)) return c.json({ error: "invalid body" }, 400);
-  const del = await db.prepare("DELETE FROM reactions WHERE photo_id = ? AND email = ? AND emoji = ?").bind(photo.id, email, b.emoji).run();
   // the reaction's activity row goes and comes with it, so taking a reaction back leaves no ghost line
   const mark = db.prepare("DELETE FROM activity WHERE photo_id = ? AND kind = 'reaction' AND actor_email = ? AND detail = ?").bind(photo.id, email, b.emoji);
-  if (del.meta.changes) await mark.run();
-  else {
+  const [del] = await db.batch([db.prepare("DELETE FROM reactions WHERE photo_id = ? AND email = ? AND emoji = ?").bind(photo.id, email, b.emoji), mark]);
+  if (!del.meta.changes) {
     const now = Date.now();
     await db.batch([
       db.prepare("INSERT OR IGNORE INTO reactions (photo_id, email, emoji, created_at) VALUES (?, ?, ?, ?)").bind(photo.id, email, b.emoji, now),

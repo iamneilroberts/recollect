@@ -4,7 +4,6 @@
 // the photo's note and its reader. Nothing here names a face: face cards come from the matcher's suggestions and
 // the homelab's groups only.
 import { Hono } from "hono";
-import { logActivity } from "./activity";
 import type { HEnv } from "./batches";
 import { myRequests } from "./egress";
 import { duplicateCount } from "./hygiene";
@@ -387,7 +386,12 @@ helpApi.post("/photos/:id/answer", async (c) => {
   for (let attempt = 0; attempt < 5; attempt++) {
     const note = join(prev);
     if (note.length > MAX_NOTE) break;
-    const [w] = await db.batch(await noteStatements(db, photo.id, note, email, prev));
+    const [w] = await db.batch([
+      ...(await noteStatements(db, photo.id, note, email, prev)),
+      // the answer's activity row, only if this note write landed (same batch, so never one without the other)
+      db.prepare("INSERT INTO activity (at, actor_email, kind, photo_id) SELECT ?1, ?2, 'answer', ?3 WHERE EXISTS (SELECT 1 FROM photos WHERE id = ?3 AND note = ?4)")
+        .bind(Date.now(), email, photo.id, note),
+    ]);
     if (w.meta.changes === 1) {
       // an answer to the AI's question has no row in `questions`: kept here for the family's week and badges (kudos)
       // only for a question the AI really asked, and only the first answer, as for a family question
@@ -398,7 +402,6 @@ helpApi.post("/photos/:id/answer", async (c) => {
          WHERE a.subject_type = 'photo' AND a.subject_id = ?1 AND a.field = 'open_questions' AND q.type = 'text' AND q.value = ?3
          HAVING MAX(a.status NOT IN ('superseded','rejected') AND a.pending = 0) = 1`,
       ).bind(photo.id, email, text, Date.now()).run();
-      await logActivity(db, email, "answer", photo.id).run();
       forgetCounts(email);
       return c.json({ ok: true, note, first });
     }

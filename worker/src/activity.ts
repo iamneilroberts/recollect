@@ -53,8 +53,12 @@ export type Ev = {
 /** ?2 (the user's person) is confirmed in the event's photo. */
 const IN_PHOTO = "(?2 IS NOT NULL AND EXISTS (SELECT 1 FROM faces mf WHERE mf.photo_id = a.photo_id AND mf.person_id = ?2 AND mf.status = 'confirmed'))";
 
-/** The events this user may see, newest first: at in (after, before), at most `limit`, only the kinds they keep on. */
-export async function visibleEvents(db: D1Database, email: string, o: { before?: number; after?: number; limit: number }): Promise<Ev[]> {
+/** A place in the newest-first order: events strictly older than it come next. Ties on `at` (one bulk action stamps
+ * every row with the same time) are broken by id. */
+export type Cursor = { at: number; id: number };
+
+/** The events this user may see, newest first: after `after` (an at) and before `before`, at most `limit`, only the kinds they keep on. */
+export async function visibleEvents(db: D1Database, email: string, o: { before?: Cursor; after?: number; limit: number }): Promise<Ev[]> {
   const [me, prefs] = await Promise.all([
     db.prepare("SELECT person_id FROM users WHERE email = ?").bind(email).first<{ person_id: string | null }>(),
     prefsOf(db, email),
@@ -65,12 +69,12 @@ export async function visibleEvents(db: D1Database, email: string, o: { before?:
     `SELECT a.id, a.at, a.actor_email, ${NAME} AS actor_name, a.kind, a.photo_id, a.person_id, a.detail, p.copies_v, p.rotation, ${IN_PHOTO} AS mine,
             CASE WHEN a.kind = 'comment' THEN (SELECT qc.text FROM comments qc WHERE qc.id = a.detail) END AS quote
      FROM activity a JOIN photos p ON p.id = a.photo_id ${MEMBER("a.actor_email")}
-     WHERE a.actor_email != ?1 AND a.kind IN (SELECT value FROM json_each(?3)) AND a.at < ?4 AND a.at > ?5
+     WHERE a.actor_email != ?1 AND a.kind IN (SELECT value FROM json_each(?3)) AND (a.at < ?4 OR (a.at = ?4 AND a.id < ?7)) AND a.at > ?5
        AND p.status = 'ready' AND p.discarded = 0 AND ${notFlagged("p")}
        AND CASE WHEN a.kind = 'face_confirmed' THEN a.person_id IS ?2 AND ${IN_PHOTO}
            ELSE ${IN_PHOTO} OR EXISTS (SELECT 1 FROM comments mc WHERE mc.photo_id = a.photo_id AND mc.author = ?1 AND mc.created_at <= a.at) END
      ORDER BY a.at DESC, a.id DESC LIMIT ?6`,
-  ).bind(email, me.person_id, JSON.stringify(kinds), o.before ?? Number.MAX_SAFE_INTEGER, o.after ?? -1, o.limit).all<Ev>();
+  ).bind(email, me.person_id, JSON.stringify(kinds), o.before?.at ?? Number.MAX_SAFE_INTEGER, o.after ?? -1, o.limit, o.before?.id ?? Number.MAX_SAFE_INTEGER).all<Ev>();
   return results;
 }
 
@@ -88,7 +92,8 @@ const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).
 /**
  * Coalesce events (newest first) into lines, per day in the user's time zone (`tz`: getTimezoneOffset minutes):
  * reactions and comments on one photo by several people; one person's reactions or comments on several photos; one
- * person's edits; every new photo of you. Each line is newer than `seen` or not.
+ * person's edits; every new photo of you. Each line is newer than `seen` or not. A group cut by a page boundary shows
+ * as two lines, one on each page.
  */
 export function groupActivity(evs: Ev[], seen: number, tz = 0): Item[] {
   const day = (at: number) => Math.floor((at - tz * 60_000) / DAY);
@@ -104,7 +109,7 @@ export function groupActivity(evs: Ev[], seen: number, tz = 0): Item[] {
     push(groups, solo ? `${g[0].kind}|${day(g[0].at)}|a${g[0].actor_email}` : k, g);
   }
   const items: Item[] = [];
-  for (const [key, g0] of groups) {
+  for (const g0 of groups.values()) {
     const g = [...g0].sort((a, b) => b.at - a.at || b.id - a.id);
     const kind = g[0].kind;
     const actors = uniq(g.map((e) => e.actor_name));
@@ -120,7 +125,8 @@ export function groupActivity(evs: Ev[], seen: number, tz = 0): Item[] {
       : kind === "answer" ? `${who(actors)} answered a question about ${of}`
       : ids.length === 1 ? `${who(actors)} tagged you in a photo` : `${ids.length} new photos of you, tagged by ${who(actors)}`;
     items.push({
-      key, kind, at: g[0].at, unread: g[0].at > seen, text,
+      key: `${kind}:${g[0].id}`, // the group's newest event: unique across pages, and no email leaves the server
+      kind, at: g[0].at, unread: g[0].at > seen, text,
       quote: kind === "comment" && g.length === 1 && g[0].quote ? g[0].quote.slice(0, 200) : null,
       emojis: kind === "reaction" ? uniq(g.map((e) => e.detail ?? "")).filter(Boolean) : [],
       actors, person_id: kind === "face_confirmed" ? g[0].person_id : null,
@@ -135,10 +141,13 @@ const seenKey = (email: string) => `activity_seen:${email}`;
 const seenOf = async (db: D1Database, email: string) =>
   Number((await db.prepare("SELECT value FROM settings WHERE key = ?").bind(seenKey(email)).first<{ value: string }>())?.value ?? 0);
 
-/** How many lines of the Activity page are newer than the user's last look (at most 500 events are read). */
-export async function unreadCount(db: D1Database, email: string, tz = 0) {
+const COUNT_WINDOW = 30 * 86_400_000;
+
+/** How many lines of the Activity page are newer than the user's last look, counting the last 30 days at most (and at
+ * most 500 events), so someone who never opened Activity doesn't read the whole table. The bell shows 99+ past 99. */
+export async function unreadCount(db: D1Database, email: string, tz = 0, now = Date.now()) {
   const seen = await seenOf(db, email);
-  return groupActivity(await visibleEvents(db, email, { after: seen, limit: 500 }), seen, tz).length;
+  return groupActivity(await visibleEvents(db, email, { after: Math.max(seen, now - COUNT_WINDOW), limit: 500 }), seen, tz).length;
 }
 
 // ---- routes (/api/activity) ----
@@ -146,19 +155,15 @@ export async function unreadCount(db: D1Database, email: string, tz = 0) {
 export const activityApi = new Hono<HEnv>();
 const PAGE = 200;
 
-/** ?before=<at>&tz=<minutes>: grouped lines, newest first; `next` is the before= for the page after, or null. */
+/** ?before=<at>:<id>&tz=<minutes>: grouped lines, newest first; `next` is the before= for the page after, or null. */
 activityApi.get("/", async (c) => {
   const db = c.env.DB, email = c.get("email"), tz = tzOf(c.req.query("tz"));
-  const b = c.req.query("before"), before = b === undefined ? undefined : Number(b);
-  if (tz === null || (before !== undefined && !(Number.isInteger(before) && before > 0))) return c.json({ error: "invalid query" }, 400);
+  const b = c.req.query("before"), m = b === undefined ? null : /^(\d{1,16}):(\d{1,16})$/.exec(b);
+  if (tz === null || (b !== undefined && !m)) return c.json({ error: "invalid query" }, 400);
+  const before = m ? { at: Number(m[1]), id: Number(m[2]) } : undefined;
   const [seen, evs] = await Promise.all([seenOf(db, email), visibleEvents(db, email, { before, limit: PAGE })]);
-  let rows = evs, next: number | null = null;
-  if (evs.length === PAGE) { // a full page: leave the oldest instant's events whole for the next page
-    next = evs[evs.length - 1].at;
-    const cut = evs.filter((e) => e.at > next!);
-    if (cut.length) rows = cut; else next = null;
-  }
-  return c.json({ seen, items: groupActivity(rows, seen, tz), next });
+  const last = evs[evs.length - 1];
+  return c.json({ seen, items: groupActivity(evs, seen, tz), next: evs.length === PAGE ? `${last.at}:${last.id}` : null });
 });
 
 activityApi.get("/count", async (c) => {

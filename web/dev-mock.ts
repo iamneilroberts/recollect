@@ -877,12 +877,12 @@ export function mockApi(): Plugin {
   const activity = () => {
     const min = 60_000, hr = 60 * min, ph = (...ids: string[]) => ids.map((id) => img(photos.find((p) => p.id === id)!));
     const all = [
-      { key: "face_confirmed|0|", kind: "face_confirmed", at: actStart - 20 * min, text: "3 new photos of you, tagged by Kat", quote: null, emojis: [], actors: ["Kat"], person_id: "otto", photos: ph("p1", "p2", "p5"), photo_count: 3, pref: "activity_face_confirmed" },
-      { key: "reaction|0|pp2", kind: "reaction", at: actStart - 2 * hr, text: "Sal and 2 others reacted to a photo of you", quote: null, emojis: ["❤️", "😂"], actors: ["Sal", "Nell", "Bea"], person_id: null, photos: ph("p2"), photo_count: 1, pref: "activity_reaction" },
-      { key: "comment|0|pp5", kind: "comment", at: actStart - 5 * hr, text: "Nell commented on a photo of you", quote: "That's the old blue car! We drove it to the lake every summer.", emojis: [], actors: ["Nell"], person_id: null, photos: ph("p5"), photo_count: 1, pref: "activity_comment" },
-      { key: "edit|-1|aotto", kind: "edit", at: actStart - 26 * hr, text: "Otto updated the date and place of 2 photos of you", quote: null, emojis: [], actors: ["Otto"], person_id: null, photos: ph("p7", "p9"), photo_count: 2, pref: "activity_edit" },
-      { key: "comment|-3|abea", kind: "comment", at: actStart - 74 * hr, text: "Bea commented on 2 photos you commented on", quote: null, emojis: [], actors: ["Bea"], person_id: null, photos: ph("p3", "p4"), photo_count: 2, pref: "activity_comment" },
-      { key: "answer|-6|akat", kind: "answer", at: actStart - 146 * hr, text: "Kat answered a question about a photo of you", quote: null, emojis: [], actors: ["Kat"], person_id: null, photos: ph("p6"), photo_count: 1, pref: "activity_comment" },
+      { key: "face_confirmed:106", kind: "face_confirmed", at: actStart - 20 * min, text: "3 new photos of you, tagged by Kat", quote: null, emojis: [], actors: ["Kat"], person_id: "otto", photos: ph("p1", "p2", "p5"), photo_count: 3, pref: "activity_face_confirmed" },
+      { key: "reaction:105", kind: "reaction", at: actStart - 2 * hr, text: "Sal and 2 others reacted to a photo of you", quote: null, emojis: ["❤️", "😂"], actors: ["Sal", "Nell", "Bea"], person_id: null, photos: ph("p2"), photo_count: 1, pref: "activity_reaction" },
+      { key: "comment:104", kind: "comment", at: actStart - 5 * hr, text: "Nell commented on a photo of you", quote: "That's the old blue car! We drove it to the lake every summer.", emojis: [], actors: ["Nell"], person_id: null, photos: ph("p5"), photo_count: 1, pref: "activity_comment" },
+      { key: "edit:103", kind: "edit", at: actStart - 26 * hr, text: "Otto updated the date and place of 2 photos of you", quote: null, emojis: [], actors: ["Otto"], person_id: null, photos: ph("p7", "p9"), photo_count: 2, pref: "activity_edit" },
+      { key: "comment:102", kind: "comment", at: actStart - 74 * hr, text: "Bea commented on 2 photos you commented on", quote: null, emojis: [], actors: ["Bea"], person_id: null, photos: ph("p3", "p4"), photo_count: 2, pref: "activity_comment" },
+      { key: "answer:101", kind: "answer", at: actStart - 146 * hr, text: "Kat answered a question about a photo of you", quote: null, emojis: [], actors: ["Kat"], person_id: null, photos: ph("p6"), photo_count: 1, pref: "activity_comment" },
     ];
     return all.filter((i) => (notify as any)[i.pref]).map(({ pref: _, ...i }) => ({ ...i, unread: i.at > actSeen }));
   };

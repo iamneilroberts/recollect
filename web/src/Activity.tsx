@@ -8,7 +8,7 @@ type Item = {
   quote: string | null; emojis: string[]; actors: string[]; person_id: string | null;
   photos: { id: string; copies_v: number; rotation: number }[]; photo_count: number;
 };
-type Page = { seen: number; items: Item[]; next: number | null };
+type Page = { seen: number; items: Item[]; next: string | null };
 
 // The unread count, shared by the header bell and Home's: asked on load, when the app comes back to the front, and
 // after the Activity page marks things read. No timer: a home-screen app is reopened far more than it is left open.
@@ -59,16 +59,20 @@ const ago = (at: number) => {
 /** #/activity: reactions, comments, tags and edits on photos of you. Opening it marks everything read. */
 export function Activity() {
   const [items, setItems] = useState<Item[] | null>(null);
-  const [next, setNext] = useState<number | null>(null);
+  const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const seen = (list: Item[]) => {
     if (!list.length) return Promise.resolve();
     return api("POST", "/api/activity/seen", { at: Math.max(...list.map((i) => i.at)) }).then(refreshUnread);
   };
-  const load = (before?: number) =>
-    api<Page>("GET", `/api/activity?tz=${tz()}${before ? `&before=${before}` : ""}`).then((r) => {
-      setItems((l) => [...(before && l ? l : []), ...r.items]);
+  // a page cut through a group shows it as two lines; each line's key is its newest event, so keys never repeat
+  const load = (before?: string) =>
+    api<Page>("GET", `/api/activity?tz=${tz()}${before ? `&before=${encodeURIComponent(before)}` : ""}`).then((r) => {
+      setItems((l) => {
+        const have = before && l ? l : [];
+        return [...have, ...r.items.filter((i) => !have.some((x) => x.key === i.key))];
+      });
       setNext(r.next);
       return r.items;
     });
