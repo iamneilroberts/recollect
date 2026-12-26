@@ -12,9 +12,17 @@ type Node = { id: string; name: string; n: number; cover: Crop | null };
 type Pair = { a: string; b: string; n: number };
 type Data = { people: Node[]; pairs: Pair[] };
 
-const go = (q: { p?: string | null; pair?: string | null }) => {
+// whether the open pair sheet was opened from this page (so closing it can go Back instead of adding a history entry)
+let sheetHere = false;
+const go = (q: { p?: string | null; pair?: string | null }, replace = false) => {
   const s = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1])).toString();
-  location.hash = "#/connections" + (s ? `?${s}` : "");
+  const to = "#/connections" + (s ? `?${s}` : "");
+  if (replace) location.replace(to);
+  else location.hash = to;
+  sheetHere = !!q.pair;
+};
+const closeSheet = (p: string | null) => {
+  if (sheetHere) { sheetHere = false; history.back(); } else go({ p }, true);
 };
 const face = (p: Node, className: string) => (p.cover ? <FaceCrop crop={p.cover} className={className} /> : <span className={"facecrop " + className} />);
 const photos = (n: number) => `${n} photo${n === 1 ? "" : "s"}`;
@@ -41,12 +49,13 @@ export function Connections({ query }: { query: string }) {
     api<{ person_id?: string | null }>("GET", "/api/users/me").then((m) => setMine(m.person_id ?? null)).catch(() => {});
   }, []);
   const byId = useMemo(() => new Map(d?.people.map((p) => [p.id, p]) ?? []), [d]);
-  // the signed-in member's own person, else whoever is in the most photos
-  const start = mine && byId.has(mine) ? mine : d?.people[0]?.id ?? null;
+  // the signed-in member's own person, else whoever is in the most photos; either way someone who shares a photo
+  const paired = useMemo(() => new Set(d?.pairs.flatMap((x) => [x.a, x.b]) ?? []), [d]);
+  const start = mine && paired.has(mine) ? mine : d?.people.find((x) => paired.has(x.id))?.id ?? null;
   const p = q.get("p");
   const focus = p && byId.has(p) ? p : narrow ? start : null;
   const [pa, pb] = (q.get("pair") ?? "").split(".").map((x) => byId.get(x));
-  const shared = pa && pb ? d!.pairs.find((x) => (x.a === pa.id && x.b === pb.id) || (x.a === pb.id && x.b === pa.id))?.n ?? 0 : 0;
+  const shared = pa && pb ? d!.pairs.find((x) => (x.a === pa.id && x.b === pb.id) || (x.a === pb.id && x.b === pa.id))?.n ?? 0 : 0; // 0 for a pair that isn't one
 
   return (
     <main className="page connections">
@@ -56,9 +65,9 @@ export function Connections({ query }: { query: string }) {
       {error && <p className="error">{error}</p>}
       {!d ? !error && <p className="empty">Loading…</p>
         : !d.pairs.length ? <p className="empty">No one appears together yet — name faces in group photos to see connections.</p>
-        : focus ? <Focus d={d} byId={byId} id={focus} narrow={narrow} />
+        : focus ? <Focus key={focus} d={d} byId={byId} id={focus} narrow={narrow} />
         : <Constellation d={d} onFocus={() => go({ p: start })} />}
-      {pa && pb && <PairSheet a={pa} b={pb} n={shared} centreOn={focus ? [focus === pa.id ? pb : pa] : [pa, pb]} onClose={() => go({ p })} />}
+      {pa && pb && shared > 0 && <PairSheet a={pa} b={pb} n={shared} centreOn={focus ? [focus === pa.id ? pb : pa] : [pa, pb]} onClose={() => closeSheet(p)} />}
     </main>
   );
 }
@@ -157,7 +166,7 @@ function PairSheet({ a, b, n, centreOn, onClose }: { a: Node; b: Node; n: number
           ))}
         </div>
         <div className="row">
-          {centreOn.map((x) => <button key={x.id} className="big" onClick={() => go({ p: x.id })}>Centre on {x.name}</button>)}
+          {centreOn.map((x) => <button key={x.id} className="big" onClick={() => go({ p: x.id }, true)}>Centre on {x.name}</button>)}
         </div>
       </div>
     </div>
@@ -201,7 +210,7 @@ function Constellation({ d, onFocus }: { d: Data; onFocus: () => void }) {
   const [hover, setHover] = useState<string | null>(null);
   const people = useMemo(() => d.people.filter((p) => d.pairs.some((e) => e.a === p.id || e.b === p.id)), [d]);
   const L = useMemo(() => layout(people, d.pairs), [people, d.pairs]);
-  const maxE = Math.max(...d.pairs.map((e) => e.n));
+  const maxE = Math.max(...d.pairs.map((e) => e.n)), top = Math.min(10, maxE);
   const edges = d.pairs.filter((e) => e.n >= min);
   const linked = new Set(edges.flatMap((e) => [e.a, e.b]));
   const near = hover ? new Set(edges.filter((e) => e.a === hover || e.b === hover).flatMap((e) => [e.a, e.b])) : null;
@@ -209,17 +218,20 @@ function Constellation({ d, onFocus }: { d: Data; onFocus: () => void }) {
   // pan (drag), zoom (wheel or pinch); a drag of more than a few pixels is not a click
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ k: 1, tx: 0, ty: 0 });
+  const fitK = useRef(1); // zoom never goes below the fitted view (or 0.2, if that is smaller)
   const ptrs = useRef(new Map<number, { x: number; y: number }>());
   const moved = useRef(0);
   const zoomAt = (px: number, py: number, f: number) => setView((v) => {
-    const k = Math.min(4, Math.max(0.2, v.k * f));
+    const k = Math.min(4, Math.max(Math.min(0.2, fitK.current), v.k * f));
     return { k, tx: px - ((px - v.tx) * k) / v.k, ty: py - ((py - v.ty) * k) / v.k };
   });
   useLayoutEffect(() => {
     const el = box.current!, w = el.clientWidth, h = el.clientHeight;
+    if (!w || !h) return;
     const lo = (a: number[]) => Math.min(...a.map((v, i) => v - L.r[i])) - 20, hi = (a: number[]) => Math.max(...a.map((v, i) => v + L.r[i])) + 40;
     const [x0, x1, y0, y1] = [lo(L.x), hi(L.x), lo(L.y), hi(L.y)];
     const k = Math.min(w / (x1 - x0), h / (y1 - y0), 1.5);
+    fitK.current = k;
     setView({ k, tx: w / 2 - ((x0 + x1) / 2) * k, ty: h / 2 - ((y0 + y1) / 2) * k });
   }, [L]);
   useEffect(() => {
@@ -253,18 +265,23 @@ function Constellation({ d, onFocus }: { d: Data; onFocus: () => void }) {
     if (moved.current > 5 && !box.current!.hasPointerCapture(e.pointerId)) box.current!.setPointerCapture(e.pointerId);
     P.set(e.pointerId, cur);
   };
-  const up = (e: React.PointerEvent) => ptrs.current.delete(e.pointerId);
-  const click = (f: () => void) => () => { if (moved.current <= 5) f(); };
+  const up = (e: React.PointerEvent) => {
+    ptrs.current.delete(e.pointerId);
+    if (!ptrs.current.size) setTimeout(() => { moved.current = 0; }); // after this gesture's click
+  };
+  // a click from the keyboard (detail 0) always counts; a pointer click doesn't when it ended a drag
+  const click = (f: () => void) => (e: React.MouseEvent) => { if (e.detail === 0 || moved.current <= 5) f(); };
 
   return (
     <>
       <div className="cn-bar">
         <label className="cn-min">Minimum shared photos
-          <input type="range" min={1} max={5} value={min} onChange={(e) => setMin(Number(e.target.value))} />
+          <input type="range" min={1} max={top} value={min} onChange={(e) => setMin(Number(e.target.value))} disabled={top < 2} />
           <b>{min}</b>
         </label>
         <button className="big" onClick={onFocus}>Focus on…</button>
       </div>
+      {!edges.length && <p className="quiet">No one shares {min}+ photos — lower the slider.</p>}
       <p className="hint">Drag to move, scroll or pinch to zoom. Tap a line to see the photos two people share; tap a face to put them in the middle.</p>
       <div className="cn-sky" ref={box} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         <div className="cn-world" style={{ transform: `translate(${view.tx}px, ${view.ty}px) scale(${view.k})`, "--k": view.k } as React.CSSProperties}>

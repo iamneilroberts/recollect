@@ -1,7 +1,4 @@
-/* People views (List, Faces, Connections) and the Connections page */
-.viewtabs { margin:.25rem 0 1rem; }
-.viewtabs a.chip { position:static; font-size:.9rem; font-weight:400; padding:.45rem .9rem; min-height:2.5rem; display:inline-flex; align-items:center; border:1px solid var(--muted); background:none; color:var(--fg); text-decoration:none; }
-.viewtabs a.chip.on { background:var(--primary); color:var(--on-primary); border-color:var(--primary); }
+/* The Connections page (People › Connections) */
 
 .cn-bar { display:flex; flex-wrap:wrap; gap:.75rem; align-items:center; justify-content:space-between; margin-bottom:.5rem; }
 .cn-min { display:flex; align-items:center; gap:.6rem; flex:none; margin:0; }
