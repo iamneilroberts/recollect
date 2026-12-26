@@ -66,3 +66,4 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [ ] Neil: try This year (#/year), Map slider (#/map) and Lifelines (#/lifelines) on desktop and phone
 - [x] download-exif: #22 Exif + IPTC caption and date in downloads — reviewed, fixed (2 GPS edge leaks closed, one text rule), merged 4f2650b, Worker 4bd451ce
 - [ ] Neil: #22 phone test — download a dated, captioned photo; import into Apple Photos and Google Photos; check caption + date show
+- [x] Light/dark toggle (light default, per device; header button + Settings switch) — reviewed, merged 13b8662, Worker a2a37a85
