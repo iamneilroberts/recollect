@@ -25,13 +25,17 @@ export async function loadTodo(): Promise<{ cards: Card[]; photos: ReviewPhoto[]
   const fbNew = fb.feedback.filter((f) => f.status === "new").length;
   const toName = rv.totals?.unidentified ?? 0; // the one faces-to-name count (#19), same as Home, the tab badge and the Faces wall
   const first = rv.photos[0];
+  const fromAt = (kind: string) => at?.cards.filter((c) => c.kind === kind) ?? []; // member to-dos only /api/attention counts
   const cards: Card[] = [
+    ...fromAt("asked"),
     { kind: "faces", title: "Name faces", count: toName,
       href: fg.groups ? "#/review/unknown" : first ? `#/photo/${first.id}?review=1` : "#/review",
       sub: fg.groups ? `${fg.groups} group${fg.groups === 1 ? "" : "s"} of faces that look alike` : "Who is in these photos?" },
     { kind: "requests", title: "Allow sharing", count: rv.totals?.requests ?? 0, href: "#/review/requests", sub: "Someone asked to share a photo" },
     { kind: "changes", title: "Check AI guesses", count: groupChanges(ch.changes.filter((c) => !c.origin)).length, href: "#/review/changes", sub: "Recollect thinks it found a better answer",
       feed: at ? (at.cards.find((c) => c.kind === "changes")?.count ?? 0) : undefined }, // the feed has visitors' changes too
+    ...fromAt("basics"),
+    ...fromAt("questions"),
     { kind: "shared", title: "From shared albums", count: groupChanges(ch.changes.filter((c) => c.origin)).length, href: "#/review/changes?from=shared", sub: "Visitors to a shared link said who, where or when" },
     { kind: "recheck", title: "Photos with new info", count: ch.stale, href: "#/review", sub: "Look again with what we know now" },
     { kind: "auto", title: "Auto-tags", count: rv.totals?.auto ?? 0, href: "#/review/auto", sub: "Faces Recollect tagged on its own" },

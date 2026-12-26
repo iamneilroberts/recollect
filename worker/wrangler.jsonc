@@ -35,8 +35,16 @@
     // overnight re-checks (#39): UTC hours "start-end"; 7-12 is 1-6 am Central (2-7 am in summer). Empty = off.
     "BACKFILL_HOURS_UTC": "7-12",
     // where admin-approved feedback is filed as GitHub issues
-    "GITHUB_REPO": "iamneilroberts/recollect"
-  }
+    "GITHUB_REPO": "iamneilroberts/recollect",
+    // notification emails (notify.ts) and phone push (push.ts)
+    "NOTIFY_FROM": "Recollect <notify@recollect.family>",
+    "NOTIFY_TZ": "America/Chicago",
+    "VAPID_SUBJECT": "https://recollect.family"
+  },
+  // every 10 minutes: phone pushes (held to 1 an hour per person) and, once a day per person, the email digest
+  "triggers": { "crons": ["*/10 * * * *"] }
   // Secrets (not here): AGENT_KEY  ->  npx wrangler secret put AGENT_KEY
   //                     GITHUB_TOKEN (issues: write on GITHUB_REPO)  ->  npx wrangler secret put GITHUB_TOKEN
+  //                     RESEND_API_KEY  ->  npx wrangler secret put RESEND_API_KEY
+  //                     VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY  ->  bash scripts/vapid-keys.sh
 }

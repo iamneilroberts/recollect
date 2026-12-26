@@ -1035,7 +1035,6 @@ a.sccard { display:flex; align-items:center; gap:.5rem; min-height:3rem; margin:
 .sc-top { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
 .sc-card { margin:1rem -1rem 1.75rem; padding-bottom:1rem; border-bottom:1px solid var(--line); }
 .sc-card > :not(.sc-photo) { margin-left:1rem; margin-right:1rem; }
-.sc-people { margin-bottom:.5rem; }
 .sc-photo { position:relative; margin:0 auto; overflow:hidden; background:var(--card); cursor:pointer; touch-action:manipulation; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 .sc-photo img { position:absolute; top:50%; left:50%; object-fit:contain; display:block; }
 .sc-photo .sens-label { font-size:.95rem; inset:auto 1rem 1rem 1rem; padding:.4rem; }
@@ -1101,6 +1100,34 @@ header .bellhead { align-self:center; }
 .acttext q { font-weight:400; color:var(--muted); font-style:italic; }
 .acttext .sub { font-weight:400; font-size:.8rem; margin:0; }
 .actdot { flex:none; width:.6rem; height:.6rem; border-radius:999px; background:var(--primary); }
+
+/* home-feed: the scroll feed as the members' Home (a slim top line), and who is in a feed photo on one line */
+.sc-top { flex-wrap:wrap; row-gap:.25rem; }
+.sc-top h2 { margin:.3rem 0; }
+.sc-home .sc-top { justify-content:flex-start; padding-top:.35rem; }
+/* 2.75rem tap targets that still look slim: a transparent border widens the hit area, the inset shadow draws the pill */
+a.chip.sc-qlink, .invite.compact .invitebtn, .sc-who a.chip { font-size:.85rem; min-height:2.75rem; padding:0 .75rem; border:5px solid transparent; border-left-width:0; border-right-width:0; background-clip:padding-box; box-shadow:inset 0 0 0 1px var(--muted); }
+.invite.compact .invitebtn { font-size:.9rem; box-shadow:inset 0 0 0 1px var(--line); }
+.sc-tools { display:flex; align-items:center; gap:.15rem; margin-left:auto; }
+.sc-tools .homebell { margin-left:0; }
+.sc-line { display:flex; flex-wrap:wrap; align-items:center; gap:0 .9rem; font-size:.9rem; margin-top:.15rem; }
+.sc-line .sub { margin:0; font-size:.85rem; }
+.sc-line .notices-line { margin:0; }
+.sc-line .notices-line .linkish, .sc-line > a { font-size:.9rem; min-height:2.75rem; display:inline-flex; align-items:center; }
+.sc-line > a.uperr { color:var(--danger); }
+.sc-line .notices { flex-basis:100%; order:9; margin:.4rem 0 0; padding:.6rem .75rem; }
+.sc-line .notices h3 { margin:0 0 .25rem; font-size:1rem; }
+.sc-line .notices .row { margin:.25rem 0 0; }
+.scroll .sc-card { margin-top:.5rem; } /* between cards the 1.75rem bottom margin still wins (margins collapse) */
+.sc-who { margin-top:.1rem; }
+.sc-who > .linkish { padding:0; min-height:2.75rem; text-align:left; text-decoration:none; color:var(--fg); }
+.sc-who .chips { margin:0 0 .1rem; gap:0 .4rem; }
+/* notifications: phone push in Settings, the one-time email question on Activity */
+.push-hint { margin:.25rem 0; }
+.emailprompt { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem 1rem; margin:0 0 1rem; }
+.emailprompt p { margin:0; flex:1 1 14rem; }
+.emailprompt-acts { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
+.emailprompt-msg { margin:0 0 1rem; }
 /* photo-tags lane: compact people line and naming (photo view), face-box toggle, @mentions, caption history */
 .ppeople { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .7rem; }
 .ppeople .pnames .sub { font-size:.9rem; margin:0; }

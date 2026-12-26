@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, day, imgUrl, setPhotoList } from "./api";
 import { tz } from "./Kudos";
+import { EmailPrompt } from "./Notifications";
 import { MentionText } from "./Mention";
 
 /** One line of GET /api/activity: what others did to photos of you (or photos you commented on), grouped by the server. */
@@ -79,6 +80,7 @@ export function Activity() {
     });
 
   useEffect(() => {
+    (navigator as { clearAppBadge?: () => Promise<void> }).clearAppBadge?.().catch(() => {}); // the home-screen icon's count
     // read on open: the bell clears now, while this visit still shows which lines are new
     load().then((l) => { if (l.some((i) => i.unread)) seen(l).catch(() => {}); })
       .catch((e) => setError(`Activity didn't load (${e.message}). Reload the page to try again.`));
@@ -101,6 +103,7 @@ export function Activity() {
         {items?.some((i) => i.unread) && <button className="linkish" onClick={markAll}>Mark all as read</button>}
       </div>
       {error && <p className="error">{error}</p>}
+      <EmailPrompt />
       {items && !items.length && (
         <p className="sub">Nothing yet. When someone reacts to, comments on, tags you in or adds details to a photo of you, it shows up here.</p>
       )}

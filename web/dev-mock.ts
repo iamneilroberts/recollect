@@ -354,8 +354,10 @@ export function mockApi(): Plugin {
     { email: "nell.b@example.com", name: "Nell", relation: "Friend", detail: null, message: null, invited_by: null, status: "pending", created_at: Date.now() - 3600e3 },
   ];
   let myJoin: Omit<Jr, "email" | "invited_by"> | null = null;
-  const notify = { share_request: true, question: true, new_photo_of_me: false, family_week: false,
-    activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true, activity_mention: true };
+  const notify = { share_request: false, question: false, family_week: false,
+    activity_reaction: true, activity_comment: true, activity_edit: true, activity_face_confirmed: true, activity_mention: true,
+    email_reaction: false, email_comment: false, email_edit: false, email_new_photo_of_me: false, email_join_request: true, email_mention: false,
+    push_reaction: true, push_comment: true, push_edit: false, push_new_photo_of_me: true, push_mention: true };
   const privacyOf = (id: string) => {
     const h = hid.get(id), s = sens.get(id);
     return { hidden: !!h, hidden_by: h?.by ?? null, hidden_at: h?.at ?? null, can_hide: !h, can_unhide: !!h, sensitive: !!s, sensitive_by: s?.by ?? null, sensitive_at: s?.at ?? null, can_clear_sensitive: !!s };
@@ -958,6 +960,10 @@ export function mockApi(): Plugin {
     sens.set(s6, { by: "kat@example.com", at: ago(30) });
     const s7 = add(1979, [["kat", "confirmed"], ["ruby", "confirmed"]], "Kat and Ruby at the county fair");
     for (let i = 0; i < 8; i++) add(i % 3 ? 1956 + i * 4 : null, i % 2 ? [[null, "unknown"]] : []);
+    // a crowded reunion photo: ten named people, two of them called Kat (the feed's one-line people summary)
+    for (const [id, name] of [["sc-katm", "Kat Marsh"], ["sc-theo", "Theo Marsh-Whitfield"], ["sc-mae", "Mae Whitfield"], ["sc-ida", "Ida Rollins"]])
+      people.push({ id, display_name: name, full_name: null, nicknames: [], relation_to_me: null, birth_year: null, death_year: null, notes: null });
+    add(1998, (["kat", "sc-katm", "otto", "sal", "ruby", "nell", "cn-ella", "sc-theo", "sc-mae", "sc-ida"] as const).map((x): [string, string] => [x, "confirmed"]), "The whole family at the lake reunion");
     comments.push(
       { id: "c90", photo: s1, author: "milo@example.com", author_name: "Milo", text: "That old dock is still there!", created_at: ago(50), noted: false },
       { id: "c91", photo: s1, author: "kat@example.com", author_name: "Kat", text: "Sal was so little here.", created_at: ago(26), noted: false },
@@ -1615,6 +1621,8 @@ export function mockApi(): Plugin {
           if (m === "PUT") for (const k of Object.keys(notify)) if (typeof body[k] === "boolean") (notify as any)[k] = body[k];
           return send({ sending: false, prefs: notify });
         }
+        if (path === "/api/push/key") return send({ key: null }); // phone notifications not set up in the mock
+        if ((path === "/api/push/subscribe" || path === "/api/push/unsubscribe") && m === "POST") return send({ ok: true });
         if (path === "/api/notify/preview") return send({ subject: "Someone wants to share a photo of you", text: "Hi,\n\nSal would like to share a photo you are in.\nOpen Recollect to say yes or no:\nhttps://recollect.example/#/review/requests\n" });
         if (path === "/api/feedback" && m === "POST") {
           const text = typeof body.body === "string" ? body.body.trim() : "";
