@@ -33,19 +33,19 @@ const getJ = async (path: string) => {
 };
 
 let n = 0;
-async function photo(o: { hidden?: boolean; lo?: string; hi?: string } = {}) {
+async function photo(o: { hidden?: boolean; sensitive?: boolean; lo?: string; hi?: string } = {}) {
   const id = newId();
   await E.DB.prepare(
-    `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, batch_id, seq, source_name, scanned_at, hidden_at, hidden_by)
-     VALUES (?, ?, 'ready', 'png', 1, 600, 400, 0, ?, 'unsorted', ?, 'scan.png', 0, ?, ?)`,
-  ).bind(id, id, ++n, n, o.hidden ? 1 : null, o.hidden ? "ella@example.com" : null).run();
+    `INSERT INTO photos (id, sha256, status, ext, bytes, width, height, created_at, ready_at, batch_id, seq, source_name, scanned_at, hidden_at, hidden_by, sensitive_at)
+     VALUES (?, ?, 'ready', 'png', 1, 600, 400, 0, ?, 'unsorted', ?, 'scan.png', 0, ?, ?, ?)`,
+  ).bind(id, id, ++n, n, o.hidden ? 1 : null, o.hidden ? "ella@example.com" : null, o.sensitive ? 1 : null).run();
   for (const [field, v] of [["date_earliest", o.lo], ["date_latest", o.hi ?? o.lo]] as const)
     if (v) await E.DB.prepare("INSERT INTO assertions (subject_type, subject_id, field, value, source, status, locked, created_at) VALUES ('photo', ?, ?, ?, 'user', 'accepted', 1, 0)").bind(id, field, JSON.stringify(v)).run();
   return id;
 }
-async function person(name: string, birth: number | null = null) {
+async function person(name: string, birth: number | null = null, death: number | null = null) {
   const id = newId();
-  await E.DB.prepare("INSERT INTO people (id, display_name, birth_year, created_by, created_at, updated_at) VALUES (?, ?, ?, 'x', 0, 0)").bind(id, name, birth).run();
+  await E.DB.prepare("INSERT INTO people (id, display_name, birth_year, death_year, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'x', 0, 0)").bind(id, name, birth, death).run();
   return id;
 }
 const tag = (photoId: string, personId: string, status = "confirmed") => E.DB.prepare(
@@ -54,8 +54,8 @@ const tag = (photoId: string, personId: string, status = "confirmed") => E.DB.pr
 
 describe("GET /api/lifelines", () => {
   it("places dated photos by confirmed person with their year range; hidden, undated and unconfirmed never appear", async () => {
-    const [ella, kat] = [await person("Ella", 1950), await person("Kat")];
-    const exact = await photo({ lo: "1975-01-01", hi: "1975-12-31" }), range = await photo({ lo: "1980-01-01", hi: "1984-12-31" });
+    const [ella, kat] = [await person("Ella", 1950, 2010), await person("Kat")];
+    const exact = await photo({ sensitive: true, lo: "1975-01-01", hi: "1975-12-31" }), range = await photo({ lo: "1980-01-01", hi: "1984-12-31" });
     const hidden = await photo({ hidden: true, lo: "1990-06-01" }), undated = await photo(), maybe = await photo({ lo: "1999-01-01" });
     await tag(exact, ella); await tag(exact, kat); await tag(range, ella);
     await tag(hidden, ella); await tag(undated, ella); await tag(maybe, ella, "suggested");
@@ -63,17 +63,20 @@ describe("GET /api/lifelines", () => {
     expect(status).toBe(200);
     const byId = new Map<string, any>(body.photos.map((p: any) => [p.id, p]));
     expect([...byId.keys()].sort()).toEqual([exact, range].sort());
-    expect(byId.get(exact)).toMatchObject({ year_lo: 1975, year_hi: 1975, person_ids: expect.arrayContaining([ella, kat]) });
-    expect(byId.get(range)).toMatchObject({ year_lo: 1980, year_hi: 1984, person_ids: [ella] });
+    expect(byId.get(exact)).toMatchObject({ sensitive: true, year_lo: 1975, year_hi: 1975, person_ids: expect.arrayContaining([ella, kat]) });
+    expect(byId.get(range)).toMatchObject({ sensitive: false, year_lo: 1980, year_hi: 1984, person_ids: [ella] });
     expect(body.people.map((p: any) => p.id).sort()).toEqual([ella, kat].sort());
+    expect(body.people.find((p: any) => p.id === ella)).toMatchObject({ birth_year: 1950, death_year: 2010 });
     expect(body.not_shown).toBe(0);
   });
 
-  it("counts people with no birth year and no dated photo instead of listing them", async () => {
-    const [sal, otto] = [await person("Sal", 1960), await person("Otto")];
+  it("lists only people with a dated confirmed photo; the rest are counted", async () => {
+    await person("Sal", 1960); // a birth year but no photos
+    const [otto, nell] = [await person("Otto"), await person("Nell", 1990)];
     await tag(await photo({ hidden: true, lo: "1990-01-01" }), otto);
+    await tag(await photo({ lo: "2001-05-05" }), nell);
     const { body } = await getJ("/api/lifelines");
-    expect(body.people.map((p: any) => p.id)).toEqual([sal]);
-    expect(body.not_shown).toBe(1);
+    expect(body.people.map((p: any) => p.id)).toEqual([nell]);
+    expect(body.not_shown).toBe(2);
   });
 });

@@ -28,8 +28,8 @@ lifelinesApi.get("/lifelines", async (c) => {
     photos.set(r.photo_id, p);
   }
   const dated = new Set([...photos.values()].flatMap((p) => p.person_ids));
-  // people with no birth year and no dated photo have nothing to draw: counted, not listed
-  const shown = people.results.filter((p) => p.birth_year != null || dated.has(p.id));
+  // a bar with no photos says nothing (and a family-tree import can hold thousands of people): counted, not listed
+  const shown = people.results.filter((p) => dated.has(p.id));
   return c.json({
     people: shown.map((p) => ({ id: p.id, name: p.name, birth_year: p.birth_year, death_year: p.death_year })),
     photos: [...photos.values()],

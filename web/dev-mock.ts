@@ -1809,7 +1809,7 @@ export function mockApi(): Plugin {
           const photos = ph.map(({ p, y }) => ({ id: p.id, copies_v: p.copies_v, rotation: p.rotation, sensitive: sens.has(p.id), ...y,
             person_ids: [...new Set(faces.filter((f) => f.photo_id === p.id && f.status === "confirmed" && f.person_id).map((f) => f.person_id!))] })).filter((p) => p.person_ids.length);
           const dated = new Set(photos.flatMap((p) => p.person_ids));
-          const shown = people.filter((x) => x.birth_year != null || dated.has(x.id));
+          const shown = people.filter((x) => dated.has(x.id));
           return send({ people: shown.map((x) => ({ id: x.id, name: x.display_name, birth_year: x.birth_year, death_year: x.death_year })), photos, not_shown: people.length - shown.length });
         }
         // Connections: who appears with whom (confirmed faces on listed photos)
