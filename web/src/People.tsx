@@ -115,12 +115,13 @@ export function Person({ id }: { id: string }) {
       setError(`Could not change that (${(e as Error).message})`);
     }
   }
-  async function bulk(action: "confirm" | "reject", face_ids = [...picked]) {
+  async function bulk(action: "confirm" | "reject", one?: string) {
+    const face_ids = one ? [one] : [...picked];
     setBusy(true);
     try {
       await api("POST", "/api/faces/bulk", { face_ids, action });
-      setPicked(new Set());
-      setSelecting(false);
+      if (one) setPicked((s) => { const n = new Set(s); n.delete(one); return n; }); // a tile's Yes/No keeps the rest of the selection
+      else { setPicked(new Set()); setSelecting(false); }
       await load(false);
     } catch (e) {
       setError(`That did not work (${(e as Error).message})`);
@@ -189,15 +190,16 @@ export function Person({ id }: { id: string }) {
             </div>
           ) : d.suggested.length > 1 && <div className="tools"><button className="big" onClick={() => setSelecting(true)}>Select</button></div>}
           <div className="suggest">
-            <Capped limit={6} btn="big" items={d.suggested.map((t) => (
+            {/* while selecting, every face shows, so Select all never picks one nobody saw */}
+            <Capped limit={selecting ? Infinity : 6} btn="big" items={d.suggested.map((t) => (
               <div key={t.face_id} className={"tile" + (picked.has(t.face_id) ? " picked" : "")}>
                 <button onClick={() => toggle(t.face_id)} aria-pressed={picked.has(t.face_id)} aria-label="Select face">
                   <FaceCrop crop={t} className="fill" />
                 </button>
                 <span className="sub">{basisText(t.match_basis)}</span>
                 <span className="row yn">
-                  <button className="big" disabled={busy} onClick={() => bulk("confirm", [t.face_id])} aria-label={`Yes, this is ${name}`}>Yes</button>
-                  <button className="big" disabled={busy} onClick={() => bulk("reject", [t.face_id])} aria-label={`No, not ${name}`}>No</button>
+                  <button className="big" disabled={busy} onClick={() => bulk("confirm", t.face_id)} aria-label={`Yes, this is ${name}`}>Yes</button>
+                  <button className="big" disabled={busy} onClick={() => bulk("reject", t.face_id)} aria-label={`No, not ${name}`}>No</button>
                 </span>
                 <a href={`#/photo/${t.photo_id}`} onClick={() => setPhotoList(d.suggested.map((x) => x.photo_id))}>View photo</a>
               </div>
@@ -242,7 +244,7 @@ export function Person({ id }: { id: string }) {
           <>
             {about.length > 0 ? <ul>{about}</ul> : !rec.notes && <p className="quiet">Nothing added yet.</p>}
             {rec.notes && <p style={{ whiteSpace: "pre-wrap" }}>{rec.notes}</p>}
-            <button className="big" onClick={() => { setEditing(true); setMsg(""); }}>Edit</button>
+            <button className="big" onClick={() => { fill(rec); setEditing(true); setMsg(""); }}>Edit</button>
           </>
         )}
         {msg && <p className="hint">{msg}</p>}

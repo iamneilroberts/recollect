@@ -9,8 +9,9 @@ export const notHidden = (t: string) =>
 export const notFlagged = (t: string) =>
   `NOT EXISTS (SELECT 1 FROM photos fx WHERE fx.id = COALESCE(${t}.back_of, ${t}.id) AND (fx.hidden_at IS NOT NULL OR fx.sensitive_at IS NOT NULL))`;
 
-/** SQL: photo `t` is a front whose faces count as "faces to name" (#19): ready, kept, neither hidden nor sensitive. */
-export const toNameFront = (t: string) => `${t}.status = 'ready' AND ${t}.discarded = 0 AND ${t}.back_of IS NULL AND ${notFlagged(t)}`;
+/** SQL: photo `t` is a front whose faces count as "faces to name" (#19): ready, kept, not hidden. Sensitive photos
+ *  count (members see them blurred and can name them); only the help feed skips them. */
+export const toNameFront = (t: string) => `${t}.status = 'ready' AND ${t}.discarded = 0 AND ${t}.back_of IS NULL AND ${notHidden(t)}`;
 
 /**
  * SQL subquery: the one "faces to name" count (#19) that Home, Review, the Review tab badge and the Faces wall show.

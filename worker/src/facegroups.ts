@@ -6,7 +6,7 @@ import type { HEnv } from "./batches";
 import { insertPerson, queueMatchFocus, recountOfFaces, validatePerson } from "./faces";
 import { markStale } from "./shown";
 import { newId } from "./ulid";
-import { FACES_TO_NAME, isSensitive, notHidden } from "./visibility";
+import { FACES_TO_NAME, isSensitive, toNameFront } from "./visibility";
 
 const ID_RE = /^[0-9A-Z]{26}$/;
 const MAX_GROUPED = 50000;
@@ -65,7 +65,7 @@ export async function applyGroupResult(db: D1Database, groups: string[][]): Prom
 
 export const groupAgent = new Hono<HEnv>();
 
-const SHOWN = `p.status = 'ready' AND p.discarded = 0 AND p.back_of IS NULL AND ${notHidden("p")}`;
+const SHOWN = toNameFront("p"); // the photos FACES_TO_NAME counts, so grouped faces never outnumber faces to name
 
 /** The faces to group: unknown faces on photos that are shown. */
 groupAgent.get("/faces/unknown", async (c) => {

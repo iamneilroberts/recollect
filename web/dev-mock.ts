@@ -371,8 +371,8 @@ export function mockApi(): Plugin {
     { photo_id: "p5", from_id: "p2", field: "event", value: "Christmas", label: "Christmas", current: "Holiday", score: 0.84 },
   ];
   const fronts = () => photos.filter((p) => !p.discarded && !p.back_of && !hid.has(p.id));
-  // #19: the one "faces to name" count (worker FACES_TO_NAME): fronts that are neither hidden nor sensitive
-  const toNameFronts = () => fronts().filter((p) => !sens.has(p.id));
+  // #19: the one "faces to name" count (worker FACES_TO_NAME): fronts that aren't hidden (sensitive ones count)
+  const toNameFronts = fronts;
   const facesToName = () => toNameFronts().reduce((t, p) => t + counts(p).unidentified_count, 0);
   // ---- family goals and credits (mock: a face or a person's value with no `by` was the dev user's) ----
   const memberName = (email: string) => { const u = users.find((x) => x.email === email); return (u?.person_id && pname(u.person_id)) || email.split("@")[0]; };
