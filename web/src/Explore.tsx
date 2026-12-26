@@ -25,33 +25,41 @@ function useNarrow() {
   return on;
 }
 
-/** Tiles glide from where they were to where they are now (FLIP); new ones fade in. Off for reduced motion. */
-function useFlip(box: React.RefObject<HTMLElement | null>, dep: unknown) {
-  const last = useRef(new Map<string, DOMRect>());
+/**
+ * Tiles glide from where they were to where they are now (FLIP); new ones fade in. Positions are on the page, not the
+ * screen, so scrolling between two renders doesn't count as moving. Off for reduced motion and when `layout` changed.
+ */
+function useFlip(box: React.RefObject<HTMLElement | null>, dep: unknown, layout: string) {
+  const last = useRef({ layout, at: new Map<string, { x: number; y: number }>() });
   useLayoutEffect(() => {
     const els = [...(box.current?.querySelectorAll<HTMLElement>("[data-id]") ?? [])];
-    const next = new Map(els.map((el) => [el.dataset.id!, el.getBoundingClientRect()]));
-    if (last.current.size && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    const at = new Map(els.map((el) => { const r = el.getBoundingClientRect(); return [el.dataset.id!, { x: r.left + scrollX, y: r.top + scrollY }]; }));
+    if (last.current.at.size && last.current.layout === layout && !matchMedia("(prefers-reduced-motion: reduce)").matches)
       for (const el of els) {
-        const a = last.current.get(el.dataset.id!), b = next.get(el.dataset.id!)!;
+        const a = last.current.at.get(el.dataset.id!), b = at.get(el.dataset.id!)!;
         if (!a) el.animate([{ opacity: 0 }, { opacity: 1 }], 250);
-        else if (a.left !== b.left || a.top !== b.top)
-          el.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: "none" }], { duration: 300, easing: "ease-out" });
+        else if (a.x !== b.x || a.y !== b.y)
+          el.animate([{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px)` }, { transform: "none" }], { duration: 300, easing: "ease-out" });
       }
-    last.current = next;
+    last.current = { layout, at };
   }, [dep]);
 }
 
 export function Explore({ query }: { query: string }) {
-  const [d, setD] = useState<Res | null>(null);
+  const [d, setD] = useState<(Res & { q: string }) | null>(null); // q: the query these results answer
+  const names = useRef(new Map<string, string>()); // "kind:id" -> label, from every answer so far
   const [error, setError] = useState("");
   const [more, setMore] = useState<Kind[]>([]);
   const narrow = useNarrow();
   const box = useRef<HTMLDivElement>(null);
-  useFlip(box, d);
   useEffect(() => {
     let live = true;
-    api<Res>("GET", `/api/explore?${query}`).then((r) => { if (live) { setD(r); setError(""); } }).catch((e) => live && setError(`Could not load (${e.message})`));
+    setError("");
+    api<Res>("GET", `/api/explore?${query}`).then((r) => {
+      if (!live) return;
+      for (const [k] of KINDS) for (const f of r.facets[k]) names.current.set(`${k}:${f.id}`, f.name);
+      setD({ ...r, q: query });
+    }).catch((e) => live && setError(`Could not load (${e.message})`));
     return () => { live = false; };
   }, [query]);
 
@@ -65,7 +73,7 @@ export function Explore({ query }: { query: string }) {
     go(p);
   };
   const setGroup = (g: string) => { const p = new URLSearchParams(query); if (g) p.set("group", g); else p.delete("group"); go(p); };
-  const picked = KINDS.flatMap(([k]) => params.getAll(k).map((v) => ({ k, v, name: d?.facets[k]?.find((f) => f.id === v)?.name ?? v })));
+  const picked = KINDS.flatMap(([k]) => params.getAll(k).map((v) => ({ k, v, name: names.current.get(`${k}:${v}`) ?? v })));
   const open = (k: Kind) => d!.facets[k].filter((f) => f.n > 0 && !params.getAll(k).includes(f.id));
   const max = d ? Math.max(2, ...KINDS.flatMap(([k]) => d.facets[k].map((f) => f.n))) : 2;
   const size = (n: number) => Math.min(4, 1 + Math.floor((3 * Math.log(n)) / Math.log(max)));
@@ -73,7 +81,9 @@ export function Explore({ query }: { query: string }) {
   const byId = new Map(d?.photos.map((p) => [p.id, p]));
   const sections = d?.groups ? d.groups.map((g) => ({ key: g.key ?? "", label: g.label, ps: g.photo_ids.map((i) => byId.get(i)!) })) : [{ key: "", label: null, ps: d?.photos ?? [] }];
   const order = sections.flatMap((s) => s.ps.map((p) => p.id));
-  const cols = !narrow && d?.groups && d.groups.length <= 6;
+  const cols = !narrow && !!d?.groups && d.groups.length <= 6;
+  const stale = !!d && d.q !== query; // new picks, answer not back yet: the old results stay, dimmed
+  useFlip(box, d, `${narrow}/${cols && d!.groups!.length}`);
 
   return (
     <main className="page explore">
@@ -85,8 +95,8 @@ export function Explore({ query }: { query: string }) {
         </div>
       )}
       {error && <p className="error">{error}</p>}
-      {!d ? <p className="empty">Loading…</p> : (
-        <>
+      {error ? null : !d ? <p className="empty">Loading…</p> : (
+        <div className={stale ? "stale" : undefined} aria-busy={stale}>
           <div className={narrow ? "erows" : "ecloud"}>
             {KINDS.map(([k, label]) => {
               const fs = open(k);
@@ -108,7 +118,7 @@ export function Explore({ query }: { query: string }) {
             })}
           </div>
           <div className="etools">
-            <span className="sub">{d.total > d.photos.length ? `Showing ${d.photos.length.toLocaleString()} of ${d.total.toLocaleString()} — narrow it down` : plural(d.total, "photo")}</span>
+            <span className="sub">{stale ? "Loading…" : d.total > d.photos.length ? `Showing ${d.photos.length.toLocaleString()} of ${d.total.toLocaleString()} — narrow it down` : plural(d.total, "photo")}</span>
             {narrow ? (
               <select className={"chip" + (group ? " on" : "")} aria-label="Group by" value={group} onChange={(e) => setGroup(e.target.value)}>
                 {GROUPS.map((g) => <option key={g} value={g}>Group by: {g || "none"}</option>)}
@@ -135,7 +145,7 @@ export function Explore({ query }: { query: string }) {
               </section>
             ))}
           </div>
-        </>
+        </div>
       )}
     </main>
   );
