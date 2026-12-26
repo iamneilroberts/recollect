@@ -82,3 +82,4 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] activity: activity log + Activity page + bell (0036 applied after backup pre-0036-2026-12-26.sql) — reviewed, fixed (paging must-fix), merged
 - [ ] notify lane (after activity): Resend email digest + Web Push, gated on secrets; Neil sets RESEND_API_KEY, verifies domain, sets VAPID key
 - [x] join: request access + admin approve/decline + invite links (0038 applied after backup pre-0038-2026-12-26.sql) — security-reviewed, fixed, merged
+- [ ] home-feed lane: compact people line under the photo on feed cards; slim feed header; members Home = scroll feed (to-dos in Review, This year/goals/new as feed cards); admins keep Home
