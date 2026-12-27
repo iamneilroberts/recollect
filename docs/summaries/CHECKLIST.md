@@ -86,4 +86,4 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] photo-tags: caption edit + admin restore, @mentions (0040 applied after backup pre-0040-2026-12-26.sql), compact chips, face boxes — reviewed, fixed, merged
 - [x] photo-adjust lane: auto-adjust + detailed adjustments + crop, by tagged people/admins, original kept, revert — shipped (0041, 8984977e); admin switch off for now
 - [x] feed-games: score strip + leaderboard (0042 applied after backup pre-0042-2026-12-26.sql; homelab scans credited) — reviewed, fixed, merged
-- [ ] tour lane: 8-beat quick start tour of non-obvious features, "Don't show again", replay from Settings
+- [x] tour lane: 8-beat quick start tour of non-obvious features, "Don't show again", replay from Settings — shipped (0043, 6e60bae1)
