@@ -1198,3 +1198,25 @@ a.mention { text-decoration:underline; text-decoration-color:var(--line); text-u
 .sc-add .mention-box { flex:1; min-width:0; }
 .sc-add .mention-box textarea { margin:0; resize:none; }
 .sc-capedit { font-size:.85rem; padding:.2rem 0; }
+/* the quick start tour (Tour.tsx): a bottom sheet on phones, a centered card from 700px */
+.tour-back { z-index:50; }
+.sheet.tour { padding:.5rem 1.25rem calc(1rem + env(safe-area-inset-bottom)); outline:none; animation:tour-up .25s ease-out; }
+.tour-top { display:flex; justify-content:space-between; align-items:center; margin-right:-.75rem; }
+.tour-top .sub { margin:0; }
+.tour-icon { display:block; color:var(--primary); }
+.sheet.tour h2 { margin:.5rem 0 .4rem; font-size:1.35rem; }
+.sheet.tour p { margin:0 0 .6rem; }
+.sheet.tour a[href] { display:inline-flex; align-items:center; min-height:2.75rem; color:var(--primary); font-weight:700; }
+.tour-dots { display:flex; justify-content:center; gap:.4rem; margin:.5rem 0 .25rem; }
+.tour-dots span { width:.5rem; height:.5rem; border-radius:50%; background:var(--line); }
+.tour-dots span.on { background:var(--primary); }
+.tour-nav { flex-wrap:nowrap; }
+.tour-nav .big { flex:1; min-height:3rem; }
+.tour-never { display:block; min-height:2.75rem; margin:0 auto; font-size:1rem; }
+.tour-again { min-height:2.75rem; color:var(--fg); font-size:inherit; }
+@keyframes tour-up { from { transform:translateY(2rem); opacity:0; } }
+@media (min-width:700px) {
+  .tour-back { align-items:center; }
+  .sheet.tour { max-width:28rem; border-radius:16px; padding-bottom:1rem; box-shadow:0 10px 40px rgba(0,0,0,.35); }
+}
+@media (prefers-reduced-motion:reduce) { .sheet.tour { animation:none; } }

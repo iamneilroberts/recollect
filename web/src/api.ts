@@ -79,7 +79,7 @@ export function useHash() {
 
 /** GET /api/me, asked once per page load and shared by every useMe(). A failure is not kept, so the next getMe() asks
  * again. The error's message is the server's (e.g. "not_a_member", with `email` on the error). */
-export type Me = { email: string; role: string; has_scanned?: boolean; masked?: boolean };
+export type Me = { email: string; role: string; has_scanned?: boolean; masked?: boolean; show_tour?: boolean };
 let meP: Promise<Me> | null = null, last: Me | null = null;
 const subs = new Set<(m: Me) => void>();
 async function fetchMe(): Promise<Me> {

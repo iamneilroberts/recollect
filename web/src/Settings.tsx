@@ -8,6 +8,7 @@ import { ThemeSetting } from "./Theme";
 import { InviteButton, JoinRequests } from "./Join";
 import { refreshUnread } from "./Activity";
 import { PhoneNotifications, zone } from "./Notifications";
+import { startTour } from "./Tour";
 
 type Prefs = { share_request: boolean; question: boolean; family_week: boolean;
   activity_reaction: boolean; activity_comment: boolean; activity_edit: boolean; activity_face_confirmed: boolean; activity_mention: boolean;
@@ -111,6 +112,7 @@ export function Settings() {
       </section>
       {scans(me) && <StationKeys />}
       <section className="card">
+        <p><button className="linkish tour-again" onClick={startTour}>Take the tour</button></p>
         <p><a href="#/hidden">Hidden photos</a></p>
         {admin && <p><a href="#/admin">Admin: people with access</a></p>}
         <p><FeedbackLink /></p>
