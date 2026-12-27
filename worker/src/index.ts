@@ -193,7 +193,7 @@ const TOUR_SHOWS = 3;
 
 app.get("/api/me", async (c) => {
   const t = await c.env.DB.prepare("SELECT tour_done_at, tour_shown FROM users WHERE email = ?").bind(c.get("email"))
-    .first<{ tour_done_at: number | null; tour_shown: number }>();
+    .first<{ tour_done_at: number | null; tour_shown: number }>().catch(() => null); // before migration 0043: no tour
   return c.json({
     email: c.get("email"), role: c.get("role"), has_scanned: c.get("role") === "admin" || (await hasScanned(c.env.DB, c.get("email"))),
     show_tour: !!t && t.tour_done_at === null && t.tour_shown < TOUR_SHOWS,

@@ -1212,7 +1212,7 @@ a.mention { text-decoration:underline; text-decoration-color:var(--line); text-u
 .tour-dots span.on { background:var(--primary); }
 .tour-nav { flex-wrap:nowrap; }
 .tour-nav .big { flex:1; min-height:3rem; }
-.tour-never { display:block; min-height:2.75rem; margin:0 auto; font-size:1rem; }
+.tour-never { display:block; min-height:2.75rem; margin:0 auto; font-size:1rem; color:var(--fg); }
 .tour-again { min-height:2.75rem; color:var(--fg); font-size:inherit; }
 @keyframes tour-up { from { transform:translateY(2rem); opacity:0; } }
 @media (min-width:700px) {
