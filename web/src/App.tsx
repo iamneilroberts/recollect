@@ -37,6 +37,7 @@ import { Lifelines } from "./Lifelines";
 import { JoinRequest } from "./Join";
 import { Activity, Bell } from "./Activity";
 import { Leaderboard } from "./Leaderboard";
+import { Tour } from "./Tour";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
@@ -203,6 +204,7 @@ export function App() {
       ) : (
         <main className="page" />
       )}
+      <Tour />
     </>
   );
 }

@@ -28,6 +28,7 @@ export function mockApi(): Plugin {
   type Ed = { id: string; kind: "edit" | "revert"; params: any; base: string; reverts_to: string | null; by: string; created_at: number };
   const photoEdits = new Map<string, Ed[]>();
   let adjustByPeople = false; // the admin switch "Let people in a photo adjust it"
+  const tours = new Map<string, { shown: number; done: boolean }>();
   const isBw = (id: string) => Number(id.slice(1)) % 3 === 0;
   let myPerson: string | null = null;
   let fn = 0;
@@ -1662,7 +1663,12 @@ export function mockApi(): Plugin {
         // who the mock signs you in as: open the app at /?as=member (a member who never scanned), /?as=scanner (a member who
         // has scanned) or plain / (the admin). Read from the page's address, which the browser sends as the Referer.
         const as = new URL(String(req.headers.referer ?? "http://x/"), "http://x").searchParams.get("as");
-        if (path === "/api/me") return send({ email: ME, role: as === "member" || as === "scanner" ? "member" : "admin", has_scanned: as !== "member" });
+        // the quick start tour, kept per mock sign-in (/, ?as=member, ?as=scanner) until the dev server restarts
+        const tour = tours.get(as ?? "") ?? { shown: 0, done: false };
+        tours.set(as ?? "", tour);
+        if (path === "/api/me") return send({ email: ME, role: as === "member" || as === "scanner" ? "member" : "admin", has_scanned: as !== "member", show_tour: !tour.done && tour.shown < 3 });
+        if (path === "/api/tour/shown" && m === "POST") { tour.shown++; return send({ ok: true }); }
+        if (path === "/api/tour/done" && m === "POST") { tour.done = true; return send({ ok: true }); }
         if (path === "/api/members" && m === "GET") return send({ members: members() });
         if ((r = path.match(/^\/api\/photos\/(\w+)\/caption\/(history|restore)$/))) {
           if (as === "member" || as === "scanner") return send({ error: "only an admin can see or restore earlier captions" }, 403);

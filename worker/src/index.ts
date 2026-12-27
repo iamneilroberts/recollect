@@ -188,9 +188,29 @@ const hasScanned = async (db: D1Database, email: string) =>
        UNION ALL SELECT 1 FROM batches WHERE created_by = ?1 UNION ALL SELECT 1 FROM uploads WHERE created_by = ?1) AS n`,
   ).bind(email).first<{ n: number }>())?.n;
 
-app.get("/api/me", async (c) => c.json({
-  email: c.get("email"), role: c.get("role"), has_scanned: c.get("role") === "admin" || (await hasScanned(c.env.DB, c.get("email"))),
-}));
+/** The quick start tour opens on its own until it's finished or dismissed for good, and at most this many times. */
+const TOUR_SHOWS = 3;
+
+app.get("/api/me", async (c) => {
+  const t = await c.env.DB.prepare("SELECT tour_done_at, tour_shown FROM users WHERE email = ?").bind(c.get("email"))
+    .first<{ tour_done_at: number | null; tour_shown: number }>().catch(() => null); // before migration 0043: no tour
+  return c.json({
+    email: c.get("email"), role: c.get("role"), has_scanned: c.get("role") === "admin" || (await hasScanned(c.env.DB, c.get("email"))),
+    show_tour: !!t && t.tour_done_at === null && t.tour_shown < TOUR_SHOWS,
+  });
+});
+
+// the tour opened on its own (the third time counts as done), or they finished it or said "Don't show again"
+app.post("/api/tour/shown", async (c) => {
+  await c.env.DB.prepare(
+    `UPDATE users SET tour_shown = tour_shown + 1, tour_done_at = CASE WHEN tour_done_at IS NULL AND tour_shown + 1 >= ?1 THEN ?2 ELSE tour_done_at END WHERE email = ?3`,
+  ).bind(TOUR_SHOWS, Date.now(), c.get("email")).run();
+  return c.json({ ok: true });
+});
+app.post("/api/tour/done", async (c) => {
+  await c.env.DB.prepare("UPDATE users SET tour_done_at = COALESCE(tour_done_at, ?) WHERE email = ?").bind(Date.now(), c.get("email")).run();
+  return c.json({ ok: true });
+});
 
 app.get("/api/photos", async (c) => {
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "60", 10) || 60, 1), 200);
