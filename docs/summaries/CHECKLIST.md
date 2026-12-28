@@ -87,4 +87,4 @@ _Updated: 2026-12-26 — main; #41 #40 #38 #22 shipped (Worker 4bd451ce); next: 
 - [x] photo-adjust lane: auto-adjust + detailed adjustments + crop, by tagged people/admins, original kept, revert — shipped (0041, 8984977e); admin switch off for now
 - [x] feed-games: score strip + leaderboard (0042 applied after backup pre-0042-2026-12-26.sql; homelab scans credited) — reviewed, fixed, merged
 - [x] tour lane: 8-beat quick start tour of non-obvious features, "Don't show again", replay from Settings — shipped (0043, 6e60bae1)
-- [ ] home-nav lane: a Home button on every full-screen mobile screen; Back leaves a review run in one step; new person links to their page
+- [x] home-nav lane: a Home button on every full-screen mobile screen; Back leaves a review run in one step; new person links to their page — shipped
