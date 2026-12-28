@@ -1803,7 +1803,7 @@ export function mockApi(): Plugin {
           else if (a === "clear" && f.manual) faces.splice(faces.indexOf(f), 1);
           else if (a === "unignore" || a === "clear") reset();
           else return send({ error: "bad action" }, 400);
-          return send({ ok: true });
+          return send({ ok: true, face: { id: f.id, status: f.status, person_id: f.person_id } });
         }
         if (path === "/api/review") {
           const list = toNameFronts().filter((p) => counts(p).unidentified_count > 0).sort((a, b) => counts(b).unidentified_count - counts(a).unidentified_count || b.ready_at - a.ready_at).map(pub);

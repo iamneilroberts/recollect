@@ -5,6 +5,7 @@ import { FaceCrop } from "./Faces";
 import { appendText, MicButton } from "./Dictation";
 import { press, useKeys } from "./keys";
 import { Badges, FamilyWeek, type Badge, type Kudos } from "./Kudos";
+import { HomeButton } from "./HomeButton";
 
 // #33 the help feed: one photo and one quick question per card, swipe up for the next. Each answer uses the same
 // route as the rest of the app, so what a person enters here is confirmed and locked like anywhere else.
@@ -21,7 +22,13 @@ type LogKind = "face" | "change" | "question" | "date" | "place";
 type Stats = { today: Record<LogKind | "total", number>; streak: number; family_week: number };
 /** Called when a card is answered: what to log, how many it covered, and the line to leave on the card. kind null:
  *  nothing to log (someone else answered it first). */
-type Done = (kind: LogKind | null, n: number, msg: string) => void;
+type Done = (kind: LogKind | null, n: number, msg: string, added?: Added) => void;
+/** Someone an answer just added as a new person: the finished card links to their page (family, more photos). */
+type Added = { id: string; name: string };
+const addedBy = (body: object, id?: string | null): Added | undefined => {
+  const p = (body as { person?: { display_name: string } }).person;
+  return p && id ? { id, name: p.display_name } : undefined;
+};
 
 /** With a mouse there is no swipe: J (or the › button) moves on. */
 const NEXT = matchMedia("(pointer:fine)").matches ? "Press J for the next one" : "Swipe up for the next one";
@@ -40,6 +47,7 @@ export const forget = (cardKey: string) => { for (const k of [...drafts.keys()])
 export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
   const [cards, setCards] = useState<Card[] | null>(null);
   const [done, setDone] = useState<Record<string, string>>({});
+  const [added, setAdded] = useState<Record<string, Added>>({});
   const [session, setSession] = useState(0);
   const [stats, setStats] = useState<Stats | null>(null);
   const [cur, setCur] = useState(0);
@@ -56,6 +64,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
       const r = await api<{ cards: Card[] }>("GET", `/api/feed?kind=${encodeURIComponent(kind)}${batch ? `&batch=${encodeURIComponent(batch)}` : ""}`);
       setCards(r.cards);
       setDone({});
+      setAdded({});
       setCur(0);
       box.current?.scrollTo({ top: 0 });
       setError("");
@@ -83,10 +92,11 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 2000); return () => clearTimeout(t); }, [toast]);
 
   const next = (i: number) => (box.current?.children[i + 1] as HTMLElement | undefined)?.scrollIntoView({ behavior: "smooth" });
-  const finish = (i: number, c: Card): Done => (logKind, n, msg) => {
+  const finish = (i: number, c: Card): Done => (logKind, n, msg, who) => {
     setDone((d) => ({ ...d, [c.key]: msg }));
     forget(c.key);
-    setTimeout(() => next(i), 700);
+    if (who) setAdded((a) => ({ ...a, [c.key]: who })); // stays on the card, so the link to their page can be tapped
+    else setTimeout(() => next(i), 700);
     if (!logKind) return;
     setSession((s) => s + 1);
     api<Stats>("POST", "/api/help/log", { kind: logKind, n: Math.max(1, Math.min(n, 500)), tz: tz() })
@@ -119,6 +129,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
     <div className="feed">
       <div className="feedbar">
         <button className="fclose" onClick={close} aria-label="Close">×<kbd>Esc</kbd></button>
+        <HomeButton />
         <div className="ftitle">
           <strong>{TITLE[kind] ?? "Help out"}</strong>
           <span className="sub">
@@ -140,7 +151,7 @@ export function Feed({ kind, batch }: { kind: string; batch?: string | null }) {
             <section className="fcard" key={c.key} aria-label={`Card ${i + 1}`}>
               <div className="fwrap">
                 {done[c.key] ? (
-                  <div className="fdone"><p>{done[c.key]}</p><p className="sub">{NEXT}</p></div>
+                  <div className="fdone"><p>{done[c.key]}</p>{added[c.key] && <p><a href={`#/people/${added[c.key].id}`}>Open {added[c.key].name}'s page</a></p>}<p className="sub">{NEXT}</p></div>
                 ) : near ? (
                   <CardBody c={c} people={people} onDone={finish(i, c)} />
                 ) : (
@@ -228,7 +239,10 @@ function SuggestedBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" 
   const [other, setOther] = useDraft(`${c.key}|other`, false);
   const { busy, run } = useAct(setErr, onDone);
   const who = c.person!.name;
-  const act = (body: object, msg: string) => run(async () => { await api("POST", `/api/faces/${c.face.face_id}`, { ...body, expect: "suggested" }); onDone("face", 1, msg); });
+  const act = (body: object, msg: string) => run(async () => {
+    const r = await api<{ face?: { person_id: string | null } }>("POST", `/api/faces/${c.face.face_id}`, { ...body, expect: "suggested" });
+    onDone("face", 1, msg, addedBy(body, r.face?.person_id));
+  });
   return (
     <>
       <div className="fstage fface"><FaceCrop crop={c.face} className="fill" /></div>
@@ -300,7 +314,10 @@ export function NamePicker({ draft, people, all, count, busy, focus, onSave }: {
 function SingleBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" }>; people: PersonRow[]; onDone: Done }) {
   const [err, setErr] = useState("");
   const { busy, run } = useAct(setErr, onDone);
-  const act = (body: object, msg: string) => run(async () => { await api("POST", `/api/faces/${c.face.face_id}`, { ...body, expect: "unknown" }); onDone("face", 1, msg); });
+  const act = (body: object, msg: string) => run(async () => {
+    const r = await api<{ face?: { person_id: string | null } }>("POST", `/api/faces/${c.face.face_id}`, { ...body, expect: "unknown" });
+    onDone("face", 1, msg, addedBy(body, r.face?.person_id));
+  });
   return (
     <>
       <div className="fhead"><FaceCrop crop={c.face} className="med" /><p className="fq">Who is this?</p></div>
@@ -322,8 +339,8 @@ function GroupBody({ c, people, onDone }: { c: Extract<Card, { kind: "face" }>; 
   const yes = faces.filter((f) => !out.has(f.face_id)).map((f) => f.face_id);
   const toggle = (id: string) => setOut((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const save = (target: object, name: string) => run(async () => {
-    const r = await api<{ named: number }>("POST", "/api/face-groups/name", { face_ids: yes, not_ids: [...out], ...target });
-    onDone("face", r.named, `Named ${plural(r.named, "face")} as ${name}. Saved.`);
+    const r = await api<{ named: number; person_id: string }>("POST", "/api/face-groups/name", { face_ids: yes, not_ids: [...out], ...target });
+    onDone("face", r.named, `Named ${plural(r.named, "face")} as ${name}. Saved.`, addedBy(target, r.person_id));
   });
   return (
     <>
