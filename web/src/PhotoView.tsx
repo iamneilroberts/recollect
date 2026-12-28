@@ -189,7 +189,10 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       const i = reviewQueue.indexOf(id);
       const after = i >= 0 ? reviewQueue.slice(i + 1).find((x) => open.has(x)) : undefined;
       const to = after ?? fresh.find((p) => p.id !== id)?.id;
-      location.replace(to ? `#/photo/${to}?review=1` : "#/review"); // the next photo of the run replaces this one, so Back leaves the run in one step
+      // the next photo of the run replaces this one, so Back leaves the run in one step; with none left, back to where the run began
+      if (to) location.replace(`#/photo/${to}?review=1`);
+      else if (history.length > 1) history.back();
+      else location.replace("#/review");
     } catch (e) {
       setError(`Could not find the next photo (${(e as Error).message})`);
     }
@@ -339,12 +342,12 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
         {at >= 0 && list.length > 1 && <span className="sub"> · {at + 1} of {list.length}</span>}
       </p>
       <div className="pbar">
-        <a href="#" onClick={(e) => { e.preventDefault(); back(); }}>
+        <a href="#" onClick={(e) => { e.preventDefault(); back(); }} aria-label={review ? "Back to Review" : "Back to Photos"}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
-          {review ? "Review" : "Photos"}
+          <span className="pblabel">{review ? "Review" : "Photos"}</span>
         </a>
         <HomeButton />
-        <span className="ppos">{at >= 0 && list.length > 1 ? `${at + 1}/${list.length}` : ""}</span>
+        <span className="ppos" aria-label={at >= 0 && list.length > 1 ? `${at + 1} of ${list.length}` : undefined}>{at >= 0 && list.length > 1 ? `${at + 1}/${list.length}` : ""}</span>
         <button className="ptool" onClick={enterFs} aria-label="Full screen">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
         </button>

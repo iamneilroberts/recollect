@@ -230,7 +230,7 @@ input[type=checkbox]:focus-visible { outline:2px solid var(--primary); outline-o
 .addphotos .rowbtn { width:100%; text-align:left; min-height:3rem; background:none; border:0; border-bottom:1px solid var(--line); color:inherit; font:inherit; padding:.75rem 0; }
 .addphotos .linkbtn { background:none; border:0; color:inherit; text-decoration:underline; font:inherit; padding:0; }
 .addphotos .cell.inalbum { opacity:.45; }
-.addphotos { padding-bottom:6rem; }
+.page.addphotos { padding-bottom:6rem; } /* clears .addbar; .page alone would win over a bare .addphotos */
 .addbar { position:fixed; left:0; right:0; bottom:0; display:flex; gap:.5rem; justify-content:center; padding:.75rem 1rem calc(.75rem + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); z-index:10; }
 .addbar .primary { flex:1; max-width:20rem; }
 a.btnlink { display:inline-flex; align-items:center; min-height:3rem; text-decoration:none; color:var(--fg); border:1px solid var(--muted); border-radius:999px; padding:0 1.2rem; }
@@ -512,8 +512,8 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
 .ss-nav button { font:inherit; font-size:1.05rem; color:inherit; background:none; border:0; min-height:3rem; padding:0 1rem; cursor:pointer; }
 /* help feed (#33): full screen over the app, one card per screen, swipe up for the next */
 .feed { position:fixed; inset:0; z-index:20; display:flex; flex-direction:column; background:var(--bg); }
-.feedbar { display:flex; align-items:center; gap:.5rem; padding:calc(.25rem + env(safe-area-inset-top)) .5rem .25rem; border-bottom:1px solid rgba(128,128,128,.25); }
-.fclose { font-size:2rem; line-height:1; background:none; border:0; color:var(--fg); padding:.1rem .6rem; cursor:pointer; min-height:2.75rem; }
+.feedbar { display:flex; align-items:center; gap:.5rem; padding:calc(.25rem + env(safe-area-inset-top)) calc(.5rem + env(safe-area-inset-right)) .25rem calc(.5rem + env(safe-area-inset-left)); border-bottom:1px solid rgba(128,128,128,.25); }
+.fclose { font-size:2rem; line-height:1; background:none; border:0; color:var(--fg); padding:.1rem .6rem; cursor:pointer; min-width:2.75rem; min-height:2.75rem; }
 /* Home on a screen that covers the tab bar (HomeButton): the house, a full tap target */
 .homego { flex:none; display:flex; align-items:center; justify-content:center; min-width:2.75rem; min-height:2.75rem; color:inherit; text-decoration:none; }
 .ftitle { flex:1; min-width:0; display:flex; flex-direction:column; }
@@ -701,7 +701,7 @@ a.chip.on { background:var(--primary); border-color:var(--primary); color:var(--
   .pbar a { display:flex; align-items:center; gap:.2rem; min-height:2.75rem; padding:0 .35rem; color:#f1ebe2; font-weight:700; text-decoration:none; }
   .pbar a.homego { padding:0; }
   .ppos { min-width:0; overflow:hidden; text-overflow:ellipsis; margin:0 auto; white-space:nowrap; color:#d8cfc4; font-size:.95rem; }
-  @media (max-width:380px) { .ppos { display:none; } .pbar a.homego { margin-right:auto; } } /* small phones: Back, Home and the tools fit without the count */
+  @media (max-width:419px) { .pblabel { display:none; } } /* narrow phones: Back is the chevron alone, so Home and a long count fit */
   .ptool { flex:none; width:2.75rem; height:2.75rem; display:flex; align-items:center; justify-content:center; border:1px solid #5e554c; border-radius:10px; background:none; color:#f1ebe2; cursor:pointer; }
   .ptool:disabled { opacity:.45; cursor:default; }
   .ptool[aria-pressed="true"] { color:#e8a06a; border-color:#e8a06a; }
