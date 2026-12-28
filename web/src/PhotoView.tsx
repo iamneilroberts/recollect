@@ -21,6 +21,7 @@ import { AdjustEditor, cropFaces, EditedImage, shownCrop, useEdit } from "./Adju
 import { MiniMap, useZoom, ZoomPill } from "./Zoom";
 import { Credits, type Credit } from "./Goals";
 import { NamePicker } from "./Feed";
+import { HomeButton } from "./HomeButton";
 
 const RELATIONS = ["wife", "husband", "son", "daughter", "mother", "father", "sister", "brother", "grandmother", "grandfather", "aunt", "uncle", "cousin", "friend"];
 
@@ -188,7 +189,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       const i = reviewQueue.indexOf(id);
       const after = i >= 0 ? reviewQueue.slice(i + 1).find((x) => open.has(x)) : undefined;
       const to = after ?? fresh.find((p) => p.id !== id)?.id;
-      location.hash = to ? `#/photo/${to}?review=1` : "#/review";
+      location.replace(to ? `#/photo/${to}?review=1` : "#/review"); // the next photo of the run replaces this one, so Back leaves the run in one step
     } catch (e) {
       setError(`Could not find the next photo (${(e as Error).message})`);
     }
@@ -342,7 +343,8 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
           {review ? "Review" : "Photos"}
         </a>
-        <span className="ppos">{at >= 0 && list.length > 1 ? `${at + 1} of ${list.length}` : ""}</span>
+        <HomeButton />
+        <span className="ppos">{at >= 0 && list.length > 1 ? `${at + 1}/${list.length}` : ""}</span>
         <button className="ptool" onClick={enterFs} aria-label="Full screen">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
         </button>
@@ -451,6 +453,7 @@ export function PhotoView({ id, review }: { id: string; review: boolean }) {
       {fs && (
         <div className={"fsbar" + (chrome ? " on" : "")}>
           {at >= 0 && list.length > 1 && <span>{at + 1} / {list.length}</span>}
+          <HomeButton />
           <button onClick={exitFs} aria-label="Exit full screen">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5" /></svg>
           </button>
@@ -713,7 +716,7 @@ function FaceSheet({ face, draft, photo, onClose, onSwitch, onChanged }: {
         <div className="sheet-head">
           <FaceCrop crop={crop} className="med" />
           <div>
-            <strong>{face.status === "confirmed" ? face.person_name : face.status === "suggested" ? `Is this ${who}?` : face.status === "auto" ? `Auto-tagged as ${who}. Right?` : face.status === "ignored" ? "Ignored face" : "Who is this?"}</strong>
+            <strong>{face.status === "confirmed" ? <a href={`#/people/${face.person_id}`}>{face.person_name}</a> : face.status === "suggested" ? `Is this ${who}?` : face.status === "auto" ? `Auto-tagged as ${who}. Right?` : face.status === "ignored" ? "Ignored face" : "Who is this?"}</strong>
             {(face.status === "suggested" || face.status === "auto") && <p className="sub">{basisText(face.match_basis)}</p>}
           </div>
           <button className="close-x" onClick={onClose} aria-label="Close">×</button>

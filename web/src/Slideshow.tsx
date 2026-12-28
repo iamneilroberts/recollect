@@ -2,6 +2,7 @@
 // someone in them blocks (never or a per-photo deny).
 import { useEffect, useRef, useState } from "react";
 import { api, imgUrl, plural, type ImgInfo, type ListMeta } from "./api";
+import { HomeButton } from "./HomeButton";
 
 type Slide = ImgInfo & ListMeta;
 const SECONDS = 5;
@@ -83,6 +84,7 @@ export function Slideshow({ photos, leftOut = 0, onClose }: { photos: Slide[]; l
         <button onClick={() => setPlaying(!playing)}>{playing ? "Pause" : "Play"}</button>
         <button onClick={() => go(1)} aria-label="Next">›</button>
         <button onClick={onClose}>Close</button>
+        <HomeButton />
       </nav>
     </div>
   );

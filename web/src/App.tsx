@@ -38,10 +38,11 @@ import { JoinRequest } from "./Join";
 import { Activity, Bell } from "./Activity";
 import { Leaderboard } from "./Leaderboard";
 import { Tour } from "./Tour";
+import { HOME_ICON } from "./HomeButton";
 
 /** Simple line icons for the tab bar (24-unit grid, drawn with currentColor). */
 const ICONS: Record<string, string> = {
-  home: "M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5",
+  home: HOME_ICON,
   gallery: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   albums: "M5 3h12a2 2 0 0 1 2 2v16l-8-4-8 4V5a2 2 0 0 1 2-2z",
   batches: "M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4",
